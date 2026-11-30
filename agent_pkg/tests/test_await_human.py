@@ -80,6 +80,7 @@ async def test_input_batches_step_questions_and_writes_answers():
 
     assert result["human_input"] == {2: ["a.txt", "fast"]}
     assert isinstance(result["messages"][-1], HumanMessage)
+    assert result["messages"][-1].content == "Which file?\na.txt\n\nWhich mode?\nfast"
     assert (await graph.aget_state(config)).next == ()
 
 

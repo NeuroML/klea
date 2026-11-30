@@ -443,7 +443,7 @@ async def test_interrupt_opens_panel_and_resumes(fake_backend, make_app):
     assert fake_backend.calls[-1]["interrupt_response"] == {"decision": "approve"}
     assert fake_backend.calls[-1]["interrupt_id"] == "i1"
     texts = [message["text"] for message in _chat()["messages"]]
-    assert any("Plan approved" in text for text in texts)
+    assert any("Continue" in text for text in texts)
 
 
 async def test_review_interrupt_panel_shows_headline_and_sections(

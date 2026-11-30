@@ -368,7 +368,10 @@ def ensure_chat(user_id: str, chat_id: str) -> ChatData:
 
 
 def interrupt_display(
-    response: Mapping[str, Any] | None, *, cancel: bool = False
+    response: Mapping[str, Any] | None,
+    *,
+    cancel: bool = False,
+    questions: list[Any] | None = None,
 ) -> str:
     """Render a HITL answer/cancel as the user turn shown in the transcript.
 
@@ -379,11 +382,13 @@ def interrupt_display(
 
     :param response: The resume mapping sent to the server, or ``None``.
     :param cancel: Whether the user cancelled the interrupt.
+    :param questions: The pending ask's ``questions`` entries, so each answer
+        can be paired with the question it answers.
     :returns: The user-turn text.
     """
     if cancel or not response:
         return "(cancelled)"
-    return render_interrupt_response(response)
+    return render_interrupt_response(response, questions)
 
 
 def resolve_choice(

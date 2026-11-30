@@ -92,7 +92,9 @@ An `input` ask carries `kind` plus `questions`, each entry carrying the
 blocked step's `step_number`, its `summary` and its `question`; a plain
 needs-input ask carries no `sections`, while the budget-exhausted guidance
 ask carries the plan-history `sections` like a review ask.  The resume payload is unchanged
-(`answers` / `action`).
+(`answers` / `action`).  The answer is recorded in the transcript as the user
+turn: each question followed by the user's answer, and a review decision as
+`Continue` or `Revise with feedback:` with the feedback on a new line.
 
 `context` carries the checkpointed session context (e.g. the agent operating
 mode / tool access, ADR-0030/0032).  The web frontend stores it on the chat and

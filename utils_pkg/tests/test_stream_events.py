@@ -367,17 +367,32 @@ class TestApplyStreamEvent:
 class TestInterruptDisplay:
     """``interrupt_display`` renders the user turn for an interrupt answer."""
 
-    def test_answers_joined(self):
-        assert interrupt_display({"answers": ["a", "b"]}) == "a; b"
+    def test_answers_paired_without_questions(self):
+        assert (
+            interrupt_display({"answers": ["a", "b"]})
+            == "(question)\na\n\n(question)\nb"
+        )
+
+    def test_answers_paired_with_questions(self):
+        assert (
+            interrupt_display(
+                {"answers": ["a.txt", "fast"]},
+                questions=[
+                    {"question": "Which file?"},
+                    {"question": "Which mode?"},
+                ],
+            )
+            == "Which file?\na.txt\n\nWhich mode?\nfast"
+        )
 
     def test_review_decision_with_feedback(self):
         assert (
             interrupt_display({"decision": "revise", "feedback": "use v2"})
-            == "Revision requested: use v2"
+            == "Revise with feedback:\nuse v2"
         )
 
     def test_review_approval(self):
-        assert interrupt_display({"decision": "approve"}) == "Plan approved"
+        assert interrupt_display({"decision": "approve"}) == "Continue"
 
     def test_permission_decisions(self):
         assert (
@@ -392,6 +407,13 @@ class TestInterruptDisplay:
                 }
             )
             == "- **Allowed once**: `/tmp`\n- **Allowed for session**: `/proj`\n- **Denied**: `/proj/.env`\n- **Not a path**: `not/a/real/path`"
+        )
+
+    def test_answers_placeholders(self):
+        """A blank question and a blank answer get their placeholders."""
+        assert (
+            interrupt_display({"answers": [""]}, questions=[{"question": ""}])
+            == "(question)\n(no answer)"
         )
 
     def test_cancel_and_empty(self):

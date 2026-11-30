@@ -188,15 +188,24 @@ class AwaitHuman(AwaitHumanNode[KleaAgentState]):
     def _render_answers(
         state: KleaAgentState, human_input: dict[int, list[str]]
     ) -> str:
-        """Render the answers against their step's question for the transcript."""
+        """Render the answers against their step's question for the transcript.
+
+        Each answer follows its question on the next line, with one blank line
+        between pairs (matching the API transcript); a blank answer renders as
+        ``(no answer)``, so no pairs at all renders as ``""``.
+        """
         asked = {step.step_number: step.needs_input for step in state.plan.step_list}
-        lines: list[str] = []
+        pairs: list[str] = []
         for step_number, answers in human_input.items():
             questions = asked.get(step_number, [])
             for index, answer in enumerate(answers):
-                question = questions[index] if index < len(questions) else "(question)"
-                lines.append(f"- Step {step_number} Q: {question} A: {answer}")
-        return "\n".join(lines)
+                question = questions[index] if index < len(questions) else ""
+                if not question.strip():
+                    question = "(question)"
+                if not answer.strip():
+                    answer = "(no answer)"
+                pairs.append(f"{question}\n{answer}")
+        return "\n\n".join(pairs)
 
     def _apply_review(
         self, state: KleaAgentState, answers: dict[str, Any]
@@ -225,13 +234,13 @@ class AwaitHuman(AwaitHumanNode[KleaAgentState]):
                 "review_progress": "",
                 "messages": [
                     *state.messages,
-                    AIMessage(content="User approved the plan."),
+                    AIMessage(content="Continue"),
                 ],
             }
         note = (
-            f"User requested plan changes: {feedback}"
-            if feedback
-            else ("User requested plan changes.")
+            f"Revise with feedback:\n{feedback}"
+            if feedback.strip()
+            else "Revise with feedback:"
         )
         return {
             # Always non-empty: the router treats a set ``human_feedback`` as
