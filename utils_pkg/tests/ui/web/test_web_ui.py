@@ -233,16 +233,19 @@ async def test_chat_history_loads_only_when_the_chat_is_opened(
     fake_backend, utils_user
 ):
     """Startup loads no chat's history; opening a chat fetches it (issue 248)."""
+    # Real timestamps: Windows cannot convert the epoch (0) to local time, so
+    # the chat-list tooltip would fail before the second chat is drawn.
+    created = 1_764_000_000.0
     fake_backend.chats = [
-        {"chat_id": "c1", "title": "First Chat", "created_at": 0},
-        {"chat_id": "c2", "title": "Second Chat", "created_at": 0},
+        {"chat_id": "c1", "title": "First Chat", "created_at": created},
+        {"chat_id": "c2", "title": "Second Chat", "created_at": created},
     ]
     fake_backend.messages["c2"] = [
         {
             "role": "user",
             "content": "hello from the second chat",
             "metadata": None,
-            "created_at": 0,
+            "created_at": created,
         }
     ]
 
