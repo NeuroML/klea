@@ -90,7 +90,12 @@ def attach_initial_load(ctx: PageContext) -> None:
         # Hydrate (swallows its own exceptions but log here as well).
         try:
             logger.debug("backend ready, hydrating chats for user_id=%s", ctx.user_id)
-            await hydrate_chats(ctx.server_url, ctx.user_id)
+            # Only the open chat's messages and events are fetched here; the
+            # other chats load when first opened (``switch_chat``), so startup
+            # does not grow with the whole history (issue 248).
+            await hydrate_chats(
+                ctx.server_url, ctx.user_id, lazy=True, active_chat_id=ctx.chat_id
+            )
             logger.debug("hydrate done, chats keys=%s", list(chats.keys()))
         except Exception as e:  # noqa: BLE001
             logger.warning("hydrate failed: %s", e)
