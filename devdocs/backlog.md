@@ -405,7 +405,14 @@ Last updated: 2026-11-03.
 
 - `/skills` (ADR-0047): **deferred** -- skills are not designed yet, so the
   command surface is undefined.  Design skills support first; tracked in
-  https://github.com/NeuroML/klea/issues/51.
+  https://github.com/NeuroML/klea/issues/51.  The loading contract is now
+  decided in `adr/0063-skills-loading-and-discovery.md`: dual invocation
+  (Planner tool call plus an explicit `/skills` command over one shared body
+  loader), the skill format and the precedence-ordered discovery paths, the
+  body held as session state in `discovery_persistent`, and the permission
+  and access-level gating.  The notes below stay open (concurrent-load cap,
+  canonical location, package format, UI surface); implementation is still
+  deferred.
   - `/skills` lists available skills from their metadata only (the
     `name`/`description` frontmatter of each skill), without loading bodies.
   - The user loads a skill; its body is read on demand at activation rather
