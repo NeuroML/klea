@@ -104,10 +104,6 @@ def apply_stream_event(chat: ChatData, event: dict[str, Any]) -> str | None:
                 "cached_tokens": 0,
             },
         )
-        # Total-only by design: the live ``usage`` event carries no model
-        # identity, so no per-model accumulation is attempted here.  The
-        # per-model breakdown is hydration-sourced from the context endpoint's
-        # ``usage_by_model`` key (see ``format_token_usage_by_model``).
         for key in (
             "input_tokens",
             "output_tokens",
@@ -115,6 +111,33 @@ def apply_stream_event(chat: ChatData, event: dict[str, Any]) -> str | None:
             "cached_tokens",
         ):
             usage[key] += details.get(key, 0)
+        # The event also carries this invocation's per-model delta, keyed by
+        # the ledger's effective model name, so the breakdown accumulates live
+        # instead of only on hydration.  The field is optional: when it is
+        # absent or empty the total-only behaviour is unchanged and
+        # ``token_usage_by_model`` stays whatever the context endpoint's
+        # ``usage_by_model`` projection hydrated (see
+        # ``format_token_usage_by_model``).
+        by_model = details.get("by_model") or {}
+        if by_model:
+            per_model = chat.setdefault("token_usage_by_model", {})
+            for model, totals in by_model.items():
+                entry = per_model.setdefault(
+                    model,
+                    {
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "total_tokens": 0,
+                        "cached_tokens": 0,
+                    },
+                )
+                for key in (
+                    "input_tokens",
+                    "output_tokens",
+                    "total_tokens",
+                    "cached_tokens",
+                ):
+                    entry[key] += int((totals or {}).get(key, 0) or 0)
         return "usage"
 
     if t == "state":

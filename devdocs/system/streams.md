@@ -174,9 +174,15 @@ persisted server-side and rehydrated on load:
   model under its provider and gives each model its input figure (with the cached
   subset when non-zero) and its output figure on separate indented lines beneath
   the model name (a key carrying no provider namespace falls back to a
-  provider-less group, so no model entry is dropped).  The live
-  `usage` stream event carries no model identity, so the breakdown is
-  hydration-sourced only.
+  provider-less group, so no model entry is dropped).  The live `usage`
+  stream event carries the same breakdown per invocation: its
+  `details.by_model` maps this invocation's effective model name (the ledger
+  key, `unknown` when no model is configured) to that model's `TokenUsage`
+  dump, so both frontends accumulate it into `token_usage_by_model` as the
+  events arrive and the collapsible renders the per-model rows live, without
+  a reload.  An absent or empty `by_model` mapping leaves the group on the
+  total-only fallback (the plain total line), so a producer that omits it
+  degrades exactly as before.
   `cached_tokens` is the cache-read subset of `input_tokens`, not an
   additional quantity; the status lines show it as `(<n> cached)` only when
   non-zero.  `usage` events are therefore **not** stored: they are a projection
@@ -335,7 +341,12 @@ totals (`input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens`,
 `llm_usage` list: one dict per LLM invocation in the node execution, in call
 order and with validation retries included, each carrying that invocation's
 `input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens` and
-`reasoning_tokens`.  The top-level totals and `llm_calls` are unchanged, so a
+`reasoning_tokens`.  `details.by_model` carries this invocation's per-model
+delta: a mapping from the ledger's effective model name (`unknown` when no
+model is configured) to that model's `TokenUsage` dump, which the frontends
+merge into `token_usage_by_model` so the usage group shows the breakdown
+live; an absent or empty mapping keeps the total-only fallback.  The
+top-level totals and `llm_calls` are unchanged, so a
 consumer that ignores `llm_usage` sees the event it always saw; the peak
 context of the step is derivable as `max(input_tokens + output_tokens)` over
 the list.  The list is empty when no usage was recorded.  `llm_usage` is

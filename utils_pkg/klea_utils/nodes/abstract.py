@@ -681,6 +681,15 @@ class AbstractLLMNode[TState: BaseModel, TOutput: BaseModel](
             details = ctx.token_usage.model_dump()
             details["llm_calls"] = int(ctx.llm_calls)
             details["llm_usage"] = [u.model_dump() for u in ctx.usage_attempts]
+            # The per-model delta rides the same event so the frontends can
+            # accumulate the breakdown live (no reload needed).  The key is
+            # derived exactly as ``_update_usage_ledger`` does it, so the live
+            # key space matches the hydrated ``usage_by_model`` projection.
+            details["by_model"] = {
+                self._effective_model_name().strip() or "unknown": (
+                    ctx.token_usage.model_dump()
+                )
+            }
             self.logger.debug(f"{details =}")
             return NodeStreamData(summary="", details=details)
         return None
