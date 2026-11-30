@@ -249,6 +249,13 @@ Metrics flow through the following stages:
 4. **Publication**: At run completion the collector is finalized, the buffered records are flushed and `fsync`ed, `COMPLETE` is written last, and the `.tmp` directory is renamed into `runs/<run_id>/` in one atomic operation; nothing is visible in the final directory before that rename.
 5. **Optional MLflow Backend**: If configured, the final RunMetrics summary is logged to MLflow for experiment tracking and dashboarding.
 
+The read side inverts the writer: stored metrics are read through
+``klea_eval.metrics.load_run``, which validates every record against the
+``schema_version`` it carries.  A stored run whose version this collector does
+not support is surfaced as an error rather than counted, so reporting and
+aggregation never silently reinterpret a record written under a schema they do
+not understand.
+
 ### Invariants
 
 The metrics collection enforces the following invariants:

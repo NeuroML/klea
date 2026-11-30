@@ -301,3 +301,41 @@ def test_derive_chat_id_rejects_negative_counters() -> None:
         derive_chat_id(PINNED_RUN_ID, PINNED_USER_ID, attempt=-1)
     with pytest.raises(ValueError, match="non-negative"):
         derive_chat_id(PINNED_RUN_ID, PINNED_USER_ID, revision=-1)
+
+
+# ---------------------------------------------------------------------------
+# Base URL as result-affecting configuration
+# ---------------------------------------------------------------------------
+
+
+def test_different_base_urls_give_different_run_ids() -> None:
+    """Two base URLs for one case and seed derive two distinct run ids."""
+    first = derive_identity(
+        PINNED_CASE_ID, PINNED_SEED, base_url="http://backend-a:8000"
+    )
+    second = derive_identity(
+        PINNED_CASE_ID, PINNED_SEED, base_url="http://backend-b:8000"
+    )
+
+    assert first.run_id != second.run_id
+    assert first.user_id == second.user_id
+    assert first.chat_id != second.chat_id
+
+
+def test_absent_base_url_keeps_the_pinned_run_id() -> None:
+    """No base URL leaves the pinned run id byte-identical."""
+    assert derive_run_id(PINNED_CASE_ID, PINNED_SEED) == PINNED_RUN_ID
+    assert derive_run_id(PINNED_CASE_ID, PINNED_SEED, base_url=None) == PINNED_RUN_ID
+    assert derive_run_id(PINNED_CASE_ID, PINNED_SEED, base_url="") == PINNED_RUN_ID
+    assert derive_identity(PINNED_CASE_ID, PINNED_SEED).run_id == PINNED_RUN_ID
+
+
+def test_base_url_trailing_slash_is_normalised() -> None:
+    """A trailing slash does not derive a second id for the same backend."""
+    plain = derive_run_id(PINNED_CASE_ID, PINNED_SEED, base_url="http://backend-a:8000")
+    slashed = derive_run_id(
+        PINNED_CASE_ID, PINNED_SEED, base_url="http://backend-a:8000/"
+    )
+
+    assert plain == slashed
+    assert plain != PINNED_RUN_ID

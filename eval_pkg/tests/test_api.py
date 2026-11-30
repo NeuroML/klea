@@ -333,6 +333,26 @@ def test_suite_summary_delegates_to_scoring(tmp_path: Path) -> None:
     assert aggregate.to_dict()["k"] == 1
 
 
+def test_apply_retention_purge_skips_an_incomplete_run(tmp_path: Path) -> None:
+    """Purge drops only the completed runs outside the retention window."""
+    root = tmp_path / "workspace"
+    for run_id in ("run-00", "run-01", "run-02"):
+        _make_run(root, run_id, "case-a", passed=True)
+    (workspace.run_dir("run-01", root) / workspace.COMPLETE_MARKER_NAME).unlink()
+
+    result = api.apply_retention(root, keep=1, purge=True)
+
+    assert result.pruned_runs == ("run-00",)
+    assert result.archived_runs == ()
+    assert result.kept_entries == 2
+    assert result.removed_entries == 1
+    assert not workspace.run_dir("run-00", root).exists()
+    assert workspace.run_dir("run-01", root).is_dir()
+    assert not workspace.is_complete(workspace.run_dir("run-01", root))
+    assert workspace.is_complete(workspace.run_dir("run-02", root))
+    assert _index_ids(root) == ["run-01", "run-02"]
+
+
 def test_apply_retention_keeps_the_last_20_per_case(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     run_ids = _populate_case(root, "case-a", 22, "run")

@@ -182,6 +182,10 @@ stable across reruns).  Consequences:
   republished under that `run_id`.
 * To keep both runs instead, change the seed (`--harness-seed`) or use a fresh
   `--workspace`.
+* The derivation also covers result-affecting configuration: the model
+  overrides, the `--endpoint` and the `--base-url`.  Two runs of one case and
+  seed against different backends therefore derive distinct `run_id`s and
+  never overwrite each other (ADR-0057).
 
 This is also why the inspection commands (`runs`, `show`) can be relied on to
 read back exactly the record the run wrote: the identity is stable, so a
@@ -302,13 +306,18 @@ klea-eval report results.json -o report.md
 `show`, `runs`, `prune` and `summary` accept `--workspace` / `-w` and fall
 back to `$KLEA_EVAL_WORKSPACE`.
 
-`prune` archives by default: a run beyond the per-case window loses only its
-`workspace/` tree, while its `run.json`, `metrics.jsonl`, `COMPLETE` marker and
-index line survive and an `ARCHIVED` marker is written beside them.  An
-archived run stays listed by `runs`, stays readable by `show` and still counts
-towards `summary`.  Pass `--purge` to delete the whole run directory and drop
-its index line instead, or `--dry-run` to report what would happen without
-touching the disk.
+`prune` archives by default: a run beyond the per-case window first gets an
+`ARCHIVED` marker written and fsynced beside its surviving `run.json`,
+`metrics.jsonl` and `COMPLETE` marker, and only then loses its `workspace/`
+tree, while its index line survives.  A failed marker write therefore leaves
+the run unarchived with its workspace intact, and a failed removal after the
+marker is only logged because the run is already archived.  An archived run
+stays listed by `runs`, stays readable by `show` and still counts towards
+`summary`.  Pass `--purge` to delete the whole run directory and drop its index
+line instead, or `--dry-run` to report what would happen without touching the
+disk.  A run that lacks the `COMPLETE` marker is an interrupted run, not a
+result: retention never archives or purges it, keeps its index line and leaves
+its directory untouched, in every mode.
 
 `report` reads the results index and, additionally, every published run
 directory under `runs/` that carries no index line: each such directory is

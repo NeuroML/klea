@@ -52,7 +52,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from klea_eval import metrics, results, scoring, workspace
+from klea_eval import locking, metrics, results, scoring, workspace
 from klea_eval.metrics import RunMetrics
 
 logger = logging.getLogger(__name__)
@@ -234,16 +234,21 @@ def apply_retention(
 
     Only completed index entries are considered; they are grouped by ``case_id``
     in first-index-occurrence order and the most recent ``keep`` of each case are
-    kept (ADR-0059).  By default a run beyond the window is archived: only its
-    ``workspace/`` tree is removed, an ``ARCHIVED`` marker is written beside the
-    surviving ``run.json``, ``metrics.jsonl`` and ``COMPLETE``, and its index
-    line is kept, so the run still resolves while no longer being a fresh
-    result.  A run that already carries ``ARCHIVED`` is skipped, so a second pass
+    kept (ADR-0059).  By default a run beyond the window is archived: an
+    ``ARCHIVED`` marker is written and fsynced beside the surviving
+    ``run.json``, ``metrics.jsonl`` and ``COMPLETE`` first, and only then is its
+    ``workspace/`` tree removed, so a marker-write failure leaves both the
+    workspace artifacts and the ``COMPLETE`` marker intact.  Its index line is
+    kept, so the run still resolves while no longer being a fresh result; a
+    failed workspace removal after the marker is only logged, because the run is
+    already archived and listed.  A run that already carries ``ARCHIVED`` is skipped, so a second pass
     is a no-op.  With ``purge`` a run loses its whole directory in one removal and
     its index line is dropped by an atomic rewrite of ``runs/index.jsonl``, so a
     run directory is never edited in place.  ``dry_run`` reports what would be
     archived or purged without touching the filesystem.  An absent or empty index
-    is a no-op.
+    is a no-op.  A run that lacks the ``COMPLETE`` marker is an interrupted run,
+    not a result, so it is never pruned: neither a purge nor an archive removes
+    anything from it, and its index line is kept.
     """
     if isinstance(keep, bool) or not isinstance(keep, int):
         raise ApiError(f"keep must be an integer, got {type(keep).__name__}")
@@ -277,6 +282,13 @@ def apply_retention(
         entry = entries[position]
         directory = workspace.run_dir(entry.run_id, root_path)
 
+        if directory.is_dir() and not workspace.is_complete(directory):
+            logger.warning(
+                "api: run %s is incomplete (no COMPLETE marker); not pruning it",
+                entry.run_id,
+            )
+            continue
+
         if purge:
             if dry_run:
                 pruned_runs.append(entry.run_id)
@@ -309,18 +321,22 @@ def apply_retention(
             logger.debug(f"api: would archive run {entry.run_id} at {directory}")
             continue
 
-        if workspace_dir.is_dir():
-            try:
-                shutil.rmtree(workspace_dir)
-            except OSError as exc:
-                logger.warning("api: could not archive run %s (%s)", entry.run_id, exc)
-                continue
-
         try:
             _write_marker(directory, workspace.ARCHIVED_MARKER_NAME)
         except OSError as exc:
             logger.warning("api: could not archive run %s (%s)", entry.run_id, exc)
             continue
+
+        if workspace_dir.is_dir():
+            try:
+                shutil.rmtree(workspace_dir)
+            except OSError as exc:
+                logger.warning(
+                    "api: could not remove the workspace of archived run %s (%s)",
+                    entry.run_id,
+                    exc,
+                )
+
         archived_runs.append(entry.run_id)
         logger.debug(f"api: archived run {entry.run_id} at {directory}")
 
@@ -647,6 +663,10 @@ def _rewrite_index(target: Path, entries: Sequence[results.IndexEntry]) -> None:
     The surviving lines are written to a fsynced sibling temporary file that is
     moved into place with :func:`os.replace`, so a reader sees the old index or
     the new one and never a truncated file.  The index is never edited in place.
+    The whole sequence runs under the cross-process lock of
+    :mod:`klea_eval.locking`, derived from ``target`` itself, so a retention
+    rewrite and an index append contend on the same ``<index>.lock`` and two
+    processes cannot duplicate a run id or lose an entry.
     """
     lines = [
         json.dumps(entry.to_dict(), sort_keys=True, ensure_ascii=True)
@@ -657,16 +677,19 @@ def _rewrite_index(target: Path, entries: Sequence[results.IndexEntry]) -> None:
 
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
-        try:
-            os.write(descriptor, payload)
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-        os.replace(temporary, target)
-        # Workspace owns the directory-fsync semantics; reuse them here so the
-        # rename is as durable as it is for a published run.
-        workspace._fsync_dir(target.parent)
+        with locking.index_lock(target):
+            descriptor = os.open(
+                temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644
+            )
+            try:
+                os.write(descriptor, payload)
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+            os.replace(temporary, target)
+            # Workspace owns the directory-fsync semantics; reuse them here so the
+            # rename is as durable as it is for a published run.
+            workspace._fsync_dir(target.parent)
     except OSError as exc:
         try:
             temporary.unlink(missing_ok=True)

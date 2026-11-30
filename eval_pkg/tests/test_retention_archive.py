@@ -126,10 +126,10 @@ def test_archive_keeps_the_index_line(tmp_path: Path) -> None:
     assert not workspace.is_archived(newer)
 
 
-def test_archive_writes_no_marker_when_the_workspace_delete_fails(
+def test_archive_writes_the_marker_before_removing_the_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failed ``workspace/`` removal leaves the run unarchived and marked."""
+    """A failed ``workspace/`` removal still leaves the run archived."""
     root = tmp_path / "workspace"
     older, _newer = _two_runs(root)
     workspace_dir = older / workspace.WORKSPACE_DIR_NAME
@@ -144,10 +144,13 @@ def test_archive_writes_no_marker_when_the_workspace_delete_fails(
 
     result = api.apply_retention(root, keep=1)
 
-    assert result.archived_runs == ()
+    assert result.archived_runs == ("run-older",)
+    assert result.pruned_runs == ()
     assert workspace_dir.is_dir()
-    assert not workspace.is_archived(older)
+    assert workspace.is_complete(older)
+    assert workspace.is_archived(older)
     assert workspace.metrics_path(older).is_file()
+    assert results.run_metadata_path(older).is_file()
     assert _index_ids(root) == ["run-older", "run-newer"]
 
 
@@ -243,4 +246,65 @@ def test_a_second_archive_pass_is_a_noop(tmp_path: Path) -> None:
     assert second.kept_runs == ("run-older", "run-newer")
     assert _tree(root) == after_first
     assert workspace.is_archived(older)
+    assert _index_ids(root) == ["run-older", "run-newer"]
+
+
+# -- archive order: the marker is written before the workspace is removed -----
+def test_archive_keeps_the_workspace_when_the_marker_cannot_be_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed ``ARCHIVED`` marker leaves the workspace and ``COMPLETE`` intact."""
+    root = tmp_path / "workspace"
+    older, _newer = _two_runs(root)
+    workspace_dir = older / workspace.WORKSPACE_DIR_NAME
+
+    def failing_marker(*_args: object) -> None:
+        raise OSError("simulated marker failure")
+
+    monkeypatch.setattr(api, "_write_marker", failing_marker)
+
+    result = api.apply_retention(root, keep=1)
+
+    assert result.archived_runs == ()
+    assert result.pruned_runs == ()
+    assert workspace_dir.is_dir()
+    assert workspace.is_complete(older)
+    assert not workspace.is_archived(older)
+    assert workspace.metrics_path(older).is_file()
+    assert _index_ids(root) == ["run-older", "run-newer"]
+
+
+# -- an interrupted run is never a result, so retention never prunes it -------
+def _incomplete_older_run(root: Path) -> tuple[Path, Path]:
+    """Publish two runs of one case and strip the older one's ``COMPLETE``."""
+    older, newer = _two_runs(root)
+    (older / workspace.COMPLETE_MARKER_NAME).unlink()
+    return older, newer
+
+
+@pytest.mark.parametrize("purge", [False, True])
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_retention_never_prunes_an_incomplete_run(
+    tmp_path: Path, purge: bool, dry_run: bool
+) -> None:
+    """A run without ``COMPLETE`` keeps its directory and its index line."""
+    root = tmp_path / "workspace"
+    older, newer = _incomplete_older_run(root)
+    before = _tree(root)
+
+    result = api.apply_retention(root, keep=1, purge=purge, dry_run=dry_run)
+
+    assert result.archived_runs == ()
+    assert result.pruned_runs == ()
+    assert result.kept_runs == ("run-older", "run-newer")
+    assert result.kept_entries == 2
+    assert result.removed_entries == 0
+    assert _tree(root) == before
+    assert older.is_dir()
+    assert not workspace.is_complete(older)
+    assert not workspace.is_archived(older)
+    assert (older / workspace.WORKSPACE_DIR_NAME).is_dir()
+    assert newer.is_dir()
+    assert workspace.is_complete(newer)
+    assert not workspace.is_archived(newer)
     assert _index_ids(root) == ["run-older", "run-newer"]

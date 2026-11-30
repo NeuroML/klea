@@ -310,3 +310,104 @@ def test_empty_models_make_no_request() -> None:
 
     assert resolved == {}
     assert client.calls == []
+
+
+def test_a_role_without_an_environment_key_fails_before_any_push() -> None:
+    """A keyless role is rejected from the snapshot, before any PUT or POST."""
+    active = {
+        "chat": {
+            "model": "openai:gpt-4o",
+            "credential": {"requires_key": True, "source": "none"},
+        }
+    }
+    client = _StubClient([_Response(200, active)])
+
+    with pytest.raises(ModelOverrideError) as excinfo:
+        apply_run_models(
+            client,
+            _BASE_URL,
+            _USER_ID,
+            _CHAT_ID,
+            {"chat": "openai:gpt-4o"},
+            env={},
+        )
+
+    assert excinfo.value.role == "chat"
+    assert [call[0] for call in client.calls] == ["GET"]
+
+
+def test_a_failing_later_override_restores_the_earlier_snapshot_model() -> None:
+    """A 403 on the second override restores the first role and re-raises it."""
+    active = {
+        "chat": {"model": "openai:gpt-4o"},
+        "judge": {"model": "openai:gpt-4o-mini"},
+    }
+    client = _StubClient(
+        [
+            _Response(200, active),
+            _Response(200, {}),
+            _Response(
+                403,
+                {"detail": "model not permitted"},
+                text='{"detail": "model not permitted"}',
+            ),
+            _Response(200, {}),
+        ]
+    )
+
+    with pytest.raises(ModelOverrideError) as excinfo:
+        apply_run_models(
+            client,
+            _BASE_URL,
+            _USER_ID,
+            _CHAT_ID,
+            {"chat": "openai:gpt-4o-mini", "judge": "openai:mystery"},
+            env={},
+        )
+
+    error = excinfo.value
+    assert error.status == 403
+    assert error.role == "judge"
+    assert [call[0] for call in client.calls] == ["GET", "POST", "POST", "POST"]
+    assert client.calls[-1] == (
+        "POST",
+        _override_url("chat"),
+        {"model": "openai:gpt-4o", "promote_default": False},
+    )
+
+
+def test_a_failing_final_verification_restores_the_overridden_role() -> None:
+    """A failed final credential check restores the snapshot model and re-raises."""
+    active = {"chat": {"model": "openai:gpt-4o"}}
+    unresolved = {
+        "chat": {
+            "model": "openai:gpt-4o-mini",
+            "credential": {"requires_key": True, "source": "none"},
+        }
+    }
+    client = _StubClient(
+        [
+            _Response(200, active),
+            _Response(200, {}),
+            _Response(200, unresolved),
+            _Response(200, {}),
+        ]
+    )
+
+    with pytest.raises(ModelOverrideError) as excinfo:
+        apply_run_models(
+            client,
+            _BASE_URL,
+            _USER_ID,
+            _CHAT_ID,
+            {"chat": "openai:gpt-4o-mini"},
+            env={},
+        )
+
+    assert "still requires an API key" in str(excinfo.value)
+    assert [call[0] for call in client.calls] == ["GET", "POST", "GET", "POST"]
+    assert client.calls[-1] == (
+        "POST",
+        _override_url("chat"),
+        {"model": "openai:gpt-4o", "promote_default": False},
+    )

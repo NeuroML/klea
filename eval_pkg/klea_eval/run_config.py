@@ -13,16 +13,26 @@ same routes the dashboard uses (ADR-0042):
 - ``GET /chat/{user_id}/{chat_id}/models/active`` reads the resolved model
   map per role;
 - ``PUT /credentials/{user_id}`` stores one provider credential per distinct
-  provider that the requested models need a key for;
+  provider that the requested models need a key for; a credential write is
+  additive only, because the backend exposes no route that removes a stored
+  key;
 - ``POST /chat/{user_id}/{chat_id}/models/overrides/{role}`` promotes one
   model into the chat's override for a role;
 - a second ``GET`` of the active map verifies that every requested role now
   resolves with a credential, so a run never starts on a role that would fail
   on its first turn for want of a key.
 
-The steps run in that order and a non-2xx answer aborts the sequence: nothing
-is retried here (the run manager owns retries) and nothing is applied
-partially once a request has failed.
+Setup is all-or-nothing wherever the backend allows it.  The first active map
+is read as a snapshot and both mutations are pre-validated against it before
+the first write: an unknown role, or a role whose snapshot ``credential``
+already requires a key that neither the environment nor a stored credential
+supplies, is rejected up front.  Nothing is retried here (the run manager owns
+retries).  The credentials are pushed before the overrides and are never rolled
+back, since no inverse route exists.  A failed override or a failed final
+verification restores every already overridden role to the model its snapshot
+recorded, in reverse order, before the original error is re-raised unchanged;
+only an overridden role whose snapshot recorded no model is logged and left in
+place.
 
 API keys are read from the environment only, through the SDK-convention
 helper of :mod:`klea_utils.llm`, and are pushed once per provider.  The secret
@@ -121,18 +131,32 @@ def apply_run_models(
         session = httpx.Client(timeout=limit)
 
     try:
-        active = _read_active_models(session, base, user, chat, limit, owns_client)
-        _require_roles(requested, active)
+        before = _read_active_models(session, base, user, chat, limit, owns_client)
+        _require_roles(requested, before)
 
         secrets = _provider_secrets(requested, environment)
+        _require_secrets(requested, before, secrets)
+
         for provider, secret in secrets.items():
             _push_credential(session, base, user, provider, secret, limit, owns_client)
 
-        for role, model in requested.items():
-            _set_override(session, base, user, chat, role, model, limit, owns_client)
+        overridden: list[tuple[str, str]] = []
+        try:
+            for role, model in requested.items():
+                _set_override(
+                    session, base, user, chat, role, model, limit, owns_client
+                )
+                overridden.append((role, _snapshot_model(before, role)))
 
-        resolved = _read_active_models(session, base, user, chat, limit, owns_client)
-        _require_credentials(resolved, requested)
+            resolved = _read_active_models(
+                session, base, user, chat, limit, owns_client
+            )
+            _require_credentials(resolved, requested)
+        except Exception:
+            _restore_overrides(
+                session, base, user, chat, overridden, limit, owns_client
+            )
+            raise
     finally:
         if owns_client and session is not None:
             session.close()
@@ -459,6 +483,80 @@ def _require_credentials(
                 "no stored or environment credential was accepted",
                 role=role,
             )
+
+
+def _require_secrets(
+    requested: Mapping[str, str],
+    active: Mapping[str, Any],
+    secrets: Mapping[str, str],
+) -> None:
+    """Reject a requested role that would run without a credential, up front.
+
+    The predicate matches :func:`_require_credentials`: a snapshot role whose
+    ``credential`` reports ``requires_key`` with ``source == "none"`` can only
+    be satisfied by a credential pushed in this pass, so no override is attempted
+    when neither a stored credential nor the environment supplies one.
+    """
+    for role, model in requested.items():
+        config = active.get(role)
+        credential = config.get("credential") if isinstance(config, Mapping) else None
+        if not isinstance(credential, Mapping):
+            continue
+
+        requires = bool(credential.get("requires_key"))
+        source = credential.get("source")
+        source_text = source.strip().lower() if isinstance(source, str) else ""
+        if not (requires and source_text == "none"):
+            continue
+
+        provider = _provider_of(model)
+        if provider is not None and provider in secrets:
+            continue
+
+        raise ModelOverrideError(
+            f"role '{role}' requires an API key that no environment credential "
+            "provides; the override was not attempted",
+            role=role,
+        )
+
+
+def _snapshot_model(active: Mapping[str, Any], role: str) -> str:
+    """Return the model ``role`` resolved to in the ``before`` snapshot, or ``""``."""
+    config = active.get(role)
+    model = config.get("model") if isinstance(config, Mapping) else None
+    return model if isinstance(model, str) else ""
+
+
+def _restore_overrides(
+    client: Any,
+    base: str,
+    user: str,
+    chat: str,
+    overridden: list[tuple[str, str]],
+    timeout: float,
+    owner: bool,
+) -> None:
+    """Restore every overridden role to its snapshot model, in reverse order.
+
+    Best effort: a role whose snapshot recorded no model is logged and left
+    alone, and a failed restore is logged rather than raised, so the caller can
+    re-raise the original failure unchanged.
+    """
+    for role, model in reversed(overridden):
+        if not model:
+            logger.warning(
+                "run_config: cannot restore role '%s'; the snapshot recorded no model",
+                role,
+            )
+            continue
+        try:
+            _set_override(client, base, user, chat, role, model, timeout, owner)
+        except ModelOverrideError as exc:
+            logger.warning(
+                "run_config: could not restore role '%s' to %s (%s)", role, model, exc
+            )
+        else:
+            logger.debug("run_config: restored role '%s' to %s", role, model)
 
 
 def _role_models(active: Mapping[str, Any]) -> dict[str, str]:

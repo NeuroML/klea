@@ -20,11 +20,15 @@ Published run directories under ``runs/`` that the index omits are rendered as
 extra lines marked ``index=missing`` -- ``drift`` when the run is complete,
 ``archived`` when it is retained, and an unmarked residue otherwise -- so the
 ``unindexed`` counter in the summary reflects them.
+
+Every metadata and metrics read goes through the schema-checking readers of
+:mod:`klea_eval.results` and :mod:`klea_eval.metrics`, so a stored record with an
+unsupported ``schema_version`` is surfaced as an error instead of being counted
+as an unreadable run.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import sys
 from pathlib import Path
@@ -56,55 +60,39 @@ except ImportError:  # pragma: no cover - run_manager always defines the statuse
 _UNREADABLE: Any = object()
 
 
-def _read_json(path: Path) -> Any | None:
-    """Read ``path`` as JSON, returning ``None`` when it cannot be read."""
+def _stored_metadata(run_dir: Path) -> results.RunMetadata | None:
+    """Read ``run_dir``'s envelope, or ``None`` when it cannot be read.
+
+    The read goes through :func:`klea_eval.results.read_metadata`, so the
+    ``schema_version`` of ``run.json`` is validated exactly as the inspection
+    commands validate it.  An unreadable envelope stays the historical "no
+    signal" case; an unsupported ``schema_version`` raises
+    :class:`klea_eval.results.ResultsSchemaError` instead of being counted.
+    """
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return results.read_metadata(run_dir)
+    except results.ResultsSchemaError:
+        raise
+    except (results.ResultsError, OSError, TypeError, ValueError):
         return None
 
 
 def _stored_task_success(run_dir: Path) -> Any:
     """Return the stored ``task_success`` for ``run_dir`` or ``_UNREADABLE``.
 
-    The value is read from the run's ``metrics.jsonl`` at the run root: the run
-    envelope (``record_type == metrics.RECORD_TYPE_RUN``) wins, and a turn
-    record is only consulted when no envelope carries the field.  A missing or
-    unreadable file, or a file with no signal at all, yields ``_UNREADABLE`` so
-    the caller never sees an exception.
+    The value comes from :func:`klea_eval.metrics.load_run`, the same
+    schema-checked reader the inspection commands use, so the report never
+    re-parses ``metrics.jsonl`` on its own.  A metrics failure yields
+    ``_UNREADABLE`` so the caller never sees an exception, while an unsupported
+    ``schema_version`` raises instead of being counted.
     """
     try:
-        text = workspace.metrics_path(run_dir).read_text(encoding="utf-8")
-    except (OSError, TypeError, ValueError):
+        summary = metrics.load_run(run_dir)
+    except metrics.MetricsSchemaError:
+        raise
+    except (metrics.MetricsError, OSError, TypeError, ValueError):
         return _UNREADABLE
-
-    envelope: Any = _UNREADABLE
-    turn: Any = _UNREADABLE
-    for raw_line in text.splitlines():
-        stripped = raw_line.strip()
-        if not stripped:
-            continue
-        try:
-            payload = json.loads(stripped)
-        except ValueError:
-            continue
-        if not isinstance(payload, dict):
-            continue
-
-        if payload.get("record_type") == metrics.RECORD_TYPE_RUN:
-            nested = payload.get("metrics")
-            if isinstance(nested, dict) and "task_success" in nested:
-                envelope = nested["task_success"]
-            else:
-                envelope = payload.get("task_success")
-            continue
-
-        if "task_success" in payload and turn is _UNREADABLE:
-            turn = payload["task_success"]
-
-    if envelope is not _UNREADABLE:
-        return envelope
-    return turn
+    return summary.task_success
 
 
 def _entry_signals(
@@ -113,14 +101,14 @@ def _entry_signals(
     """Return ``(task_success, expects_grade, readable)`` for an index entry."""
     try:
         run_dir = workspace.run_dir(entry.run_id, Path(root))
-        metadata = _read_json(results.run_metadata_path(run_dir))
+        metadata = _stored_metadata(run_dir)
     except (OSError, TypeError, ValueError):
         return None, False, False
 
-    if not isinstance(metadata, dict):
+    if metadata is None:
         return None, False, False
 
-    expects_grade = bool(metadata.get("expects_grade", False))
+    expects_grade = metadata.expects_grade
     task_success = _stored_task_success(run_dir)
     if task_success is _UNREADABLE:
         return None, expects_grade, False
@@ -140,12 +128,11 @@ def _unindexed_line(root: str | Path, run_id: str) -> str:
     from klea_eval import labels
 
     run_path = workspace.run_dir(run_id, Path(root))
-    metadata = _read_json(results.run_metadata_path(run_path))
-    stored = metadata if isinstance(metadata, dict) else {}
+    metadata = _stored_metadata(run_path)
 
-    case_id = stored.get("case_id") or "?"
-    status = stored.get("status")
-    expects_grade = bool(stored.get("expects_grade", False))
+    case_id = metadata.case_id if metadata is not None else "?"
+    status = metadata.status if metadata is not None else None
+    expects_grade = metadata.expects_grade if metadata is not None else False
 
     if workspace.is_archived(run_path):
         label = "archived"
@@ -155,7 +142,7 @@ def _unindexed_line(root: str | Path, run_id: str) -> str:
         task_success = _stored_task_success(run_path)
         if task_success is _UNREADABLE:
             task_success = None
-        if not stored:
+        if metadata is None:
             status = "incomplete"
             label = "unknown"
         else:

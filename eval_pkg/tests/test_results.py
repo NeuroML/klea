@@ -48,6 +48,9 @@ from __future__ import annotations
 
 import json
 import logging
+import subprocess
+import sys
+import threading
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -362,6 +365,90 @@ def test_appending_the_same_entry_twice_replaces_the_line(tmp_path: Path) -> Non
     lines = index_path(root).read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1
     assert entry.run_id in lines[0]
+
+
+# -- concurrent writers share one cross-process index lock ----------------
+def test_concurrent_writers_never_duplicate_or_lose_a_line(tmp_path: Path) -> None:
+    """A replacement and an append racing on the index keep both runs once."""
+    root = tmp_path / "workspace"
+    append_index_entry(_entry(run_id="run-shared"), root)
+
+    barrier = threading.Barrier(2)
+    errors: list[BaseException] = []
+
+    def replace_shared() -> None:
+        try:
+            barrier.wait(timeout=30)
+            append_index_entry(_entry(run_id="run-shared"), root)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the assertion
+            errors.append(exc)
+
+    def append_new() -> None:
+        try:
+            barrier.wait(timeout=30)
+            append_index_entry(_entry(run_id="run-new"), root)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the assertion
+            errors.append(exc)
+
+    threads = [
+        threading.Thread(target=replace_shared),
+        threading.Thread(target=append_new),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+
+    assert errors == []
+    assert not any(thread.is_alive() for thread in threads)
+    run_ids = [entry.run_id for entry in read_index(root)]
+    assert run_ids.count("run-shared") == 1
+    assert run_ids.count("run-new") == 1
+    assert sorted(run_ids) == ["run-new", "run-shared"]
+
+
+#: Appends one index line in a child interpreter, for the process-level variant.
+_WRITER_SCRIPT = """
+import sys
+
+from klea_eval.results import IndexEntry, append_index_entry
+
+append_index_entry(
+    IndexEntry(
+        run_id=sys.argv[2],
+        case_id="case-1",
+        status="completed",
+        timestamp="2026-01-01T00:00:00+00:00",
+    ),
+    sys.argv[1],
+)
+"""
+
+
+@pytest.mark.skipif(not sys.executable, reason="no interpreter to spawn a writer")
+def test_two_processes_appending_concurrently_keep_every_line(tmp_path: Path) -> None:
+    """Two writer processes against one index lose neither line."""
+    root = tmp_path / "workspace"
+    root.mkdir(parents=True, exist_ok=True)
+
+    processes = [
+        subprocess.Popen(
+            [sys.executable, "-c", _WRITER_SCRIPT, str(root), run_id],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for run_id in ("run-proc-a", "run-proc-b")
+    ]
+
+    for process in processes:
+        stdout, stderr = process.communicate(timeout=120)
+        assert process.returncode == 0, (stdout, stderr)
+
+    assert sorted(entry.run_id for entry in read_index(root)) == [
+        "run-proc-a",
+        "run-proc-b",
+    ]
 
 
 def test_append_index_entry_rejects_a_non_entry_argument(tmp_path: Path) -> None:

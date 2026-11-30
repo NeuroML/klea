@@ -339,7 +339,7 @@ def _run_one_case(
     attempt: int = 0,
 ) -> CaseRun:
     """Schedule, execute and store one case, isolating any failure of it."""
-    run_id = _run_id(case, harness_seed, overrides, endpoint)
+    run_id = _run_id(case, harness_seed, overrides, endpoint, base_url)
     # An archived run is still a published run, so it takes the same branch.
     complete = workspace.detect_state(run_id, root) in {
         workspace.RunState.COMPLETE,
@@ -378,6 +378,7 @@ def _run_one_case(
             harness_seed,
             model_overrides=overrides,
             endpoint=endpoint,
+            base_url=base_url,
             attempt=attempt,
             revision=1 if overwrite else 0,
         )
@@ -695,6 +696,7 @@ def _check_override_roles(
         seed,
         model_overrides=roles,
         endpoint=endpoint,
+        base_url=base_url,
     )
 
     try:
@@ -961,6 +963,7 @@ def _run_id(
     harness_seed: str | int | None,
     overrides: Mapping[str, str],
     endpoint: str | None = None,
+    base_url: str | None = None,
 ) -> str:
     """Derive the deterministic run id the run manager will use for ``case``.
 
@@ -969,7 +972,9 @@ def _run_id(
     an already complete one.  The derivation mirrors
     :func:`klea_eval.run_manager.start_run`: the caller's ``overrides`` are
     merged under the case's own model overrides (the case wins), and the merged
-    set plus ``endpoint`` enter the identity exactly as they do there.
+    set plus ``endpoint`` and ``base_url`` enter the identity exactly as they do
+    there, so the pipeline never derives an id different from the one the run
+    manager stores.
     """
     seed = _normalized_seed(case, harness_seed)
 
@@ -979,6 +984,7 @@ def _run_id(
         seed,
         model_overrides=merged,
         endpoint=endpoint,
+        base_url=base_url,
     )
     logger.debug(
         f"{case.case_id = }, {seed = }, {merged = }, {endpoint = }, {derived.run_id = }"

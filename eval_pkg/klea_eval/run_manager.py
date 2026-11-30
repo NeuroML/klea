@@ -191,6 +191,7 @@ def start_run(
     *,
     model_overrides: Mapping[str, str] | None = None,
     endpoint: str | None = None,
+    base_url: str | None = None,
     attempt: int = 0,
     revision: int = 0,
 ) -> RunContext:
@@ -201,6 +202,11 @@ def start_run(
     object does not carry its owning suite file, so the caller supplies it and
     the current working directory is never guessed.  Every declared fixture is
     copied into ``<run dir>/workspace/fixtures/``; the originals are left untouched.
+
+    ``model_overrides``, ``endpoint`` and ``base_url`` are the result-affecting
+    configuration of the run and are forwarded to
+    :func:`klea_eval.identity.derive_identity` unchanged, so the stored run id
+    matches the backend the run actually executes against.
 
     ``attempt`` counts a retry of the same run and ``revision`` counts an
     overwrite of it.  Both only enter the ``chat_id``, so a retried or
@@ -221,6 +227,7 @@ def start_run(
         seed,
         model_overrides=overrides,
         endpoint=endpoint,
+        base_url=base_url,
         attempt=attempt_number,
         revision=revision_number,
     )

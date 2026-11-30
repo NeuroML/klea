@@ -35,7 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from klea_eval import metrics, workspace
+from klea_eval import locking, metrics, workspace
 from klea_eval.metrics import SCHEMA_VERSION
 
 logger = logging.getLogger(__name__)
@@ -305,7 +305,10 @@ def append_index_entry(entry: IndexEntry, root: str | Path | None = None) -> Pat
     stale line(s) are dropped, the fresh line is placed last so file order
     stays age order, and the file is rewritten through a fsynced sibling moved
     into place with :func:`os.replace`.  The index therefore keeps exactly one
-    line per run, and the index path is returned.
+    line per run, and the index path is returned.  The whole read-modify-write
+    runs under the cross-process index lock of :mod:`klea_eval.locking`, so two
+    concurrent writers cannot lose each other's line; the lock is released on
+    every path, including an error.
     """
     if not isinstance(entry, IndexEntry):
         raise ResultsError(f"expected an IndexEntry, got {type(entry).__name__}")
@@ -321,27 +324,32 @@ def append_index_entry(entry: IndexEntry, root: str | Path | None = None) -> Pat
         ) from exc
 
     line = f"{text}\n".encode()
-    existing = read_index(root)
-    if any(stored.run_id == entry.run_id for stored in existing):
-        survivors = [stored for stored in existing if stored.run_id != entry.run_id]
-        survivors.append(entry)
-        _atomic_write(target, _index_payload(survivors, target))
-        logger.debug(f"{target = }, {entry.run_id = }, replaced its existing line")
-        return target
-
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-        try:
-            os.write(descriptor, line)
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
     except OSError as exc:
         raise ResultsError(f"could not append to '{target}': {exc}") from exc
 
-    logger.debug(f"{target = }, {entry.run_id = }")
-    return target
+    with locking.index_lock(target):
+        existing = read_index(root)
+        if any(stored.run_id == entry.run_id for stored in existing):
+            survivors = [stored for stored in existing if stored.run_id != entry.run_id]
+            survivors.append(entry)
+            _atomic_write(target, _index_payload(survivors, target))
+            logger.debug(f"{target = }, {entry.run_id = }, replaced its existing line")
+            return target
+
+        try:
+            descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+            try:
+                os.write(descriptor, line)
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+        except OSError as exc:
+            raise ResultsError(f"could not append to '{target}': {exc}") from exc
+
+        logger.debug(f"{target = }, {entry.run_id = }")
+        return target
 
 
 def read_index(root: str | Path | None = None) -> tuple[IndexEntry, ...]:

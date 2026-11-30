@@ -58,6 +58,14 @@ Each run is identified by a tuple of immutable, deterministic identifiers:
 
 **Rationale**: UUID v5 (SHA-1 based) gives deterministic, reproducible IDs without requiring external state. `run_id` stays stable for a given `case_id` and harness seed, so re-running a suite with the same seed is idempotent: the same `run_id` is derived and the same stored run is reused. `run_id` plus seed alone can repeat across users, so `chat_id` folds in `user_id`; the tuple (`run_id`, `user_id`, `chat_id`) is therefore collision-free even when two users evaluate the same case with the same seed, and one run is always exactly one chat session. This enables reproducible tracing and debugging.
 
+The normalized base URL of the backend endpoint is a result-affecting identity
+input alongside `case_id` and the harness seed: it is stripped of surrounding
+whitespace and of any trailing slashes before it enters the identity, so
+`https://api.example.test/` and `https://api.example.test` name the same backend
+and derive the same `run_id`, while a different host or port derives a different
+one.  Model output and provider pricing are backend-specific, so two endpoints
+must never share one stored result.
+
 ### Workspace Isolation
 
 Each evaluation run gets its own isolated directory under a dedicated, configurable evaluation workspace root that lives outside the source tree, so run data never mixes with code:
@@ -95,6 +103,14 @@ Model resolution follows a **role -> model map** strategy covering only the mode
    - Check case-level `run_config.model_overrides[role]`.
    - Fall back to harness-level default `role_model_map[role]`.
    - If neither exists, reject the turn with a clear error.
+
+Backend setup that precedes resolution is all-or-nothing: it pre-validates every
+configured provider secret before applying any of them, pushes the derived
+credentials as additive-only environment entries (an entry the operator already
+set is never overwritten), and snapshots the role overrides so a failure at any
+later point restores them.  A failed setup therefore leaves neither a
+half-applied credential nor a half-applied model override behind to affect the
+next run.
 
 **Model Configuration**:
 Each resolved model includes:

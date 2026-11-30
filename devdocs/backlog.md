@@ -86,6 +86,11 @@ Last updated: 2026-11-18.
   user-facing recipe: start the backend HITL-free so an out-of-root path is a
   non-halting tool error, and treat the run workspace as the case's assumed
   working directory.
+- Untrusted-suite sandboxing, **deferred**: containerise the evaluation
+  harness -- run it inside a Docker container -- instead of relying only on
+  the per-run `workspace/` cwd boundary above, so an untrusted suite author's
+  commands cannot reach the host.  Deferred until the first target suite is
+  selected, so the image contents and mounted paths match its needs.
 
 ## Tools
 
@@ -160,6 +165,15 @@ remaining ordered phases and deferred items.
   in the Retention bullet of `devdocs/system/agent-evaluation-harness.md`):
   re-hydrating an archived run's artifacts, and a second purge horizon for
   already-archived runs.
+- Provider credentials are additive only, **accepted**: applying a run's models
+  stores one key per provider that needs one and no inverse route exists to
+  remove a written credential, so a failed setup path can leave a stored key
+  behind.  The override sequence is otherwise all-or-nothing, restoring each
+  already overridden role's snapshot model on failure.
+- A failed post-marker removal, **accepted**: when the workspace tree cannot be
+  removed after the `ARCHIVED` marker has been written, the tree is left behind
+  for manual cleanup.  The run is still archived and still resolves, so the
+  leftover tree is a known residual, not drift.
 - Carve-out retained: process-group kill for case commands.  The harness shares
   the accepted deferred whole-tree-kill limitation recorded above for the agent's
   `run_command`: `subprocess.run`'s timeout kills only the direct child, so a
