@@ -1,13 +1,14 @@
 CLI Reference
 =============
 
-Vector store management
------------------------
+Agent  (WIP: coming soon)
+-------------------------
 
 .. toctree::
    :maxdepth: 1
 
-   klea-stores-create
+   klea-serve
+   klea
 
 RAG
 ---
@@ -17,6 +18,14 @@ RAG
 
    klea-rag-serve
    klea-rag
+
+Vector store management
+-----------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   klea-stores-create
 
 MCP
 ---
