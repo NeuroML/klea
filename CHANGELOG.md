@@ -19,6 +19,7 @@
 - New `/pathcheck`, `/pathcheck-stance` and `/hitl` session commands, offered in both the terminal and web clients.
 - New `klea-serve` flags for path checking and HITL.
 - A new `klea headless` subcommand for non-interactive runs.
+- A new `klea list-sessions` subcommand that prints the shared chat sessions newest first, one readable block per session giving its chat id, last-used time, title and a preview of its first query, so the chat id to pass to `--resume` can be found from the terminal.
 - A new `--unattended` switch for `klea headless`, which sets the safety options a prompt-free run needs.
 - The streamed `usage` event now also carries per-invocation token usage (`llm_usage`) beside the unchanged node totals, so each LLM call's spend can be attributed on its own.
 - Evaluator step retries now report their detail on the `inspect` event (`kind`, `plan_step`, `attempt`, `max_attempts`), so a retried step can be traced.
@@ -62,6 +63,7 @@
 - Internal evaluation-only stream fields are no longer shown in the terminal or web status panes.
 - An empty JSON block no longer appears in the plan and tool-execution inspection entries.
 - TUI: a plain message composed while a run is streaming is no longer lost: the composer refuses the submit before clearing the field, keeps the composed text and warns, while a real slash command still dispatches mid-run.
+- `--continue` in the terminal and web clients now resumes the most recently used chat instead of the most recently created one, because persisting a message now advances the chat's last-activity time.
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 
@@ -257,6 +259,7 @@
 ### Added
 
 - Session command `/mcp` (and `/mcp list`) lists the MCP servers configured for the backend and the tools each exposed at setup (issue 226; enable/disable and runtime add/remove come later).
+- `/mcp disable <server>` and `/mcp enable <server>` switch a configured MCP server off or on for the current chat: its tools are hidden from planning and refused if called, and `/mcp list` marks it disabled (issue 226).
 - The agent's user-facing answer nodes (`RouteDecision` for inline chat, `AnswerFromResults` for task answers) report the effective model that produced the reply, so questions like "which model are you running" are answerable.
 - The chat transcript shows concise progress notices for evaluator verdicts and reasoning conclusions via a new `notice` stream event/role. Notices are persisted as transcript rows but kept out of graph conversation memory.
 - Agent terminal UI (`klea tui`): a full-screen Textual client with the operating-mode and tool-access selectors in the status panel (choosing one sends `/mode` or `/access`), per-role model and credential dialogs, and the HITL / permission modals (ADR-0030/0037/0050).
