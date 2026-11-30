@@ -89,8 +89,9 @@ guessed value; ADR-0007 update 2026-10-14); guessed values keep the `session`
 option.  See ADR-0051 for review steps.
 
 An `input` ask carries `kind` plus `questions`, each entry carrying the
-blocked step's `step_number`, its `summary` and its `question`, and no
-`sections`; review asks carry `sections`.  The resume payload is unchanged
+blocked step's `step_number`, its `summary` and its `question`; a plain
+needs-input ask carries no `sections`, while the budget-exhausted guidance
+ask carries the plan-history `sections` like a review ask.  The resume payload is unchanged
 (`answers` / `action`).
 
 `context` carries the checkpointed session context (e.g. the agent operating

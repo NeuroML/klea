@@ -899,8 +899,52 @@ async def test_input_ask_mounts_inline_panel(fake_backend, make_app):
     assert fake_backend.calls[-1]["interrupt_response"] == {"answers": ["a.txt"]}
 
 
-async def test_input_ask_renders_questions_without_plan_history(fake_backend, make_app):
-    """An input ask shows its questions without abandoned plan versions."""
+async def test_guidance_input_ask_renders_plan_history_sections(fake_backend, make_app):
+    """A budget-exhausted guidance ask mounts the abandoned plan sections."""
+    fake_backend.scripts = [
+        [
+            {
+                "type": "interrupt",
+                "data": {
+                    "kind": "input",
+                    "sections": [
+                        {
+                            "title": "Plan version 1 (abandoned)",
+                            "body": "Abandoned: tool failed\nSteps:\n[FAILED] 1. read",
+                        }
+                    ],
+                    "questions": [
+                        {
+                            "step_number": 2,
+                            "summary": "Provide guidance to continue",
+                            "question": (
+                                "The automated replan budget is exhausted. "
+                                "How should I proceed?"
+                            ),
+                        }
+                    ],
+                    "interrupt_id": "i1",
+                },
+            }
+        ],
+    ]
+
+    app = make_app(fake_backend)
+    async with app.run_test() as pilot:
+        await _submit(pilot, app, "go")
+        await _settle(pilot, app)
+        assert app.screen.query_one(HitlPanel)
+        title = app.screen.query_one("#hitl-section-0-title", Static)
+        assert str(title.render()) == "Plan version 1 (abandoned)"
+        body = app.screen.query_one("#hitl-section-0-body", Static)
+        assert "Abandoned: tool failed" in str(body.render())
+        assert app.screen.query_one("#hitl-answer-0", Input)
+
+
+async def test_plain_input_ask_renders_questions_without_plan_history(
+    fake_backend, make_app
+):
+    """A plain input ask shows its questions without abandoned plan versions."""
     fake_backend.scripts = [
         [
             {

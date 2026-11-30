@@ -39,7 +39,7 @@
 - Web UI: a long chat transcript now mounts only its newest messages, so a long session stays responsive.
 - Web UI: the chat transcript now pages older messages in when you scroll to the top and the newer ones back when you return to the bottom, so a long chat can be read from start to finish while staying responsive.
 - Web UI: startup now loads only the open chat's messages and inspection history; other chats load when first opened, so startup no longer slows down as the session history grows (issue 248).
-- Needs-input HITL prompts no longer show abandoned plan versions, only the blocked step and its question.
+- Plain needs-input HITL prompts show only the blocked step and its question, without the abandoned plan versions, while the budget-exhausted guidance ask again shows the plan history.
 
 ### Fixed
 

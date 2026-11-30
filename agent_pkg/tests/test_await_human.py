@@ -126,6 +126,43 @@ def test_input_ask_omits_abandoned_plan_sections():
     assert "sections" not in payload
 
 
+def test_guidance_input_ask_includes_abandoned_plan_sections():
+    """A budget-exhausted guidance ask carries the abandoned plan versions."""
+    from klea_agent.nodes.await_human import AwaitHuman
+    from klea_agent.nodes.planner import Planner
+    from klea_agent.schemas import (
+        KleaAgentState,
+        PlanRevision,
+        PlanSchema,
+        StepSchema,
+    )
+
+    prior = PlanSchema(
+        step_list=[StepSchema(step_number=1, summary="read the input")],
+        status="in_progress",
+        plan_version=1,
+    )
+    guidance = Planner._guidance_step(prior, "tool failed")
+    state = KleaAgentState(
+        plan=PlanSchema(
+            step_list=[*prior.step_list, guidance],
+            status="needs_input",
+            plan_version=2,
+        ),
+        plan_history=[PlanRevision(version=1, abandoned_reason="tool failed")],
+    )
+    node = AwaitHuman(logging.getLogger("test"), "Awaiting", kind="input")
+
+    payload = node._ask(state)
+
+    assert payload["kind"] == "input"
+    assert [section["title"] for section in payload["sections"]] == [
+        "Plan version 1 (abandoned)",
+        "Current plan version 2",
+    ]
+    assert "tool failed" in payload["sections"][0]["body"]
+
+
 async def test_review_approve_runs_the_plan():
     """Approval resolves the review step, counts the round, clears feedback."""
     graph = _compile("review")

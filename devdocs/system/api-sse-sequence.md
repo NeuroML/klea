@@ -279,7 +279,9 @@ Notes:
   query while paused is rejected with 409.
 * **Input ask payload**: an input interrupt carries `kind` and `questions`,
   each carrying the blocked step's `step_number`, its `summary` and its
-  `question`, and no `sections`; review asks carry the plan-history `sections`.
+  `question`; a plain needs-input ask carries no `sections`, while the
+  budget-exhausted guidance ask carries the plan-history `sections`, as a
+  review ask does.
   The resume payload is unchanged
   (`answers` / `action`).
 * **Path permission**: a tool call that would touch a path outside the

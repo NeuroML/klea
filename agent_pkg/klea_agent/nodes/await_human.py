@@ -36,6 +36,13 @@ class ReviewResponse(BaseModel):
     feedback: str = ""
 
 
+#: Opening of the help question ``Planner._guidance_step`` synthesizes when the
+#: automated replan budget is exhausted (the one input ask that shows the plan
+#: history).  ``tests/test_await_human.py`` pins it by building the guidance
+#: step through ``Planner._guidance_step``, so the two literals cannot drift.
+GUIDANCE_QUESTION_PREFIX = "The automated replan budget is exhausted."
+
+
 class AwaitHuman(AwaitHumanNode[KleaAgentState]):
     """Agent policy for the generic HITL node (ADR-0046).
 
@@ -96,6 +103,14 @@ class AwaitHuman(AwaitHumanNode[KleaAgentState]):
                 for question in step.needs_input
             ]
             payload: dict[str, Any] = {"kind": "input", "questions": questions}
+            if getattr(state, "plan_history", None) and any(
+                question.startswith(GUIDANCE_QUESTION_PREFIX)
+                for step in state.plan.step_list
+                for question in step.needs_input
+            ):
+                # A guidance ask follows automated replans: show the attempts
+                # that already failed so the user can give informed direction.
+                payload["sections"] = state.plan_history_sections()
             self.logger.debug(
                 "AwaitHuman._ask: pausing for input with %d question(s)",
                 len(questions),
