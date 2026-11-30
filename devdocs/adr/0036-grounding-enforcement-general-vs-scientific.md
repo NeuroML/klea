@@ -58,7 +58,10 @@ Chosen option: **C. General mode MAY ground; Scientific mode MUST ground.**
   curated source, with evidence inspection, plan approval for consequential
   execution, independent verification against success criteria, and a closed
   provenance chain (ADR-0029 inv. 1-11).  Its verification runs as two nodes: a
-  ``Verifying claims`` node (groundedness, coverage, confidence; ADR-0009)
+  ``Verifying claims`` node (evidence and claim verification: one
+  ``ClaimVerification`` record per claim with its ``ClaimSource`` locator, a
+  ``quote``, a ``verdict`` and a ``reason``, so ``EvaluationSchema`` gains no
+  coverage or confidence field; ADR-0009)
   followed by the existing ``Evaluating`` (``OperationalEvaluator``), routed on
   ``state.mode.resolved``.  Only results satisfying the invariants are labelled
   **verified**.  Neither node sets ``verified``: the implemented assurance

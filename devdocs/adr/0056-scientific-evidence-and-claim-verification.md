@@ -113,6 +113,41 @@ coverage or confidence field: per-claim granularity lives in the records, so
 assurance stays two-valued -- `verified` only when every claim of every
 evidence-requiring step verifies, otherwise `unverified`.
 
+**Admissible evidence.** A claim is backed only by a source whose
+`ClaimSource.domain` is a configured stores-catalogue domain and whose locator
+came from that step's own `Retrieving evidence` hit. Anything else is context,
+not evidence, and cannot be cited as support for a claim.
+
+**Labelled exceptions.** Exactly two categories of non-store source are
+admitted, and they are recorded on the verdict record rather than on
+`ClaimSource`: `ClaimVerification` gains
+`origin: Literal["store", "user_supplied", "prior_work"] = "store"`, while
+`ClaimSource` stays a pure admissible locator. `user_supplied` covers a user
+statement or a user document: it is admitted immediately as attributed but not
+verified, and becomes a normal store source only after ingestion into a
+configured domain. `prior_work` covers claims about the run's own actions;
+those are verified operationally by `Evaluating` and never epistemically by
+`Verifying claims`.
+
+**Mode monotonicity.** Mode is monotone within a session. The gate fires at
+admission of the first user task query while the session is in general mode; a
+later upgrade to scientific is refused with the stable error code
+`mode_upgrade_refused` and a fixed message: the session's general-mode turns
+cannot have their provenance reconstructed, so a new chat is required. No
+`Mode` write happens on refusal. UIs render the code and the message and may
+offer to start a new chat. Downgrade from scientific to general stays
+explicit: it is recorded on `Mode` with a reason, never happens automatically,
+and retains the earlier verdicts and scientific labels. `claim_verification`
+is plan-scoped and must join the task reset.
+
+**Deterministic cannot-ground ask.** The cannot-ground ask is raised in code,
+not by the model: `Verifying claims` (and `Retrieving evidence` for the
+no-candidate or lookup-error case) writes a blocked `needs_input` step and sets
+`plan.status = "needs_input"`. It fires once, after the 2-re-retrieval cap is
+spent, and offers the existing three options (supply a source, explicitly
+switch to general, cancel). Proceeding without evidence continues to
+`Evaluating` and to the answer; soft `unverified` claims proceed with no ask.
+
 ### Consequences
 
 * Positive: grounding cannot be bypassed by the planner; the evidence
@@ -191,12 +226,10 @@ evidence-requiring step verifies, otherwise `unverified`.
   ADR-0041, ADR-0044, ADR-0051.
 * Still open and deliberately not decided here: provenance data model and
   no-bypass enforcement (scientific-mode.md section 5 row 4); claim and
-  citation authorship and the citation schema (rows 6 and 9); approved or
-  curated source definition (row 6); mode classification and resolution
-  (row 7); one-way downgrade enforcement (row 8); plan-approval mapping
-  (row 10); the evaluation harness (row 12); frontend scientific UX (row 13);
-  documentation hygiene (row 14); and the ratify-or-rewrite action on
-  ADR-0036 (row 11).
+  citation authorship and the citation schema (rows 6 and 9); plan-approval
+  mapping (row 10); the evaluation harness (row 12); frontend scientific UX
+  (row 13); documentation hygiene (row 14); and the ratify-or-rewrite action
+  on ADR-0036 (row 11).
 * Status note: this record proposes a decision of record and ratifies nothing.
   It does not move ADR-0029, ADR-0030, ADR-0035 or ADR-0036, and the date
   field is to be recorded when the decision is ratified.

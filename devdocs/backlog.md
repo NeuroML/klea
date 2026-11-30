@@ -122,6 +122,14 @@ Last updated: 2026-11-03.
   always `unverified` (ADR-0030/0036).  The claim-verification design is settled
   in `devdocs/system/scientific-mode.md` 9.1-9.3 and ADR-0056; this bullet now
   reads as implementation status.
+- Mode monotonicity (settled; `devdocs/system/scientific-mode.md` item 8,
+  ADR-0056): the gate fires at admission of the first user task query while the
+  session is in general mode, and a later upgrade to scientific is refused with
+  the stable error code `mode_upgrade_refused` and a fixed message -- the
+  session's general-mode turns cannot have their provenance reconstructed, so a
+  new chat is required.  No `Mode` write happens on refusal.  The downgrade
+  stays explicit, recorded on `Mode` with a reason and retaining the earlier
+  verdicts and labels.
 - Independent inline-answer verifier for `chat`-route answers (ADR-0029
   phase).
 - `eval_pkg` harness (see `devdocs/system/agent-evaluation-harness.md`).
@@ -133,8 +141,10 @@ Last updated: 2026-11-03.
   scientific mode uses the stores-retrieval
   implementations shared in `klea_utils` (the ones `klea_rag` wraps, with no
   RAG instance or orchestrator contacted), the approved-source definition and
-  the cannot-ground ask-the-user behaviour, mode classification/resolution,
-  one-way downgrade enforcement in `/mode`, and scientific HITL approval
+  the deterministic cannot-ground ask for the hard case only (no candidate
+  after the 2-re-retrieval cap; a soft `unverified` claim never asks), mode
+  classification/resolution,
+  and scientific HITL approval
   mapping (`devdocs/system/scientific-mode.md`).
 - Claim record (settled; `devdocs/system/scientific-mode.md` 9.1-9.3,
   ADR-0056): one `ClaimVerification` per claim -- `step_number`, `claim`, a
@@ -151,8 +161,9 @@ Last updated: 2026-11-03.
   claims` node writes the verdict, with domain-correctness and claim-validity
   duties; `EvaluationSchema` gains neither `claim_coverage` nor `claim_reason`,
   and nothing sets `verified` in code today (only `unverified` is implemented).
-- Later design work: claim and citation authorship, the citation schema and its
-  rendering.
+- Later design work: claim-set authoring and the answer-payload citation
+  shape; citation authorship is settled (`Verifying claims` authors claims and
+  citations) and UI rendering is under the frontend item.
 - Later design work: evidence-to-execution provenance and no-bypass
   enforcement.
 - Evidence marking (settled; 9.1-9.3, ADR-0056): routing guarantees every

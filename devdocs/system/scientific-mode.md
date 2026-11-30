@@ -130,11 +130,12 @@ Node names in this note are the registered graph labels used in agent_pkg/klea_a
 
 Retained (actionable defects):
 
-- (4) One-way downgrade is a rule without enforcement.  `/mode [general|
-  scientific]` permits both directions and the UI selectors dispatch the same
-  command; `Mode` carries requested/resolved/assurance/note but no downgrade
-  marker, so a general-to-scientific upgrade is neither rejected nor
-  recorded.
+- (4) One-way downgrade: decided.  `/mode [general|scientific]` and the UI
+  selectors still dispatch both directions, but a general-to-scientific
+  upgrade is now refused outright at the first-user-task-query trigger, with
+  the stable error code and message stated in item 8 below and no `Mode`
+  write on refusal.  The downgrade stays explicit and is recorded on `Mode`
+  with a reason, retaining the earlier verdicts and scientific labels.
 - (8) The stores domain-search note is stale: its status line still reads
   "draft reference note ... locked but not yet implemented tool contract"
   although the tool ships.  It also says "RAG/scientific mode", which is
@@ -157,14 +158,14 @@ changes.
 | 3 | Compulsory retrieval node and the stores-retrieval implementations shared in `klea_utils` (no RAG instance or orchestrator is contacted): placement decided -- the mid-plan `Retrieving evidence` sits between `Planning` and the execution-loop entry (`Binding tool calls` for `tool` steps, `Reasoning` for `reasoning` steps) for the executable steps it is routed -- so the step-evidence trigger is the routing guarantee: every executable step passes through `Retrieving evidence`, which decides necessity, catalogue domain and query together (sections 9.1 and 9.2).  Also decided: the step-evidence marking rule, the per-step domain choice and the evidence state shape (section 9.1), and a bounded re-query loop capped at 2 re-retrievals per step for an unsuccessful lookup (section 9.3). | no -- decided | retrieval layer, backend, API, web inspector, docs |
 | 4 | Provenance data model and no-bypass enforcement: evidence to step to execution to verification, with a scientific run unable to reach the answer without grounding and verification. | yes | backend state/schemas, API inspect/context, web and TUI provenance view, evaluation, docs |
 | 5 | Assurance semantics: decided -- only the planned `Verifying claims` node writes `claim_verification` verdicts (its `_update_state` is the sole writer of that state key); `Retrieving evidence` writes evidence only and `OperationalEvaluator._update_state` writes step statuses and attempt counts only.  `verified` is set only when every claim of every evidence-requiring step verifies, else assurance stays `unverified`; the two values suffice because per-claim granularity is carried by the records (section 9.3). | no -- decided | backend state, API context/route payload, web and TUI label, docs |
-| 6 | Approved/curated-source definition and the cannot-ground ask: criteria, curation owner, and the options offered (supply a source / explicitly switch to general / cancel). | yes | docs, backend `ModeDecision`/`ModeInformer`, API ask payload, web and TUI ask UI |
+| 6 | Approved/curated-source definition and the cannot-ground ask: admissible evidence is stores-only with two labelled exceptions, and the three ask options are decided (item 6); only the curation owner and the approval criteria remain open. | no -- decided except curation owner | docs, backend `ModeDecision`/`ModeInformer`, API ask payload, web and TUI ask UI |
 | 7 | Mode classification and resolution: source presence versus explicit request versus user choice, and the `ModeInformer` text. | yes | backend, API, web and TUI, docs (skeleton exists) |
-| 8 | One-way downgrade enforcement: reject general-to-scientific silently changing the mode, record the downgrade, and disable the upgrade in the selectors. | yes | backend command/state, API, web and TUI selectors, docs |
-| 9 | Citation-carrying answer variant replacing or extending `AnswerFromResults`: citation schema, what a citation references, and rendering. | yes | backend node/schema, API SSE payload, web and TUI renderer, docs |
+| 8 | One-way downgrade enforcement: decided -- a general-to-scientific upgrade is refused outright at the first-user-task-query trigger (item 8 below states the error code and message), no `Mode` write happens on refusal, and the downgrade stays explicit, recorded with a reason and retaining the earlier verdicts and labels. | no -- decided | backend command/state, API, web and TUI selectors, docs |
+| 9 | Citation-carrying answer variant replacing or extending `AnswerFromResults`: the answer-payload citation shape only -- citation authorship is settled (`Verifying claims` authors claims and citations), and UI rendering is under row 13. | yes | backend node/schema, API SSE payload, docs |
 | 10 | Scientific plan-approval / HITL mapping (ADR-0029 invariant 5) onto review steps (ADR-0051) and interrupt/resume (ADR-0046). | yes | backend, API pending interrupt, web and TUI review form, docs |
 | 11 | ADR ratification: a scientific-mode ADR once topology and verifier are decided; ratify or rewrite ADR-0036; decide whether ADR-0029/0030 stay accepted. | not blocking design; required before implementation is a decision of record | docs |
 | 12 | Scientific evaluation harness: can any `verified` claim be validated against a task set. | not blocking build; blocking validation of a `verified` claim | evaluation, docs |
-| 13 | Frontend scientific UX: mode, assurance, evidence, citations, the ask, and TUI parity. | not blocking (follows the API shapes) | web, TUI, API |
+| 13 | Frontend scientific UX: mode, assurance, evidence, citations and record rendering, the ask, and TUI parity. | not blocking (follows the API shapes) | web, TUI, API |
 | 14 | Documentation hygiene (section 6). | not blocking | docs |
 
 ## 6. Documentation hygiene actions
@@ -280,14 +281,25 @@ ADR-0030 stay `accepted`, ADR-0035 and ADR-0036 stay `proposed`.
    records, so `EvaluationSchema` gains neither `claim_coverage` nor
    `claim_reason`.
 
-6. Curated-source definition and the cannot-ground ask -- on cannot-ground,
-   stop and ask with exactly three options: supply a source, explicitly
-   switch to general, cancel.  Never downgrade silently.
+6. Curated-source definition and the cannot-ground ask -- admissible evidence
+   is stores-only: a claim is backed only by a source whose `ClaimSource.domain`
+   is a configured stores-catalogue domain and whose locator came from that
+   step's own `Retrieving evidence` hit; anything else is context, not evidence.
+   Exactly two labelled exceptions are admitted and recorded on the verdict
+   record (`ClaimVerification.origin`) rather than on `ClaimSource`:
+   `user_supplied` (a user statement or a user document -- admitted immediately
+   as attributed but not verified, and becoming a normal store source only after
+   ingestion into a configured domain) and `prior_work` (claims about the run's
+   own actions, verified operationally by `Evaluating`, never epistemically by
+   `Verifying claims`).  "Supply a source" therefore means ingest-then-admit.
+   On cannot-ground the run stops and asks with exactly three options: supply a
+   source, explicitly switch to general, cancel.  Never downgrade silently.
    Rationale: ADR-0030 option A, retained inside Scientific mode, plus the
    "no silent downgrade" driver (scientific-mode.md:39, :82-86); the three
    options are enumerated at scientific-mode.md:149.
-   Status: proposed as the behaviour; blocked on the approval criteria and
-   the curation owner.
+   Status: decided as the behaviour -- the admissible-evidence definition and
+   the three ask options are settled; only the approval criteria and the
+   curation owner remain open.
 
 7. Mode classification and resolution -- the mode is set at session start and
    driven by explicit request or user choice; source presence informs but does
@@ -295,16 +307,24 @@ ADR-0030 stay `accepted`, ADR-0035 and ADR-0036 stay `proposed`.
    Rationale: ADR-0030 defines the two modes (scientific-mode.md:39); the
    `ModeDecision`/`ModeInformer`/`Mode.note` skeleton already exists
    (scientific-mode.md:85-86, :150).
-   Status: proposed as the resolution rule; blocked on whether source
-   presence may auto-select the mode, which interacts with question 8.
+   Status: proposed as the resolution rule; no longer blocked by question 8,
+   because the general-to-scientific refusal is enforced at the mode gate
+   (item 8 below) whether or not source presence informs the choice.
 
-8. One-way downgrade enforcement -- reject general-to-scientific changes,
-   record the downgrade with a `Mode` marker, and disable the upgrade in the
-   selectors.
+8. One-way downgrade enforcement -- decided.  Mode is monotone within a
+   session: the gate fires at admission of the first user task query while the
+   session is in general mode, and a later upgrade to scientific is refused
+   with the stable error code `mode_upgrade_refused` and a fixed message: the
+   session's general-mode turns cannot have their provenance reconstructed, so
+   a new chat is required.  No `Mode` write happens on refusal; UIs render the
+   code and the message and may offer to start a new chat.
    Rationale: the retained defect that `/mode` permits both directions and
    `Mode` has no downgrade marker (scientific-mode.md:124-128), read against
    the "no silent downgrade" driver (scientific-mode.md:39).
-   Status: proposed as the rule; the mechanism shape is still open.
+   Status: decided, both the rule and the refusal contract.  Downgrade from
+   scientific to general stays explicit: it is recorded on `Mode` with a
+   reason, never happens automatically, and retains the earlier verdicts and
+   scientific labels.
 
 9. Citation-carrying answer -- extend `AnswerFromResults` with citation data
    instead of authoring a new answer node, keeping citations
@@ -312,8 +332,9 @@ ADR-0030 stay `accepted`, ADR-0035 and ADR-0036 stay `proposed`.
    Rationale: ADR-0029 requires traceability to sources (adr/0029:21) and
    attribution to step and evidence (adr/0029:74); the open framing is
    "replacing or extending `AnswerFromResults`" (scientific-mode.md:152).
-   Status: proposed as the variant choice; blocked on the citation schema,
-   what a citation references, and the rendering.
+   Status: proposed as the variant choice; claim and citation authorship is
+   settled (`Verifying claims` authors both), so only the answer-payload
+   citation shape remains open; UI rendering is under row 13.
 
 10. Scientific plan-approval / HITL -- map ADR-0029 invariant 5 (gated
     consequential execution) onto review-as-plan-step (ADR-0051) and
@@ -386,8 +407,12 @@ general path keeps every node it has today.
   (`utils_pkg/klea_utils/graph/base.py:630-644`), and a post-filter cannot yield
   an unlisted name (`rag_pkg/klea_rag/nodes/classify_question.py:129-149`), so
   an omission is inexpressible: the only exits are a catalogue domain or an
-  explicit no-domain token.  A step that requires evidence is the step whose
-  retrieval returned a catalogue domain.
+  explicit no-domain token.  Necessity follows from the plan: every executable
+  step -- pending, no `needs_input`, not a `review` checkpoint -- is routed
+  through retrieval, so the requirement is a plan-time property of the step.
+  Which catalogue domain applies, and whether a hit exists, is decided at
+  retrieval time.  A step the retrieval node cannot place in any domain is a
+  hard case caught by the evaluator, never assumed grounded.
 - `ClaimSource.domain` must equal the domain chosen for the step.  The record's
   source locator and the retrieval decision therefore agree by construction, so
   a record naming a different domain is a defect rather than a variant.
@@ -493,16 +518,26 @@ general path keeps every node it has today.
   decision: with no catalogue, an unreadable catalogue or no domain that fits
   the step, the node runs no search, reports coverage as unknown, and the run
   ends in `unplannable` or a `needs_input` step, never in an `undefined` domain
-  and never in an invented one.  Truncation is always visible as a flag plus a
-  note.  The check has no `state.query` dependency, so an empty or non-task
-  turn simply carries no task-specific coverage.
+  and never in an invented one.  The residual no-evidence cases are all
+  fail-closed and named here so none degrades to a silent pass: no catalogue
+  domain fits the step, an empty or unreadable catalogue, a retrieval error,
+  every hit rejected by the similarity floor, a cap spent with no quote, and an
+  evaluator retry that arrives without a re-retrieval.  Truncation is always
+  visible as a flag plus a note.  The check has no `state.query` dependency, so
+  an empty or non-task turn simply carries no task-specific coverage.
 - How unknown coverage reaches the user.  The design does not pretend to know
   the contents of a store it did not read:
   1. Assurance stays the literal `unverified`; this node never sets `verified`.
-  2. The cannot-ground path ends in `unplannable`, not in an answer, and
-     `needs_input` steps ask the user when source existence is unknown
-     (planner.py:381-397, :407-409).
-  3. The answer states explicitly what could not be verified, backed by the
+  2. The soft case -- a candidate exists but does not support the claim: the
+     record stays `unverified` with its `reason`, `Evaluating` may replan or
+     answer, and the answer states what could not be verified rather than
+     pretending the claim was grounded.
+  3. The hard case -- no candidate at all: after the 2-re-retrieval cap is
+     spent, one deterministic ask is raised in code (a blocked `needs_input`
+     step and `plan.status = "needs_input"`), releasing to `Evaluating` and the
+     answer if the user supplies nothing; the general path, which never gates
+     on evidence, always answers.
+  4. The answer states explicitly what could not be verified, backed by the
      per-step `claim_verification` verified/unverified counts and by the
      existing no-hit signal
      (`utils_pkg/klea_utils/stores/stores.py:357-365`) instead of an
@@ -568,6 +603,30 @@ general path keeps every node it has today.
   evidence, the chosen domain and the query, never a verdict.  Assurance stays
   the literal `unverified` until every claim of every evidence-requiring step
   verifies.
+
+#### Terminology and authorship
+
+One term, one definition, one authoring node; everything below uses these
+words only in this sense.
+
+- **Record** -- a single `search_stores` result entry (domain, file name,
+  headings), stored by `Retrieving evidence`.  A record need not carry a
+  source: its locator defaults are empty strings, and a hit below the
+  similarity floor never becomes a record.
+- **Evidence** -- the chosen domain, the query and the records for a step,
+  authored by `Retrieving evidence`.
+- **Source** -- the admissible `ClaimSource` locator triple (domain, file name,
+  headings) that a claim is checked against, authored by `Verifying claims`.
+- **Claim** -- the atomic assertion under check, authored by `Verifying
+  claims`.
+- **Citation** -- a record -> source pair plus its `step_number`, authored by
+  `Verifying claims`.
+- **Verdict** -- the `ClaimVerification` status, `reason` and `origin`
+  (`store`, `user_supplied` or `prior_work`), whose sole writer is `Verifying
+  claims`.
+
+`Verifying claims` is therefore the sole claim and citation author as well as
+the sole verdict writer; `Retrieving evidence` authors evidence only.
 
 #### Claim record shape
 
@@ -639,8 +698,10 @@ subsection supplies the concrete field shape, the container keying and the
   every evidence-requiring step verifies, and the two values suffice because
   per-claim granularity is carried by the records.  `EvaluationSchema` gains
   neither `claim_coverage` nor `claim_reason`; the answer cites the per-step
-  records plus the existing no-hit signal.  Claim and citation authorship is the only
-  part of item 6 still open; claim identity is settled above.  How many
+  records plus the existing no-hit signal.  Claim-set authoring and the answer-payload citation shape are the only parts
+  of item 6 still open -- citation authorship itself is settled (`Verifying
+  claims` authors claims and citations) and UI rendering is under row 13;
+  claim identity is settled above.  How many
   records exist at all -- what decides that a step requires evidence -- is
   settled in sections 9.1 and 9.2.
 
@@ -679,7 +740,10 @@ does the claim stay `unverified` and the run continue to `Evaluating`.
   `reason` set, the run proceeds to `Evaluating` and then to the answer, and
   assurance stays the literal `unverified`.  Nothing in this loop ever sets
   `verified`, and an exhausted loop is not a run failure: the answer states
-  what could not be verified instead of answering as if it had been.
+  what could not be verified instead of answering as if it had been.  This is
+  the soft case; only the hard case -- no candidate at all -- raises the
+  single deterministic ask described in "How unknown coverage reaches the
+  user".
 - **Why this path, not an intra-node retry.** The retry is modelled on the
   cross-node feedback path, not on the intra-node `max_validation_retries`
   loop (`utils_pkg/klea_utils/nodes/abstract.py:354-360`, `:435-440`,
