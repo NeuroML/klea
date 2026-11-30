@@ -403,8 +403,8 @@ Last updated: 2026-11-03.
   not look like the model's own tool call) is the crux.  Full notes and the
   chosen "B'" shape: `system/run-command.md`.
 
-- `/skills` (ADR-0047): **deferred** -- skills are not designed yet, so the
-  command surface is undefined.  Design skills support first; tracked in
+- `/skills` (ADR-0047): **designed, not implemented** -- the design is
+  recorded in ADR-0063; the skills code is not written yet.  Tracked in
   https://github.com/NeuroML/klea/issues/51.  The loading contract is now
   decided in `adr/0063-skills-loading-and-discovery.md`: dual invocation
   (Planner tool call plus an explicit `/skills` command over one shared body

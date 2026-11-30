@@ -222,8 +222,9 @@ Notes:
   tab; the TUI stops the worker and cancels server-side, then quits).  The web
   header's exit button runs the same action but confirms first.
 * Custom `/prompt` commands (opencode-style templates) expand to a normal
-  query and persist normally.  `/skills` is **deferred**: skills are not
-  designed yet, so the surface is not defined (see backlog).
+  query and persist normally.  `/skills` is **designed, not implemented**: the
+  design is recorded in `adr/0063-skills-loading-and-discovery.md`, and the
+  skills code is not written yet (see backlog).
 * A leading `//` is not a command (the frontend and backend both treat it as
   ordinary text and send it as-is); a true single-slash escape is deferred
   since both sides must agree on it.
