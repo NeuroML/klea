@@ -319,6 +319,11 @@ class ChatData(TypedDict):
     #: Absolute stores-JSON path selected for this chat (``/stores <path>``);
     #: ``None`` means the deployment default (``KLEA_STORES_CONFIG_FILE``).
     stores_config: NotRequired[str | None]
+    #: True while the chat's stored messages and events have not been fetched
+    #: yet: a lazy startup hydration loads them only for the open chat, and
+    #: the rest when first opened (:func:`klea_utils.ui.client.hydrate_chat_history`).
+    #: Absent for a chat created or fully loaded in this session.
+    history_pending: NotRequired[bool]
 
 
 # Per-chat data store.  External modules may read/write this dict
