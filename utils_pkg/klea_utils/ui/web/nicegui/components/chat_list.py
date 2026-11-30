@@ -26,6 +26,7 @@ from nicegui import background_tasks, ui
 from klea_utils.ui.client import (
     create_chat_on_server,
     delete_chat_on_server,
+    hydrate_chat_history,
     rename_chat_on_server,
 )
 from klea_utils.ui.state import (
@@ -73,10 +74,31 @@ def attach_chat_list(ctx: PageContext) -> None:
     """
 
     def _switch_chat(chat_id: str) -> None:
-        """Switch the active chat without a page reload."""
+        """Switch the active chat without a page reload.
+
+        A chat whose stored history was not loaded at startup is fetched
+        first and rendered once it arrives (issue 248).
+        """
         safe_set_user("chat_id", chat_id)
         ctx.chat_id = chat_id
         logger.debug("chat_id=%s user_id=%s", chat_id, ctx.user_id)
+        chat = chats.get(f"{ctx.user_id}:{chat_id}")
+        if chat is not None and chat.get("history_pending"):
+            ctx.refresh_chat_list()
+            background_tasks.create(_load_and_show(chat_id))
+            return
+        _show_chat()
+
+    async def _load_and_show(chat_id: str) -> None:
+        """Load a chat's stored history, then show it if still active."""
+        await hydrate_chat_history(ctx.server_url, ctx.user_id, chat_id)
+        if ctx.chat_id != chat_id:
+            logger.debug("chat %s loaded after switching away; not shown", chat_id)
+            return
+        _show_chat()
+
+    def _show_chat() -> None:
+        """Re-render every view for the active chat."""
         ctx.render_chat_area()
         ctx.refresh_chat_list()
         ctx.refresh_status_pane()

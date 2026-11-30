@@ -163,3 +163,165 @@ async def test_session_preview_is_hydrated(_mock_client):
     await client.hydrate_chats("http://backend", "u")
 
     assert chats["u:c1"]["preview"] == "show me X"
+
+
+class _TwoChatServer:
+    """Fake server with two chats; records every requested path (issue 248)."""
+
+    def __init__(self) -> None:
+        self.paths: list[str] = []
+        self.fail_messages = False
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.paths.append(path)
+        if path == "/chat/u":
+            return httpx.Response(
+                200,
+                json=[
+                    {"chat_id": "c1", "title": "C1", "created_at": 0},
+                    {"chat_id": "c2", "title": "C2", "created_at": 0},
+                ],
+            )
+        if path.endswith("/messages"):
+            if self.fail_messages:
+                return httpx.Response(500)
+            chat_id = path.split("/")[3]
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "role": "user",
+                        "content": f"hello from {chat_id}",
+                        "metadata": None,
+                        "created_at": 0,
+                    }
+                ],
+            )
+        if path.endswith("/events"):
+            return httpx.Response(200, json=_EVENTS)
+        if path == "/chat/u/c2/context":
+            # A pending ask on the chat that is not opened at startup.
+            return httpx.Response(
+                200,
+                json={
+                    "context": None,
+                    "pending_interrupt": {"kind": "input", "interrupt_id": "i2"},
+                },
+            )
+        if path.endswith("/context"):
+            return httpx.Response(
+                200, json={"context": None, "pending_interrupt": None}
+            )
+        return httpx.Response(404)
+
+    def loaded(self, part: str) -> list[str]:
+        """Return the chat ids whose *part* (messages/events) was requested."""
+        return [p.split("/")[3] for p in self.paths if p.endswith(f"/{part}")]
+
+
+@pytest.fixture
+def two_chat_server(monkeypatch) -> _TwoChatServer:
+    server = _TwoChatServer()
+    real = httpx.AsyncClient
+
+    def _factory(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(server.handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(client.httpx, "AsyncClient", _factory)
+    return server
+
+
+class TestLazyHydration:
+    """A lazy startup loads only the open chat's history (issue 248)."""
+
+    async def test_default_still_loads_every_chat(self, two_chat_server):
+        await client.hydrate_chats("http://backend", "u")
+
+        assert two_chat_server.loaded("messages") == ["c1", "c2"]
+        assert "history_pending" not in chats["u:c2"]
+
+    async def test_lazy_loads_only_the_open_chat(self, two_chat_server):
+        await client.hydrate_chats(
+            "http://backend", "u", lazy=True, active_chat_id="c1"
+        )
+
+        assert two_chat_server.loaded("messages") == ["c1"]
+        assert two_chat_server.loaded("events") == ["c1"]
+        assert chats["u:c1"]["messages"][0]["text"] == "hello from c1"
+        assert "history_pending" not in chats["u:c1"]
+        other = chats["u:c2"]
+        assert other["history_pending"] is True
+        assert other["messages"] == []
+        # The cheap per-chat context still loads, so the chat list can flag
+        # the ask pending on a chat that is not open.
+        assert two_chat_server.loaded("context") == ["c1", "c2"]
+        assert other["turn_status"] == {"kind": "awaiting_input"}
+        assert other["name"] == "C2"
+
+    async def test_lazy_new_chat_loads_no_history(self, two_chat_server):
+        await client.hydrate_chats("http://backend", "u", lazy=True, active_chat_id="")
+
+        assert two_chat_server.loaded("messages") == []
+        assert two_chat_server.loaded("events") == []
+        assert chats["u:c1"]["history_pending"] is True
+        assert chats["u:c2"]["history_pending"] is True
+
+    async def test_opening_a_pending_chat_loads_it_once(self, two_chat_server):
+        await client.hydrate_chats("http://backend", "u", lazy=True, active_chat_id="")
+
+        assert await client.hydrate_chat_history("http://backend", "u", "c2")
+        chat = chats["u:c2"]
+        assert chat["messages"][0]["text"] == "hello from c2"
+        assert [e["type"] for e in cast(list[dict], chat["inspector_entries"])] == [
+            "query",
+            "inspect",
+        ]
+        assert "history_pending" not in chat
+        # A second open does not fetch or replay the events again.
+        assert not await client.hydrate_chat_history("http://backend", "u", "c2")
+        assert two_chat_server.loaded("messages") == ["c2"]
+        assert len(chat["inspector_entries"]) == 2
+
+    async def test_concurrent_opens_load_once(self, two_chat_server):
+        import asyncio
+
+        await client.hydrate_chats("http://backend", "u", lazy=True, active_chat_id="")
+
+        results = await asyncio.gather(
+            client.hydrate_chat_history("http://backend", "u", "c2"),
+            client.hydrate_chat_history("http://backend", "u", "c2"),
+        )
+
+        assert sorted(results) == [False, True]
+        assert two_chat_server.loaded("events") == ["c2"]
+        assert len(chats["u:c2"]["inspector_entries"]) == 2
+
+    async def test_failed_load_is_retried_on_the_next_open(self, two_chat_server):
+        await client.hydrate_chats("http://backend", "u", lazy=True, active_chat_id="")
+        two_chat_server.fail_messages = True
+
+        assert not await client.hydrate_chat_history("http://backend", "u", "c2")
+        assert chats["u:c2"]["history_pending"] is True
+        assert chats["u:c2"]["inspector_entries"] == []
+
+        two_chat_server.fail_messages = False
+        assert await client.hydrate_chat_history("http://backend", "u", "c2")
+        assert chats["u:c2"]["messages"][0]["text"] == "hello from c2"
+
+    async def test_repeat_hydration_does_not_unload_an_opened_chat(
+        self, two_chat_server
+    ):
+        await client.hydrate_chats("http://backend", "u", lazy=True, active_chat_id="")
+        await client.hydrate_chat_history("http://backend", "u", "c2")
+
+        await client.hydrate_chats("http://backend", "u", lazy=True, active_chat_id="")
+
+        assert "history_pending" not in chats["u:c2"]
+        assert not await client.hydrate_chat_history("http://backend", "u", "c2")
+        assert len(chats["u:c2"]["inspector_entries"]) == 2
+
+    async def test_unknown_or_local_chat_is_not_fetched(self, two_chat_server):
+        assert not await client.hydrate_chat_history("http://backend", "u", "nope")
+        assert two_chat_server.paths == []
