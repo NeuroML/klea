@@ -181,6 +181,17 @@ persisted server-side and rehydrated on load:
   non-zero.  `usage` events are therefore **not** stored: they are a projection
   of checkpointed state (same reasoning as `context`; see ADR-0032).
 
+The web UI hydrates lazily (issue 248): on startup `hydrate_chats(...,
+lazy=True, active_chat_id=...)` lists every chat and fetches each one's
+`/context` (cheap, and it carries the pending ask the chat list flags), but
+fetches `/messages` and `/events` only for the chat the page opens (none for a
+new chat).  The other chats are marked `history_pending` and
+`ui/client.py:hydrate_chat_history` loads them the first time they are
+switched to; the flag is cleared before the first request (so the events are
+replayed once) and restored on failure (so the next open retries).  Startup
+therefore no longer grows with the whole history.  The TUI already hydrates
+only the chat it opens.
+
 Only these UI-relevant events are persisted; `progress`/`ping`/`token` are
 transient, and `complete`/`tool`/`notice`/`interrupt` are covered by the
 transcript.
