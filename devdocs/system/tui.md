@@ -27,7 +27,10 @@ It connects to a running `klea-agent-serve` / `klea-rag-serve` over HTTP/SSE
 and renders **one active session at a time**, with a summonable picker to
 switch or resume.  It is a thin client (ADR-0026): the server owns sessions,
 checkpoints and graph state; the TUI holds a hydrated projection (`ChatData`)
-that it may discard and reload at any time.
+that it may discard and reload at any time.  The `headless` subcommand is a
+third client of the same server: it posts one query to `/query/stream` and
+prints the answer, with no UI and no local projection, attaching to a running
+server or spawning a local one (`docs/cli/klea.rst`).
 
 Data flow:
 
@@ -61,8 +64,34 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
 * **Status panel** (right, full height): the app title and server line, the
   operating-mode / tool-access selectors, the resolved models, the streamed
   state sections, and token usage (input, output, and cached reads when
-  present).  Everything up to (and including) the token usage is fixed, so it
-  is always visible; only the state sections below (the plan etc.) scroll.
+  present).  The usage group is the `#status-usage` Collapsible: its title is
+  the thread total in the compact abbreviated form (both that title and the
+  plain-total fallback route through `_usage_line`), and its expanded body
+  keeps the verbose format: it groups one entry per model under its provider
+  -- a provider heading, with the model name and, one indent level deeper,
+  its input figure (with the cached subset when non-zero) and then its
+  output figure on two separate indented lines.  The entries are seeded from
+  `token_usage_by_model`, keyed by the effective model string; a key carrying
+  no provider namespace falls back to a provider-less group, so no model entry
+  is dropped.  The per-model rows come only from a hydrated chat, so a live
+  turn leaves them empty, and when there is no breakdown the group shows only
+  the plain total line.  Whether the group was left expanded persists as the
+  `status_usage_expanded` key, alongside `status_models_expanded`.  The models
+  group and the usage group follow one another as a single border-free block:
+  no separator widget is mounted between them, neither group leaves a blank
+  spacer row (`#status-models` and `#status-usage` both carry `margin-bottom:
+  0; padding-bottom: 0`), and neither paints a drawn top border (`border-top:
+  none` on both ids, clearing the `border-top: hkey $background` that Textual's
+  `Collapsible` default would draw at the models/usage boundary; the scrolling
+  state-section collapsibles keep their own keyline, except the first scrolling section whose top keyline is cleared so it never doubles the closing rule above it; a keyline is therefore drawn only between multiple state sections (N sections draw N-1 separators).  Everything
+  up to (and including) the token usage is fixed, so it is always visible, and
+  the single end-of-usage `status-divider` closes that static usage area: it is
+  the last child of `#status-fixed`, sitting directly below the usage group,
+  with no blank line between the last usage row and it, so it belongs to the
+  fixed block and never scrolls with the state sections, which begin directly
+  with the plan (the plan etc.).  A TUI session started before this change
+  keeps the stylesheet it loaded at startup (`klea_utils` is installed
+  editable), so restart the client to see the border-free block.
   State sections persist across turns rather than being cleared: starting a
   turn drops only the transient tool-round section, so the plan and other
   state stay visible until the streamed `state` events replace them.  Each
@@ -148,10 +177,23 @@ The three shared modules are extracted in Phase 1 so the web and TUI share one
 source of truth for the event contract; NiceGUI-only drivers (`run_stream`,
 `stop_stream`) stay in the web package.
 
+Commands are the one place the TUI forwards rather than handles: it merges the
+server catalogue (`GET /commands`) into its `/` menu and sends a server command
+to the graph, which runs it.  The path-check and HITL toggles arrive this way --
+`/pathcheck` (`strict|declared|off`), `/pathcheck-stance` (`deny|allow`) and
+`/hitl` (`on|off`) -- so the TUI only dispatches them, with no local state of
+its own.
+
 ## Event consumption
 
 The event catalogue and payload shapes are fixed by `system/streams.md`; the
-TUI must not reinterpret them.  Per event:
+TUI must not reinterpret them.  The transcript renders named message-dict keys
+only and must never render not-displayed stream fields (`retry_count`,
+`max_retries`, and the nested `details` container key, which is the
+`NodeStreamData` payload echoing itself rather than user data);
+`drop_not_displayed` implements the filtering rule documented
+in `devdocs/system/streams.md`.  Per
+event:
 
 | Event | TUI behaviour | Web counterpart |
 |-------|---------------|-----------------|
@@ -178,7 +220,11 @@ widgets refresh on the app loop.  Stop cancels the worker and best-effort
 still be running (`apply_stopped_tool_round`, the same rows the server
 stores).  A failure `resume` re-runs with `resume=True`; a HITL
 answer/cancel re-runs with `interrupt_response` / `interrupt_cancel` (I6).
-Switching sessions is refused while a run is streaming.
+Switching sessions is refused while a run is streaming.  A plain message
+submitted from the composer during a run is likewise refused: the submit is
+caught before the field is cleared, so the composed text stays in place and a
+warning notification says a run is already in progress, while a real slash
+command (for example `/exit` or `/sessions`) still dispatches mid-run.
 
 A query is also blocked (with a warning pointing at `Ctrl+M`) while a
 **required** model or provider API key is unresolved
@@ -228,7 +274,22 @@ enforcement point for each:
   against a chat that has vanished fails loudly.  The web UI dispatches the
   PATCH in one background task (its `/rename` hook is synchronous), and the TUI
   refreshes the chat header and picker only on success.  `--continue` resumes
-  the most recently updated session and `--resume <chat_id>` loads one.
+  the most recently used session -- the chat with the newest `updated_at`,
+  which message persistence, a rename or a model-override change all advance
+  -- and `--resume <chat_id>` loads one.
+* `klea list-sessions` is a fourth backend client: it prints the server's
+  chats -- newest first -- one block per session, and takes `--limit`/`-n`,
+  `--json` and `--no-preview`.  A block's header is
+  `* <chat_id> | <last used> | <title>` (the title field and its `|` are
+  dropped when the chat has no title), followed by the stored first-query
+  preview (already truncated to `CHAT_PREVIEW_MAX_CHARS`, so it is never
+  re-truncated) quoted verbatim on `> ` lines and closed by a lone `>`; a
+  chat with no preview yet, or a `--no-preview` run, prints the header line
+  only.  Consecutive blocks are separated by a single blank line, with none
+  before the first or after the last.  `--json` still prints one array of
+  `chat_id` / `title` / `updated_at` / `preview` objects.  The printed chat
+  id is what `--resume` takes, and the newest entry is the `--continue`
+  target.
 * `user_id` resolves through one seam (`klea_utils/ui/identity.py`):
   `--user-id` > `KLEA_USER_ID` > a persisted host-local UUID, the last only for
   a loopback server (I5).  The identity key is the server app

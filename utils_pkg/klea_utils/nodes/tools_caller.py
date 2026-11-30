@@ -333,6 +333,7 @@ class ToolsCallerNode(
             on_dispatch=lambda dispatched: self._stream_dispatched_tools(
                 state, dispatched
             ),
+            disabled_servers=list(getattr(state, "disabled_mcp_servers", []) or []),
             **meta_kwargs,
         )
         self.logger.debug(f"{results =}")

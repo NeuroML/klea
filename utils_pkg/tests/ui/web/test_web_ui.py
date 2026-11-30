@@ -229,6 +229,52 @@ async def test_empty_state_prompts_when_a_required_model_is_missing(
     await utils_user.should_see("Choose models")
 
 
+async def test_chat_history_loads_only_when_the_chat_is_opened(
+    fake_backend, utils_user
+):
+    """Startup loads no chat's history; opening a chat fetches it (issue 248)."""
+    # Real timestamps: Windows cannot convert the epoch (0) to local time, so
+    # the chat-list tooltip would fail before the second chat is drawn.
+    created = 1_764_000_000.0
+    fake_backend.chats = [
+        {"chat_id": "c1", "title": "First Chat", "created_at": created},
+        {"chat_id": "c2", "title": "Second Chat", "created_at": created},
+    ]
+    fake_backend.messages["c2"] = [
+        {
+            "role": "user",
+            "content": "hello from the second chat",
+            "metadata": None,
+            "created_at": created,
+        }
+    ]
+
+    def _history_requests() -> list[str]:
+        return [
+            r.url.path
+            for r in fake_backend.requests
+            if r.url.path.endswith(("/messages", "/events"))
+        ]
+
+    await utils_user.open("/")
+    await utils_user.should_see("Second Chat", retries=50)
+    # The page opens a new chat, so no stored history is needed yet.
+    assert _history_requests() == []
+
+    items = [
+        item
+        for item in utils_user.find(ui.item).elements
+        if any(
+            "Second Chat" in str(getattr(node, "text", "") or "")
+            for node in [item, *item.descendants()]
+        )
+    ]
+    assert items
+    UserInteraction(utils_user, {items[0]}, None).click()
+    await utils_user.should_see("hello from the second chat", retries=50)
+    assert _history_requests() == ["/chat/u/c2/messages", "/chat/u/c2/events"]
+
+
 async def test_session_list_shows_hydrated_chats(fake_backend, utils_user):
     """A chat returned by the backend appears in the session list."""
     fake_backend.chats = [{"chat_id": "c1", "title": "First Chat", "created_at": 0}]
@@ -430,12 +476,272 @@ async def test_status_pane_caps_each_section_body_with_an_inline_budget(
     await utils_user.should_not_see("Memory")
 
 
+async def test_status_pane_hides_not_displayed_detail_keys(fake_backend, utils_user):
+    """The status pane never stringifies detail keys that are not displayed.
+
+    Only the whitelisted detail keys are rendered: internal bookkeeping such
+    as ``retry_count``/``max_retries`` must stay out of the rendered text, at
+    the top level and nested, while a displayed key still shows.
+    """
+    from typing import cast
+
+    from klea_utils.ui.state import StateSection, ensure_chat
+
+    chat = ensure_chat("u", "")
+    section = {
+        "heading": "Details",
+        "display": "",
+        "summary": "",
+        "details": {
+            "retry_count": 1,
+            "max_retries": 3,
+            "route": "task",
+            "nested": {"retry_count": 2, "step": 1},
+        },
+        "preformatted": False,
+    }
+    chat["state_sections"]["details"] = cast(StateSection, section)
+
+    await utils_user.open("/")
+    await utils_user.should_see("route")
+    await utils_user.should_see("step")
+    await utils_user.should_not_see("retry_count")
+    await utils_user.should_not_see("max_retries")
+
+
+async def test_status_pane_renders_no_empty_details_container(fake_backend, utils_user):
+    """A filtered details block never leaves a bare ``{}`` in the pane.
+
+    The not-displayed keys are dropped and the empty containers they leave
+    behind are pruned, so a bookkeeping-only plan section renders its plan text
+    with no ``{}`` block while a tool-call section with an empty value key
+    renders only its legitimate key.
+    """
+
+    from klea_utils.ui.state import ensure_chat
+
+    chat = ensure_chat("u", "")
+    chat["state_sections"]["plan"] = {
+        "heading": "Plan",
+        "display": "Step 1: do the thing",
+        "summary": "",
+        "details": {"retry_count": 1, "max_retries": 3, "details": {}},
+        "preformatted": True,
+    }
+    chat["state_sections"]["tool"] = {
+        "heading": "Tool",
+        "display": "",
+        "summary": "",
+        "details": {"arguments": {}, "route": "task"},
+        "preformatted": False,
+    }
+
+    await utils_user.open("/")
+
+    from nicegui import ui
+
+    rendered = "\n".join(
+        str(element.content) for element in utils_user.find(ui.code).elements
+    )
+    await utils_user.should_see("Step 1: do the thing")
+    assert '"route": "task"' in rendered
+    assert "{}" not in rendered
+    assert "arguments" not in rendered
+
+
+async def test_status_pane_shows_per_model_usage(fake_backend, utils_user):
+    """The pane shows the thread total plus one row per model."""
+    from klea_utils.ui.state import (
+        TokenUsage,
+        TokenUsageByModel,
+        ensure_chat,
+        format_token_usage,
+        format_token_usage_compact,
+        format_token_usage_lines,
+    )
+
+    chat = ensure_chat("u", "")
+    total: TokenUsage = {
+        "input_tokens": 10,
+        "output_tokens": 4,
+        "total_tokens": 14,
+        "cached_tokens": 2,
+    }
+    by_model: TokenUsageByModel = {
+        "anthropic:model-a": TokenUsage(
+            input_tokens=6, output_tokens=3, total_tokens=9, cached_tokens=0
+        ),
+        "openai:model-b": TokenUsage(
+            input_tokens=4, output_tokens=1, total_tokens=5, cached_tokens=0
+        ),
+    }
+    chat["token_usage"] = total
+    chat["token_usage_by_model"] = by_model
+
+    await utils_user.open("/")
+
+    from nicegui import ui
+
+    # The breakdown lives in the usage collapsible, distinct from the Models
+    # group: the total line is its heading and it starts collapsed.
+    groups = [
+        group
+        for group in utils_user.find(ui.expansion).elements
+        if "usage-group" in group.classes
+    ]
+    assert len(groups) == 1, "exactly one usage expansion must render"
+    usage_group = groups[0]
+    assert usage_group.value is False
+
+    compact_heading = format_token_usage_compact(total)
+    assert compact_heading == "10 in/4 out/2 cached"
+    labels = {
+        getattr(label, "text", "") for label in utils_user.find(ui.label).elements
+    }
+    assert compact_heading in labels
+
+    # Expanding reveals one provider group per provider, with each model's
+    # usage entry nested beneath its provider heading and rendered like the
+    # total line.
+    usage_group.value = True
+    labels = {
+        getattr(label, "text", ""): label
+        for label in utils_user.find(ui.label).elements
+    }
+
+    def _css_classes(label) -> str:
+        """Return a rendered label's CSS classes (version tolerant)."""
+        classes = getattr(label, "_classes", None)
+        if classes is None:
+            attr = getattr(label, "classes", "")
+            classes = attr() if callable(attr) else attr
+        if isinstance(classes, (list, tuple, set)):
+            return " ".join(str(name) for name in classes)
+        return str(classes)
+
+    for model, usage in by_model.items():
+        provider, _, model_name = model.partition(":")
+        assert provider in labels
+        assert model_name in labels
+        # The single verbose line is split into separate input and output
+        # lines, each rendered on its own and together matching the shared
+        # verbose format.
+        in_line, out_line = format_token_usage_lines(usage)
+        assert in_line in labels
+        assert out_line in labels
+        assert f"{in_line} / {out_line}" == format_token_usage(usage)
+        # The provider heads its own list item; the model is indented by the
+        # shared ``pl-4`` class and each usage line sits one level deeper.
+        assert "pl-4" not in _css_classes(labels[provider])
+        assert "pl-4" in _css_classes(labels[model_name])
+        assert "pl-8" in _css_classes(labels[in_line])
+        assert "pl-8" in _css_classes(labels[out_line])
+    assert not any("{}" in text for text in labels)
+
+
+async def test_status_pane_divider_closes_the_static_usage_area(
+    fake_backend, utils_user
+):
+    """The divider ends the sticky usage header, above the scrolling sections."""
+    from klea_utils.ui.state import TokenUsage, TokenUsageByModel, ensure_chat
+
+    chat = ensure_chat("u", "")
+    total: TokenUsage = {
+        "input_tokens": 10,
+        "output_tokens": 4,
+        "total_tokens": 14,
+        "cached_tokens": 2,
+    }
+    by_model: TokenUsageByModel = {
+        "anthropic:model-a": TokenUsage(
+            input_tokens=10, output_tokens=4, total_tokens=14, cached_tokens=2
+        )
+    }
+    chat["token_usage"] = total
+    chat["token_usage_by_model"] = by_model
+
+    await utils_user.open("/")
+    await utils_user.should_see("10 in/4 out/2 cached", retries=50)
+
+    def _classes(element) -> str:
+        """Return a rendered element's CSS classes (version tolerant)."""
+        classes = getattr(element, "_classes", None)
+        if classes is None:
+            attr = getattr(element, "classes", "")
+            classes = attr() if callable(attr) else attr
+        if isinstance(classes, (list, tuple, set)):
+            return " ".join(str(name) for name in classes)
+        return str(classes)
+
+    def _descendants(element) -> list:
+        """Return *element*'s descendants (version tolerant)."""
+        walker = getattr(element, "descendants", None)
+        if callable(walker):
+            return list(walker())
+        slot = getattr(element, "default_slot", None)
+        found = []
+        for child in list(getattr(slot, "children", []) or []):
+            found.append(child)
+            found.extend(_descendants(child))
+        return found
+
+    sticky = [
+        column
+        for column in utils_user.find(ui.column).elements
+        if "sticky" in _classes(column)
+    ]
+    assert sticky, "the usage header must be the pane's sticky column"
+    header = sticky[0]
+
+    dividers = [node for node in _descendants(header) if isinstance(node, ui.separator)]
+    assert len(dividers) == 1, "exactly one divider closes the usage header"
+    divider = dividers[0]
+
+    # The divider is the header's last child and directly follows the usage
+    # group, so no blank element is mounted between the usage rows and it.
+    slot = getattr(header, "default_slot", None)
+    children = list(getattr(slot, "children", []) or [])
+    usage_index = next(
+        index
+        for index, child in enumerate(children)
+        if "usage-group" in _classes(child)
+    )
+    assert children[usage_index + 1] is divider
+    assert children[-1] is divider
+
+    # The Models group abuts the usage group: no separator sits between the
+    # two expansions, so the usage rows follow the model list directly.
+    models_index = next(
+        index
+        for index, child in enumerate(children)
+        if "models-group" in _classes(child)
+    )
+    assert models_index < usage_index
+    assert not any(
+        isinstance(child, ui.separator)
+        for child in children[models_index + 1 : usage_index]
+    )
+
+    # The scrolling sections column never carries the divider.
+    sections = [
+        column
+        for column in utils_user.find(ui.column).elements
+        if "px-2" in _classes(column) and "pb-2" in _classes(column)
+    ]
+    assert sections
+    assert not any(
+        isinstance(node, ui.separator)
+        for column in sections
+        for node in _descendants(column)
+    )
+
+
 async def test_status_pane_renders_the_role_markers(fake_backend, utils_user):
     """Each role renders its Unicode marker; unknown roles use the plain one."""
     from typing import cast
 
     from klea_utils.ui.glyphs import UNICODE_GLYPHS
-    from klea_utils.ui.state import StateSection, ensure_chat
+    from klea_utils.ui.state import ContentBlock, StateSection, ensure_chat
 
     chat = ensure_chat("u", "")
     section = {
@@ -460,24 +766,24 @@ async def test_status_pane_renders_the_role_markers(fake_backend, utils_user):
     chat["state_sections"]["markers"] = cast(StateSection, section)
     # A two-item section pins the inter-item spacing: every item but the last
     # carries the spacing margin, and the last item carries none.
-    chat["state_sections"]["spacing"] = cast(
-        StateSection,
+    spacing_content: list[ContentBlock] = [  # ty: ignore[invalid-assignment]
         {
-            "heading": "Spacing",
-            "display": "",
-            "summary": "",
-            "details": {},
-            "content": [
-                {
-                    "type": "items",
-                    "items": [
-                        {"text": "first spaced item", "role": "ok"},
-                        {"text": "second spaced item", "role": "ok"},
-                    ],
-                }
+            "kind": "items",
+            "items": [
+                {"text": "first spaced item", "role": "ok"},
+                {"text": "second spaced item", "role": "ok"},
             ],
-        },
-    )
+        }
+    ]
+    spacing_section: StateSection = {
+        "preformatted": False,
+        "heading": "Spacing",
+        "display": "",
+        "summary": "",
+        "details": {},
+        "content": spacing_content,
+    }
+    chat["state_sections"]["spacing"] = spacing_section
 
     await utils_user.open("/")
     await utils_user.should_see("ok item", retries=50)

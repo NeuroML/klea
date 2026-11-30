@@ -7,7 +7,7 @@ The full-height right panel: the chat's streamed state (``devdocs/system/tui.md`
 token usage.  Each state section renders like the web status pane: a
 collapsible heading with the node's ``display`` (Markdown, or a literal block
 when ``preformatted``), its ``summary`` and its ``details`` via
-:func:`klea_utils.ui.inspect_format.format_details`.
+:func:`klea_utils.ui.inspect_format.format_details_block`.
 
 File: klea_utils/ui/tui/components/status_panel.py
 
@@ -25,13 +25,18 @@ from rich.markdown import Markdown
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
-from textual.widgets import Collapsible
+from textual.widgets import Collapsible, Rule
 
 from klea_utils.llm import missing_required_roles, parse_model_name
 from klea_utils.ui.glyphs import get_glyphs, role_marker
-from klea_utils.ui.inspect_format import format_details
+from klea_utils.ui.inspect_format import format_details_block
 from klea_utils.ui.model_config import role_label
-from klea_utils.ui.state import format_token_usage, missing_credentials
+from klea_utils.ui.state import (
+    format_token_usage_by_model,
+    format_token_usage_compact,
+    format_token_usage_lines,
+    missing_credentials,
+)
 from klea_utils.ui.status_layout import estimate_section_lines, section_budget_lines
 from klea_utils.ui.tui.components.scroll import KleaScroll
 from klea_utils.ui.tui.components.selectable import SelectableStatic
@@ -48,7 +53,7 @@ def _usage_line(usage: Mapping[str, Any]) -> str:
     :param usage: The chat's ``token_usage`` dict.
     :returns: The shared usage line, including cached reads when present.
     """
-    return format_token_usage(usage)
+    return format_token_usage_compact(usage)
 
 
 def _model_name(raw: str) -> str:
@@ -115,6 +120,85 @@ def _models_widgets(model_info: Mapping[str, Any], *, collapsed: bool) -> Collap
     return Collapsible(
         *widgets, title="Models", collapsed=collapsed, id="status-models"
     )
+
+
+def _usage_widgets(
+    usage: Mapping[str, Any],
+    by_model: Mapping[str, Any] | None,
+    *,
+    collapsed: bool,
+) -> list[Any]:
+    """Build the token-usage group: the total line heading and per-model rows.
+
+    Mirrors the Models collapsible (:func:`_models_widgets`): the accumulated
+    total is the heading and one row per model sits in the body, so the fixed
+    part of the pane stays compact.  When no per-model breakdown is available
+    the total is rendered as a plain static, matching the web status pane.
+
+    :param usage: The chat's ``token_usage`` dict.
+    :param by_model: The chat's ``token_usage_by_model`` mapping.
+    :param collapsed: Whether the group starts collapsed.
+    :returns: A one-item list: the usage collapsible, or the total static.
+    """
+    raw_by_model = by_model or {}
+    rows = format_token_usage_by_model(raw_by_model)
+    if not rows:
+        return [SelectableStatic(_usage_line(usage), id="status-usage")]
+    # One heading per provider with the model and its usage row indented
+    # beneath it, mirroring the Models collapsible's plain-text indentation.
+    # A model string with no provider prefix groups under its own name, so a
+    # bare (or ``unknown``) key still renders.
+    grouped: dict[str, list[tuple[str, tuple[str, str]]]] = {}
+    for model, _ in rows:
+        parsed = parse_model_name(model)
+        provider = parsed.provider or model
+        grouped.setdefault(provider, []).append(
+            (parsed.model_name or model, format_token_usage_lines(raw_by_model[model]))
+        )
+    widgets: list[SelectableStatic] = []
+    for provider, entries in grouped.items():
+        widgets.append(
+            SelectableStatic(
+                f"- {provider}",
+                id=_section_id(f"usage-provider-{provider}"),
+                markup=False,
+            )
+        )
+        for model, (in_line, out_line) in entries:
+            # The ids carry the provider as well as the short model name: the
+            # ledger key is the full model string, so two providers may expose
+            # a model with the same short name and their ids must stay unique.
+            widgets.append(
+                SelectableStatic(
+                    f"    {model}",
+                    id=_section_id(f"usage-{provider}-{model}"),
+                    markup=False,
+                )
+            )
+            # Input and output totals render on their own lines, one indent
+            # level deeper than the model label above them.
+            widgets.append(
+                SelectableStatic(
+                    f"        {in_line}",
+                    id=_section_id(f"usage-in-{provider}-{model}"),
+                    markup=False,
+                )
+            )
+            widgets.append(
+                SelectableStatic(
+                    f"        {out_line}",
+                    id=_section_id(f"usage-out-{provider}-{model}"),
+                    markup=False,
+                )
+            )
+    return [
+        Collapsible(
+            *widgets,
+            title=_usage_line(usage),
+            collapsed=collapsed,
+            id="status-usage",
+        )
+    ]
 
 
 def _section_id(key: str) -> str:
@@ -260,10 +344,11 @@ def _section_body(section: Mapping[str, Any]) -> list[SelectableStatic]:
             body.append(SelectableStatic(Markdown(display)))
     elif summary:
         body.append(SelectableStatic(summary, markup=False))
-    if details:
-        # ``format_details`` is arbitrary JSON (arrays/objects); disable markup
-        # so brackets are not parsed as Rich tags.
-        body.append(SelectableStatic(format_details(details), markup=False))
+    rendered_details = format_details_block(details)
+    if rendered_details:
+        # ``format_details_block`` is arbitrary JSON (arrays/objects); disable
+        # markup so brackets are not parsed as Rich tags.
+        body.append(SelectableStatic(rendered_details, markup=False))
     if not body:
         body.append(SelectableStatic("(no content)", markup=False))
     return body
@@ -457,7 +542,12 @@ class StatusPanel(Vertical):
     }
     StatusPanel #status-models {
         height: auto;
-        margin-bottom: 1;
+        /* The usage group follows this collapsible directly, so no spacer is
+         * left between them: the models group's own bottom margin and the
+         * generic Collapsible bottom padding are both cancelled here, exactly
+         * as done for #status-usage below. */
+        margin-bottom: 0;
+        padding-bottom: 0;
         /* Left-align with the row above (the Collapsible default indents). */
         padding-left: 0;
     }
@@ -485,7 +575,35 @@ class StatusPanel(Vertical):
         overflow-y: auto;
     }
     StatusPanel #status-usage {
-        margin-bottom: 1;
+        /* The usage group closes the static header: the divider below it
+         * separates the usage rows from the scrolling state sections, so no
+         * trailing blank row is left between them (the general Collapsible
+         * bottom padding is cancelled for this group only). */
+        margin-bottom: 0;
+        padding-bottom: 0;
+    }
+    /* Textual's Collapsible default paints a keyline on its top edge
+     * (`border-top: hkey $background`, textual/widgets/_collapsible.py:111),
+     * which drew the line at the models/usage boundary.  Clear it for the two
+     * fixed-block groups, so the models and usage groups read as one block. */
+    StatusPanel #status-models,
+    StatusPanel #status-usage,
+    StatusPanel #status-models > CollapsibleTitle,
+    StatusPanel #status-usage > CollapsibleTitle {
+        border-top: none;
+    }
+    /* Separator contract: exactly one line closes the fixed block (the
+     * `status-divider` Rule appended last in `#status-fixed`), so the first
+     * dynamic section must not also paint its default keyline right under it.
+     * Suppress the top border on the first state section only (and its
+     * header): the remaining sections keep theirs, so keylines appear only
+     * between multiple dynamic sections (N sections give N-1 separators). */
+    StatusPanel #status-scroll > .status-section:first-of-type,
+    StatusPanel #status-scroll > .status-section:first-of-type > CollapsibleTitle {
+        border-top: none;
+    }
+    StatusPanel .status-divider {
+        margin: 0;
     }
     StatusPanel .status-missing {
         color: $error;
@@ -574,12 +692,29 @@ class StatusPanel(Vertical):
                         collapsed=not bool(chat.get("status_models_expanded")),
                     )
                 )
+            # The usage group mirrors the Models collapsible: the total line
+            # is the heading and one row per model sits in the body.  The
+            # per-model ids are built via ``_section_id`` so they are stable
+            # and unique: the fixed block is rebuilt on every refresh, so a
+            # positional id would churn.
+            # The usage group follows the Models collapsible directly: no
+            # divider is mounted between them, so the two read as one block.
+            # The only rule in the fixed block is the end-of-usage
+            # ``status-divider`` appended below.
             usage = chat.get("token_usage") or {}
             if any(usage.values()):
-                fixed_widgets.append(
-                    SelectableStatic(_usage_line(usage), id="status-usage")
+                fixed_widgets.extend(
+                    _usage_widgets(
+                        usage,
+                        chat.get("token_usage_by_model"),
+                        collapsed=not bool(chat.get("status_usage_expanded")),
+                    )
                 )
         if fixed_widgets:
+            # The divider is the last child of the static block, so it closes
+            # the usage area and never scrolls: the state sections below start
+            # directly with the plan in #status-scroll.
+            fixed_widgets.append(Rule(classes="status-divider"))
             await fixed.mount_all(fixed_widgets)
         await _reconcile_sections(scroll, chat)
         if follow_tail:
@@ -596,6 +731,10 @@ class StatusPanel(Vertical):
 
         :param event: The ``Collapsible.Toggled`` event.
         """
-        if event.collapsible.id != "status-models" or self._status_chat is None:
+        if self._status_chat is None:
             return
-        self._status_chat["status_models_expanded"] = not event.collapsible.collapsed
+        expanded = not event.collapsible.collapsed
+        if event.collapsible.id == "status-models":
+            self._status_chat["status_models_expanded"] = expanded
+        elif event.collapsible.id == "status-usage":
+            self._status_chat["status_usage_expanded"] = expanded

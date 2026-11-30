@@ -193,8 +193,9 @@ Last updated: 2026-11-03.
   `output_tokens`/`cached_tokens` already logged at
   `nodes/abstract.py:545-561` (DEBUG per call, INFO on hit); `cached_tokens`
   is cache-read only and writes fold into `input_tokens`
-  (`graph/schemas.py:31-33`); do not attribute from the thread-summed
-  `usage_metrics` (`graph/reducers.py:32`).  Matrix: Anthropic Sonnet + Haiku
+  (`graph/schemas.py:31-33`); do not attribute from the aggregated
+  `token_usage_ledger` (`graph/reducers.py:add_usage_ledger`).  Matrix:
+  Anthropic Sonnet + Haiku
   tier, `openai:gpt-4o`, native `deepseek:`, a Gemini route and
   `ollama:qwen3:0.6b` as a zero-hit control; turn shapes short 2-node, long
   5+ node with tools, compaction, TTL replay; 5 runs per cell over 5 threads,
@@ -244,6 +245,11 @@ Last updated: 2026-11-03.
   only, absent on headless servers); `{env:VAR}` references in place of stored
   secrets; and encryption at rest with a key from the deployment's auth
   provider (Keycloak) once deployments authenticate.
+- Per-run safety toggles for an attached server: the `klea headless` flags
+  (`--path-check`, `--path-check-stance`, `--hitl/--no-hitl`, `--unattended`)
+  only configure a server the command spawns itself.  True per-run toggles for
+  an already-running or remote server need new fields on `ChatPayload`
+  (`agent_pkg/klea_agent/api/chat.py`) plumbed through the streaming path.
 - Model variants (design/ADR first): `ParsedModelName.variant` is unused.  The
   de-facto standard is opencode's `provider/model#variant`, a named request
   overlay deep-merged into provider/model settings.  opencode sources variant
@@ -336,8 +342,11 @@ Last updated: 2026-11-03.
 - `chat_events` retention/pruning: the per-chat UI-event store grows with
   every run; add a retention/size policy (cf. the checkpoint-growth item).
 - Chat/inspect pagination (later, if needed): the transcript hydrates every
-  persisted message and the inspector replays every stored event, with no
-  display cap yet.  If long chats become slow, add cursor/keyset pagination
+  persisted message of the opened chat and the inspector replays every stored
+  event (the web UI loads only the opened chat since issue 248, and both
+  frontends cap what is mounted).  Measured for issue 248, one 500-turn chat
+  (~16 MB) hydrates in about 0.3 s, so this stays deferred.  If long chats
+  become slow, add cursor/keyset pagination
   (for example the last 100 messages / 20 queries plus a load-earlier action)
   at the API/hydration boundary, keeping the complete history in SQLite.
   Web UIs commonly use load-earlier/infinite scroll; the TUI can use a
@@ -546,13 +555,3 @@ Last updated: 2026-11-03.
   today.  (The TUI's :kbd:`Ctrl+I` / :kbd:`Tab` toggle now works: a terminal
   sends Ctrl+I as Tab, which `Screen`'s default `focus_next` binding had been
   swallowing, so the toggle is bound at the screen level instead.)
-
-## Deferred
-
-- `klea headless` subcommand.
-- UI exposure of the HITL and path-check toggles in both UIs (agent and RAG).
-  Both items are deferred until all backend changes land.
-
-## Headless session database
-
-Headless runs persist chats to the same SQLite store as your interactive sessions. To keep them apart, give the backend its own storage root before it starts: `KLEA_AGENT_HOME=~/.local/share/klea-agent-headless klea headless "<query>"`. It is read once at backend start and relocates `sessions.db`, `checkpoints.db`, the lockfile and logs together, so an eval backend can run alongside your normal one - pair it with a distinct port.

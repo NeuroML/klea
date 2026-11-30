@@ -4,6 +4,10 @@
 
 ## Unreleased  ---  `klea_utils` / `klea_rag`
 
+### Breaking changes
+
+- The graph state's cumulative `usage_metrics` token totals are replaced by `token_usage_ledger`, which reports the thread total (`total()`) and a per-model breakdown (`total_by_model()`); the context endpoint still returns the flat `usage` total, and a thread checkpointed before the change reports no token totals.
+
 ### Added
 
 - The plan pane now marks the steps dispatched in the current parallel round, so a fan-out round no longer looks idle.
@@ -12,12 +16,20 @@
 - Streamed events now carry node/run identity, a per-node LLM-call count and a 0-based tool-call retry count (add one for an attempt number), so an evaluation harness can attribute and trace them.
 - Path-check modes and a non-interactive permission stance for file access.
 - An on/off toggle for human-in-the-loop (HITL) approvals.
-- New `/pathcheck`, `/pathcheck-stance` and `/hitl` session commands.
+- New `/pathcheck`, `/pathcheck-stance` and `/hitl` session commands, offered in both the terminal and web clients.
 - New `klea-serve` flags for path checking and HITL.
+- A new `klea headless` subcommand for non-interactive runs.
+- A new `klea list-sessions` subcommand that prints the shared chat sessions newest first, one readable block per session giving its chat id, last-used time, title and a preview of its first query, so the chat id to pass to `--resume` can be found from the terminal.
+- A new `--unattended` switch for `klea headless`, which sets the safety options a prompt-free run needs.
+- The streamed `usage` event now also carries per-invocation token usage (`llm_usage`) beside the unchanged node totals, so each LLM call's spend can be attributed on its own.
+- Evaluator step retries now report their detail on the `inspect` event (`kind`, `plan_step`, `attempt`, `max_attempts`), so a retried step can be traced.
+- The status panes in the web and terminal clients now show the token usage broken down per model beneath the thread total, taken from the breakdown the context endpoint returns.
+- The status panes now present the token usage as a collapsible: the thread total stays visible in the heading as a compact abbreviated figure while the exact counts are kept in the expanded rows, which list the models grouped under their provider with each model's input and output totals on separate indented lines beneath it, so spend across providers can be compared at a glance, and a single divider still closes the group as part of the static usage area, so the scrolling state sections follow with no extra blank line between them. The models group now sits directly above the usage group and the two follow one another as one border-free fixed block: no separator, no blank spacer row and no drawn top border between them.
 
 
 ### Changed
 
+- `klea headless` is now a client of the backend like `klea tui` and `klea web`: it accepts `-s/--server` to use an existing server, spawning a local one when nothing is listening and stopping it again on exit, so a headless run sees the same sessions, configuration and safety settings as the interactive clients.
 - Status panes: every status-section item is prefixed with its role marker wrapped in brackets (the Unicode glyph in `[...]`, and the already-bracketed ASCII fallback) so the marker is not mistaken for the item's own text, and consecutive items are separated by one blank line in the TUI and a spacing margin in the web pane, so each step stands apart.
 - Permission dialogs now group the requested paths under the plan step they belong to, with the plan-step heading set apart and emphasised so the prompt is easier to read, a long step summary capped at two lines with `...`, one muted coverage line per step group (`N paths: X outside the project, Y sensitive`), a request's further steps shown once as `Also serves step N` beneath its heading, and a divider between adjacent step groups in the web form.
 - Status panes in both the terminal and web clients now cap each long state section, such as the plan, at a content-derived height and scroll it inside the pane, so the rest of the overview stays visible.
@@ -26,12 +38,14 @@
 - The tool-execution status section now shows one line per distinct tool with its ok/failed counts instead of one line per call, so a repeated tool no longer makes the pane jump.
 - Web UI: a long chat transcript now mounts only its newest messages, so a long session stays responsive.
 - Web UI: the chat transcript now pages older messages in when you scroll to the top and the newer ones back when you return to the bottom, so a long chat can be read from start to finish while staying responsive.
+- Web UI: startup now loads only the open chat's messages and inspection history; other chats load when first opened, so startup no longer slows down as the session history grows (issue 248).
 - Needs-input HITL prompts no longer show abandoned plan versions, only the blocked step and its question.
 
 ### Fixed
 
 - Stopping a run while a tool is running now leaves a block in the chat for each running call, saying it may still be running and should be terminated manually, and the block is still there after a reload.
 
+- TUI status pane: no longer draws two horizontal separators above the plan section.
 - Web UI: opening the same local server via `localhost`, a LAN IP, or a docker bridge IP now shares one `user_id` (and therefore the same chat sessions) instead of minting a new cookie identity per hostname; secondary LAN NICs are found via `ifaddr` (same approach as NiceGUI's welcome URLs) so multi-homed hosts no longer fall back to a cookie for one of their own IPs.
 - Web UI: re-rendering the chat transcript no longer jumps the viewport to the newest message, so expanding an older message keeps its position.
 - Web UI: expanding a message in the chat transcript no longer moves the pane, so the message opens in place.
@@ -49,6 +63,10 @@
 - TUI: the turn spinner now stops whenever a run ends, including a stream that closes with no terminal event, so an idle spinner no longer keeps ticking after the reply is done.
 - TUI: the status panel now skips re-rendering unchanged sections, so a streamed state event for one section no longer repaints the whole pane on every tick.
 - Path-approval prompts now keep the detected path visible in the command snippet by centring the preview window on a recovered fragment of the token, so a normalised token is no longer hidden by truncation.
+- Internal evaluation-only stream fields are no longer shown in the terminal or web status panes.
+- An empty JSON block no longer appears in the plan and tool-execution inspection entries.
+- TUI: a plain message composed while a run is streaming is no longer lost: the composer refuses the submit before clearing the field, keeps the composed text and warns, while a real slash command still dispatches mid-run.
+- `--continue` in the terminal and web clients now resumes the most recently used chat instead of the most recently created one, because persisting a message now advances the chat's last-activity time.
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 
@@ -244,6 +262,7 @@
 ### Added
 
 - Session command `/mcp` (and `/mcp list`) lists the MCP servers configured for the backend and the tools each exposed at setup (issue 226; enable/disable and runtime add/remove come later).
+- `/mcp disable <server>` and `/mcp enable <server>` switch a configured MCP server off or on for the current chat: its tools are hidden from planning and refused if called, and `/mcp list` marks it disabled (issue 226).
 - The agent's user-facing answer nodes (`RouteDecision` for inline chat, `AnswerFromResults` for task answers) report the effective model that produced the reply, so questions like "which model are you running" are answerable.
 - The chat transcript shows concise progress notices for evaluator verdicts and reasoning conclusions via a new `notice` stream event/role. Notices are persisted as transcript rows but kept out of graph conversation memory.
 - Agent terminal UI (`klea tui`): a full-screen Textual client with the operating-mode and tool-access selectors in the status panel (choosing one sends `/mode` or `/access`), per-role model and credential dialogs, and the HITL / permission modals (ADR-0030/0037/0050).
@@ -284,6 +303,7 @@
 
 ### Fixed
 
+- `/mcp list` now renders as a proper list in the web UI and the TUI: tool names with `_` (like `read_file`) no longer turn into italics, and the lines are no longer joined into one paragraph.
 - The Planner no longer accepts an invalid plan after the validation-retry budget is exhausted: it now fails closed as `unplannable`, with the validation error in the failure reason, instead of writing and executing the last invalid plan.
 - Plan steps may name only tools disclosed at the run's access level: an unknown or `read_only`-filtered tool, or any tool step when no tools are available, is now rejected and retried, then fails closed as `unplannable` instead of reaching the picker.
 - `/cwd` now reconciles session discovery against the new project root, so the previous root's `AGENTS.md`/`CLAUDE.md` no longer persists (a root with no instruction file clears it, and a root with a different instruction file replaces it).
