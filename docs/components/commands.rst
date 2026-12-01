@@ -22,8 +22,8 @@ menu); more are planned in both groups.
 
    Client commands are shared by the web UI and the TUI.  Server commands
    depend on the app's graph: the agent registers ``/mode``, ``/access``,
-   ``/cwd``, ``/init``, ``/compact`` and ``/plan``, while the RAG graphs
-   register none yet.
+   ``/cwd``, ``/paths``, ``/skills``, ``/init``, ``/compact`` and ``/plan``,
+   while the RAG graphs register none yet.
 
 UI commands (client)
 --------------------
@@ -110,6 +110,16 @@ These are sent to the graph and run there.
        the editor; ``add`` requires an existing directory outside the project
        root, and ``remove`` revokes an exact directory or sensitive-file
        approval.  The project root changes with ``/cwd``, not ``/paths``.
+   * - ``/skills``
+     - ``/skills`` / ``/skills list`` / ``/skills load <name>`` /
+       ``/skills unload <name>`` / ``/skills clear``
+     - Show or manage the skills loaded into the session.  A bare ``/skills``
+       (or ``list``) reports the skills loaded in this session; ``load``
+       injects a skill's body into the session, ``unload`` removes one and
+       ``clear`` removes them all.  The ``skills`` config block sets
+       ``max_loaded`` (how many skill bodies may be loaded at once) and
+       ``body_char_limit`` (how much of each body is injected); the Planner's
+       skill tool uses the same bounds.
    * - ``/compact``
      - ``/compact``
      - Summarise and shorten the conversation memory now (Agent, when

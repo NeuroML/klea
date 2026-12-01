@@ -487,9 +487,23 @@ remaining ordered phases and deferred items.
   not look like the model's own tool call) is the crux.  Full notes and the
   chosen "B'" shape: `system/run-command.md`.
 
-- `/skills` (ADR-0047): **deferred** -- skills are not designed yet, so the
-  command surface is undefined.  Design skills support first; tracked in
-  https://github.com/NeuroML/klea/issues/51.
+- `/skills` (ADR-0047): **implemented** -- the design is
+  `adr/0063-skills-loading-and-discovery.md`; the shared primitives (the body
+  loader plus discovery) live in `utils_pkg/klea_utils/skills/` (see
+  `system/skills.md`), and the agent side is the `/skills` session command
+  (`list`/`load`/`unload`/`clear`) and the agent-local `activate_skill`
+  tool.  Dual invocation (Planner tool call plus the explicit `/skills`
+  command over one shared body loader), the skill format and the
+  precedence-ordered discovery paths, the body held as session state in
+  `discovery_persistent`, and the permission and access-level gating are all
+  in place for the tool-access classification, while trust gating for the
+  env, user and system scopes and the pre-dispatch path gate are deferred
+  follow-ups (ADR-0063).  `utils_pkg/klea_utils/skills/` is framework-agnostic -- it does
+  not import the agent package -- so the same discovery, loading and state
+  primitives are reusable by any other klea-utils-based agent.  Tracked in
+  https://github.com/NeuroML/klea/issues/51.  The notes below stay open
+  (canonical location, package format, UI surface, a non-interactive
+  `--skill` preload flag, unvalidated `allowed-tools`, package namespaces).
   - `/skills` lists available skills from their metadata only (the
     `name`/`description` frontmatter of each skill), without loading bodies.
   - The user loads a skill; its body is read on demand at activation rather
@@ -504,7 +518,10 @@ remaining ordered phases and deferred items.
     `PROJECT_INSTRUCTION_FILES` and never evict a skill.
   - Skills are task-scoped, user-level artifacts, not project-specific: the
     user installs them and loads the ones a task needs, and they need not
-    live under the project root.  Their canonical location(s) are still
+    live under the project root.  ADR-0063 adds a **project** scope at the
+    highest precedence, so a project can ship its own skills that win over
+    the user-level and system-level ones; the user-level note still holds
+    for the skills a user installs.  Their canonical location(s) are still
     being standardised -- see https://agentskills.io/home and the open
     location proposal,
     https://github.com/agentskills/agentskills/issues/589.  Implement a
@@ -514,14 +531,30 @@ remaining ordered phases and deferred items.
   - `/cwd`: loaded skills are user session state and survive a working-
     directory change.  `/cwd` reconciles only the root instruction item
     (`AGENTS.md`/`CLAUDE.md`); it must not drop loaded skill items.
-  - Open question -- one skill at a time or several at once?  Neither
+  - One skill at a time or several at once?  Neither
     https://agentskills.io/home nor
-    https://github.com/agentskills/agentskills/issues/589 settles it.
-    Current lean: allow several loaded skills, stacked as separate
-    `DiscoveryItem`s, with `/skills unload <name>` / `/skills clear`; cap
-    the concurrent number and bound each body, since resident bodies enter
-    the Planner and answer prompts and `Discovery` has no size budget.
-    Revisit as the standard settles.
+    https://github.com/agentskills/agentskills/issues/589 settles it, but
+    several loaded skills, stacked as separate `DiscoveryItems`, is the
+    settled shape (`/skills unload <name>` / `/skills clear`).  The
+    concurrent-load cap is enforced (`DEFAULT_MAX_LOADED` = 3,
+    `agent_pkg/klea_agent/klea_agent.py:229-272`,
+    `agent_pkg/klea_agent/skill_tool.py:248-253`) and each body is bounded,
+    since resident bodies enter the Planner and answer prompts and
+    `Discovery` has no size budget.  Only the possibility that the standard
+    changes stays open.
+  - Non-interactive `--skill` flag: deferred during the extraction of the
+    primitives into `klea_utils.skills`, so a headless or scripted run can
+    preload skills without the interactive `/skills` command.
+  - Skill UI surface: deferred as noted above -- the terminal and web clients
+    have no skills picker yet, so listing, loading and unloading go through
+    `/skills` only.
+  - Skill package namespaces: deferred with the package-format note, so
+    skills can be shipped and named by package without colliding with the
+    user-level and system-level ones.
+  - `allowed-tools`: the frontmatter field is parsed and validated
+    (`utils_pkg/klea_utils/skills/frontmatter.py:159-166`, carried on
+    `SkillMetadata.allowed_tools`) but never consumed by dispatch or the tool
+    filter -- deferred work.
 
 ## Streaming / tool UX
 

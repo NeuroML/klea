@@ -10,6 +10,7 @@
 
 ### Added
 
+- Skills: discover SKILL.md skills from the project, user and system directories, list/load/unload them with /skills, and let the agent activate them with the activate_skill tool.
 - The plan pane now marks the steps dispatched in the current parallel round, so a fan-out round no longer looks idle.
 - Chat-renderable tool results and status sections can now carry structured content blocks (plain text, ordered item lists, labelled field lists) whose items are tagged with a status role (`ok`, `error`, `current`, `pending`, `plain`), so the frontends mark the step that is currently in progress instead of re-parsing free text; a reader that does not know a block's contract version falls back to the plain display text.
 - Eval run identity now includes the per-role model overrides, the resolved models and the endpoint URL, so runs using different models no longer collide in the results index.
@@ -45,6 +46,7 @@
 - Evaluator step retries now report their detail on the `inspect` event (`kind`, `plan_step`, `attempt`, `max_attempts`), so a retried step can be traced.
 - The status panes in the web and terminal clients now show the token usage broken down per model beneath the thread total, taken from the breakdown the context endpoint returns.
 - The status panes now present the token usage as a collapsible: the thread total stays visible in the heading as a compact abbreviated figure while the exact counts are kept in the expanded rows, which list the models grouped under their provider with each model's input and output totals on separate indented lines beneath it, so spend across providers can be compared at a glance, and a single divider still closes the group as part of the static usage area, so the scrolling state sections follow with no extra blank line between them. The models group now sits directly above the usage group and the two follow one another as one border-free fixed block: no separator, no blank spacer row and no drawn top border between them.
+- A reusable `klea_utils.skills` API that discovers, validates and loads skills, so any Klea package can consume them.
 
 
 ### Changed
@@ -72,6 +74,7 @@
 - Web UI: startup now loads only the open chat's messages and inspection history; other chats load when first opened, so startup no longer slows down as the session history grows (issue 248).
 - Plain needs-input HITL prompts show only the blocked step and its question, without the abandoned plan versions, while the budget-exhausted guidance ask again shows the plan history.
 - HITL transcript entries now show each question with the user's answer beneath it, and a plan review is recorded as `Continue` or `Revise with feedback:` with the feedback on its own line.
+- The agent now consumes the shared `klea_utils.skills` API for skill discovery and loading, with no change in behaviour.
 
 ### Fixed
 

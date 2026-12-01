@@ -20,6 +20,9 @@ from klea_utils.mcp.schemas import ToolInfo
 from klea_utils.nodes.abstract import NodeStreamData
 from klea_utils.nodes.base import BaseLLMNode
 from klea_utils.nodes.context import LLMNodeContext
+from klea_utils.skills.discovery import discover_skills
+from klea_utils.skills.models import SKILL_CATALOG_HEADING
+from klea_utils.skills.rendering import render_skill_catalog
 from langchain_core.messages import AIMessage
 
 from klea_agent.nodes.plan_content import plan_content_blocks
@@ -31,6 +34,13 @@ from klea_agent.schemas import (
     PlanSchema,
     StepSchema,
     trim_plan_history,
+)
+
+#: Activation sentence rendered under the skill catalog heading.  The shared
+#: renderer hard-codes no command or tool name, so the agent supplies its own
+#: wording here.
+_SKILL_CATALOG_INTRO = (
+    "A skill can be activated with the `activate_skill` tool or by `/skills load`."
 )
 
 logger = logging.getLogger(__name__)
@@ -149,6 +159,28 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
         ]
         self.logger.debug(f"built tool descriptions: {len(parts) = }")
         return "\n\n".join(parts)
+
+    def _get_skill_catalog(self, state: KleaAgentState) -> str:
+        """Return the optional available-skills prompt section.
+
+        The catalog is rediscovered from the run's project root at render time,
+        so a skill installed during a session is picked up by the next plan.
+        Discovery reads frontmatter only, and :func:`render_skill_catalog`
+        returns an empty string when no skill is installed, so the whole
+        section (heading included) is omitted then: an installation without
+        skills pays no prompt tokens (ADR-0063 catalog disclosure).
+
+        :param state: Current graph state (supplies the project root).
+        :returns: The rendered section, or ``""`` when no skill is discovered.
+        """
+        project_root = getattr(state, "project_root", "") or None
+        catalog = discover_skills(project_root=project_root)
+        rendered = render_skill_catalog(catalog.skills, intro=_SKILL_CATALOG_INTRO)
+        if not rendered:
+            self.logger.debug("no skills discovered; omitting the skill catalog")
+            return ""
+        body = rendered.removeprefix(SKILL_CATALOG_HEADING).strip("\n")
+        return self._optional_section("Available skills", body)
 
     def _derived_replan_reason(
         self, state: KleaAgentState, *, validation_feedback: str = ""
@@ -290,6 +322,7 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
             "feedback_block": feedback_block,
             "discovery": state.discovery_persistent.render(),
             "observations": state.planner_evidence(),
+            "skills_block": self._get_skill_catalog(state),
             "tools_description": self._get_tool_descriptions(state),
         }
 

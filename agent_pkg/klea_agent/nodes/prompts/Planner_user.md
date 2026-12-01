@@ -26,6 +26,8 @@
 
 {observations}
 
+{skills_block}
+
 ---
 
 Based on the request above, provide a plan with the goal.
