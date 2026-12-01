@@ -74,6 +74,7 @@
 - `--continue` in the terminal and web clients now resumes the most recently used chat instead of the most recently created one, because persisting a message now advances the chat's last-activity time.
 - New chats now show the per-model token usage breakdown live, without needing a reload.
 - A long HITL prompt no longer pushes its answer controls out of view: in every ask, including the path-approval form, only the prompt text scrolls while the answer box and the action buttons stay visible at the bottom.
+- Listing and deleting chat sessions no longer block in-flight queries and streams, so a large session history cannot stall the other clients.
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 

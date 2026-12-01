@@ -14,6 +14,7 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
+import asyncio
 import logging
 from typing import Annotated
 
@@ -154,12 +155,25 @@ def create_sessions_router() -> APIRouter:
         graph: BaseLangGraph = request.app.state.graph
 
         # Purge LangGraph checkpoints for every chat thread.
-        removed = 0
-        for chat in await store.alist_chats(user_id):
-            thread_id = thread_id_for(user_id, chat["chat_id"])
-            if graph.checkpointer:
-                await graph.checkpointer.adelete_thread(thread_id)
-            removed += 1
+        chats = await store.alist_chats(user_id)
+        thread_ids = [thread_id_for(user_id, chat["chat_id"]) for chat in chats]
+        if graph.checkpointer and thread_ids:
+            # The checkpointer's aiosqlite connection serialises internally, so
+            # batching these deletes reduces round-trip overhead rather than
+            # adding real parallelism.
+            results = await asyncio.gather(
+                *(graph.checkpointer.adelete_thread(t) for t in thread_ids),
+                return_exceptions=True,
+            )
+            for thread_id, result in zip(thread_ids, results):
+                if isinstance(result, BaseException):
+                    logger.warning(
+                        "delete_user(%s): failed to purge checkpoints for thread %s",
+                        user_id,
+                        thread_id,
+                        exc_info=result,
+                    )
+        removed = len(thread_ids)
 
         # Purge sessions + messages.
         await store.adelete_user_chats(user_id)
