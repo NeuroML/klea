@@ -83,7 +83,10 @@ class CaseScore:
     run_id: str
     case_id: str
     score: float
-    passed: bool
+    #: ``True``/``False`` when the run was graded, ``None`` when it is ungraded
+    #: (a recorded unverifiable check), so an ungraded run is neither a pass nor
+    #: a failure and stays out of the aggregate's pass count.
+    passed: bool | None
     status: str
     total_input_tokens: int = 0
     total_output_tokens: int = 0
@@ -196,13 +199,15 @@ class SuiteAggregate:
 def score_run(run: metrics.RunMetrics) -> CaseScore:
     """Score one run from the per-run metrics summary.
 
-    ``passed`` is graded from the run's recorded expectation verdicts: any
+    ``passed`` is graded from the run's recorded expectation verdicts with the
+    same rule as :func:`_recorded_grade`, so both always agree on a run: any
     recorded failing check marks the run failed and is named on the score for the
-    ``failed_check`` field, a run whose checks all passed is a graded pass, and a
-    run that recorded no checks falls back to ``task_success`` -- so a case that
-    declared expectations but recorded none stays grade-missing rather than
-    passing by default.  Rubric ``criteria`` remain deferred: only the recorded
-    deterministic verdicts are graded here.
+    ``failed_check`` field, any recorded unverifiable check leaves it ungraded
+    (``passed`` is ``None``) rather than passing by default, a run whose checks
+    all passed is a graded pass, and a run that recorded no checks falls back to
+    ``task_success`` -- so a case that declared expectations but recorded none
+    stays grade-missing rather than passing by default.  Rubric ``criteria``
+    remain deferred: only the recorded deterministic verdicts are graded here.
 
     The score is the mean of the numeric rubric scores recorded on its turns;
     when no numeric score exists it falls back to ``1.0`` for a passing run and
@@ -217,18 +222,16 @@ def score_run(run: metrics.RunMetrics) -> CaseScore:
 
     numeric = _numeric_scores(run)
     failed_check = _first_failed_check(run)
-    if failed_check is not None:
-        passed = False
-    elif run.expectation_checks and all(
-        check.passed for check in run.expectation_checks
-    ):
-        passed = True
-    else:
-        passed = run.task_success is True
+    # Grade through the same rule the aggregate uses, so ``score_run`` and
+    # ``_recorded_grade`` can never disagree on the same run: a failing check
+    # fails it, any unverifiable check leaves it ungraded (``None``) rather than
+    # passing by default, an all-passed verdict set passes it and a run without
+    # verdicts falls back to its ``task_success``.
+    passed = _recorded_grade(run)
 
     if numeric:
         score = sum(numeric) / len(numeric)
-    elif passed:
+    elif passed is True:
         score = 1.0
     else:
         score = 0.0
@@ -276,16 +279,27 @@ def _first_failed_check(run: metrics.RunMetrics) -> str | None:
 
 
 def _recorded_grade(run: metrics.RunMetrics) -> bool | None:
-    """Return the grade a stored run recorded: its verdicts, else its success.
+    """Return the grade a stored run recorded: ``True``, ``False`` or ``None``.
+
+    The return value is the run's grade, and ``None`` means the run is ungraded:
+    it carries no verdict at all, so it is excluded from the score denominators
+    instead of counting as a failure.
 
     A run that recorded deterministic expectation verdicts (ADR-0061) is graded
-    from them -- any failing check fails it and a run whose checks all passed
-    passes -- so a run whose envelope omitted ``task_success`` is still graded
-    instead of being counted ungraded.  A passing verdict never overrides an
-    unverifiable one, matching :func:`klea_eval.expectations.grade_checks`, so a
-    run carrying both stays ungraded and is excluded from the denominator.  A run
-    with no recorded verdicts, or one whose verdicts are all unverifiable, falls
-    back to its ``task_success``, which may itself be ``None``.
+    from them, so a run whose envelope omitted ``task_success`` is still graded
+    instead of being counted ungraded.  Any failing check grades the run
+    ``False``.  A check that cannot be verified grades it ``None``, and a passing
+    verdict never overrides an unverifiable one, matching
+    :func:`klea_eval.expectations.grade_checks`, so a run carrying both stays
+    ungraded.  A run whose recorded checks all passed grades ``True``.
+
+    A run with no recorded verdicts falls back to its ``task_success`` -- the
+    pre-existing semantics -- so a legacy envelope written before
+    ``expects_grade`` existed stays graded exactly as it was instead of being
+    excluded as ungraded; a legacy run whose ``task_success`` is itself absent
+    stays ``None``, i.e. ungraded.  Recorded unverifiable checks are honoured on
+    every envelope, legacy or not, because the verdicts are read from the stored
+    metrics rather than from the envelope's ``expects_grade`` flag.
     """
     if run.expectation_checks:
         if any(check.outcome == "fail" for check in run.expectation_checks):
@@ -331,12 +345,25 @@ def aggregate_suite(
     Entries are grouped by ``case_id`` in first-index-occurrence order, deduped
     by ``run_id`` and restricted to completed runs; only the first ``k``
     attempts of a case are inspected.  ``case_ids`` names the scheduled cases:
-    it narrows the aggregate to them, and a scheduled case that published no
-    run (an execution failure never reaches the index) is still counted, scoring
-    ``0.0`` and passing nothing, so it enters both ``case_count`` and the
-    ``pass_at_k`` denominator.  A run whose metrics cannot be read is recorded
-    in ``missing_runs`` with score ``0.0`` and does not abort the aggregate.  An
-    empty index with no scheduled cases yields an empty aggregate.
+    it narrows the aggregate to them, and a scheduled case that published no run
+    (an execution failure never reaches the index) still counts against the
+    suite as a zero.
+
+    Two sets are kept apart.  ``cases`` is the reporting set: it holds one
+    ``CaseScore`` row per readable run, including the ungraded and grade-missing
+    ones, so every run that stored metrics stays reportable.  The score
+    denominators (``case_count``, ``pass_count``, ``suite_score`` and
+    ``pass_at_k``) instead derive from the considered cases: a scheduled case
+    that published no run contributes one 0.0 entry, a run whose metrics cannot
+    be read likewise contributes one 0.0 entry to its case (and is listed in
+    ``missing_runs`` without aborting the aggregate), and an ungraded or
+    grade-missing run contributes nothing at all, because it carries no verdict.
+    ``case_count`` is therefore the number of cases with at least one graded
+    attempt.
+
+    The token, cost, call and retry totals are computed over the graded readable
+    rows only, so an ungraded run's usage never dilutes them.  An empty index
+    with no scheduled cases yields an empty aggregate.
     """
     logger.debug(f"{root = }, {k = }, {case_ids = }")
 
@@ -361,8 +388,10 @@ def aggregate_suite(
 
     cases: list[CaseScore] = []
     missing: list[str] = []
-    case_score_values: list[float] = []
-    pass_count = 0
+    # One score list and one pass flag per considered case, so every count below
+    # is derived from the same case set as ``cases``.
+    per_case_scores: dict[str, list[float]] = {}
+    per_case_passed: dict[str, bool] = {}
     ungraded_count = 0
     grade_missing_count = 0
 
@@ -370,21 +399,29 @@ def aggregate_suite(
 
     for case_id, chosen in groups.items():
         if not chosen:
-            logger.debug(f"{case_id = }, no published run; counting it as zero")
-            case_score_values.append(0.0)
+            # A scheduled case that published no run (an execution failure never
+            # reaches the index) has no stored evidence, so it contributes no
+            # ``CaseScore`` row; it still counts against the suite, adding one
+            # 0.0 entry to the denominator so it cannot pass.
+            logger.debug(f"{case_id = }, no published run; counted as a zero")
+            per_case_scores.setdefault(case_id, []).append(0.0)
             continue
 
-        scores: list[float] = []
-        passed_any = False
         for entry in chosen:
             summary = _load_summary(root_path, entry.run_id, case_id, missing)
             if summary is None:
-                scores.append(0.0)
+                # An unreadable run is already reported in ``missing_runs``; it
+                # contributes no ``CaseScore`` row, but it still counts against
+                # its case as one 0.0 entry in the denominator.
+                per_case_scores.setdefault(case_id, []).append(0.0)
                 continue
+
             case = score_run(summary)
             cases.append(case)
-
-            if _recorded_grade(summary) is None:
+            if case.passed is None:
+                # An ungraded or grade-missing run has no verdict: its row is
+                # reported in ``cases``, but it adds nothing to the denominator
+                # or to the totals below.
                 label = labels.classify_case(
                     status=entry.status,
                     task_success=None,
@@ -396,41 +433,43 @@ def aggregate_suite(
                     ungraded_count += 1
                 continue
 
-            scores.append(case.score)
+            per_case_scores.setdefault(case.case_id, []).append(case.score)
             if case.passed:
-                passed_any = True
-        if scores:
-            case_score_values.append(sum(scores) / len(scores))
-        if passed_any:
-            pass_count += 1
+                per_case_passed[case.case_id] = True
 
-    case_count = len(case_score_values)
-    suite_score = sum(case_score_values) / case_count if case_count else 0.0
+    case_means = [sum(scores) / len(scores) for scores in per_case_scores.values()]
+    case_count = len(case_means)
+    pass_count = sum(1 for passed in per_case_passed.values() if passed)
+    suite_score = sum(case_means) / case_count if case_count else 0.0
     pass_at_k = pass_count / case_count if case_count else 0.0
-    costs = [case.cost_estimate for case in cases if case.cost_estimate is not None]
-    total_input_tokens = sum(case.total_input_tokens for case in cases)
-    total_output_tokens = sum(case.total_output_tokens for case in cases)
+    # The totals below describe graded work only: an ungraded run's usage would
+    # otherwise dilute them, so ``cases`` is filtered to the graded readable rows
+    # (``score_run`` reports ``passed is None`` exactly for the ungraded ones).
+    graded = [case for case in cases if case.passed is not None]
+    costs = [case.cost_estimate for case in graded if case.cost_estimate is not None]
+    total_input_tokens = sum(case.total_input_tokens for case in graded)
+    total_output_tokens = sum(case.total_output_tokens for case in graded)
     # Output tokens per input token over the aggregate totals.  A zero input
     # total leaves the ratio undefined, so it is reported as ``None`` (null)
     # rather than raising or masquerading as ``0.0``.
     input_output_ratio = (
         total_output_tokens / total_input_tokens if total_input_tokens else None
     )
-    llm_calls = sum(case.llm_calls for case in cases)
+    llm_calls = sum(case.llm_calls for case in graded)
     peaks = [
         case.peak_context_tokens
-        for case in cases
+        for case in graded
         if case.peak_context_tokens is not None
     ]
     peak_context_tokens = max(peaks) if peaks else None
-    evaluator_retry_total = sum(case.evaluator_retry_count for case in cases)
-    first_try_passes = sum(case.first_try_passes for case in cases)
-    recovered_after_retry = sum(case.recovered_after_retry for case in cases)
+    evaluator_retry_total = sum(case.evaluator_retry_count for case in graded)
+    first_try_passes = sum(case.first_try_passes for case in graded)
+    recovered_after_retry = sum(case.recovered_after_retry for case in graded)
     # Averaging the per-case rates keeps a case with several graded turns from
     # outweighing a case with one, and a zero denominator yields ``None``.
     first_try_rates = [
         case.first_try_pass_rate
-        for case in cases
+        for case in graded
         if case.first_try_pass_rate is not None
     ]
     first_try_pass_rate = (
@@ -449,8 +488,8 @@ def aggregate_suite(
         grade_missing_count=grade_missing_count,
         total_input_tokens=total_input_tokens,
         total_output_tokens=total_output_tokens,
-        total_cached_tokens=sum(case.total_cached_tokens for case in cases),
-        total_normalised_units=sum(case.total_normalised_units for case in cases),
+        total_cached_tokens=sum(case.total_cached_tokens for case in graded),
+        total_normalised_units=sum(case.total_normalised_units for case in graded),
         cost_estimate=float(sum(costs)) if costs else 0.0,
         missing_runs=tuple(missing),
         input_output_ratio=input_output_ratio,
