@@ -17,11 +17,9 @@ from klea_agent.skill_tool import (
     add_skill_item,
     register_agent_tools,
 )
-from klea_agent.skills import (
-    OMISSION_MARKER,
-    SkillValidationError,
-    discover_skills,
-)
+from klea_utils.skills.discovery import discover_skills
+from klea_utils.skills.errors import SkillValidationError
+from klea_utils.skills.models import OMISSION_MARKER
 
 SKILL_NAME = "demo-skill"
 

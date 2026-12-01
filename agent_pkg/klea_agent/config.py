@@ -16,9 +16,8 @@ from typing import Any
 
 from klea_utils.mcp.access import AccessLevel, ToolAccessOverride
 from klea_utils.mcp.server.config import BundledToolsConfig
+from klea_utils.skills.models import DEFAULT_BODY_CHAR_LIMIT, DEFAULT_MAX_LOADED
 from pydantic import BaseModel, Field
-
-from klea_agent.skills import DEFAULT_BODY_CHAR_LIMIT, DEFAULT_MAX_LOADED
 
 
 class CommandsConfig(BaseModel):

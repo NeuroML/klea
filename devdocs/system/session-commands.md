@@ -228,7 +228,8 @@ Notes:
   `session-state` command (`persists: checkpoint`, `while_streaming: block`)
   that makes no model call.  `list` reports the available skills from their
   `name`/`description` metadata only, without reading a body; `load` reads
-  one body on demand; `unload` drops one and `clear` drops them all.  The
+  one body on demand (`utils_pkg/klea_utils/skills/loading.py`; see
+  `system/skills.md`); `unload` drops one and `clear` drops them all.  The
   loaded bodies are session `discovery_persistent` items, discovered over
   precedence-ordered scopes (project over user over system), with a cap on
   how many may be loaded and a bound on each body.  Because a user- or

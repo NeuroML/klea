@@ -28,6 +28,8 @@ from klea_utils.nodes.guard_router import GuardRouterNode
 from klea_utils.nodes.summarise_memory import SummariseMemoryNode
 from klea_utils.nodes.tools_picker import MAX_BATCH_STEPS
 from klea_utils.paths import STORAGE_ROOT_ENV
+from klea_utils.skills.errors import SkillValidationError
+from klea_utils.skills.models import DEFAULT_BODY_CHAR_LIMIT, DEFAULT_MAX_LOADED
 from klea_utils.tools import tool_call_errors
 from langgraph.graph import END, START, StateGraph
 from mcp.types import TextContent
@@ -55,11 +57,6 @@ from klea_agent.skill_tool import (
     SKILL_TOOL_NAME,
     add_skill_item,
     register_agent_tools,
-)
-from klea_agent.skills import (
-    DEFAULT_BODY_CHAR_LIMIT,
-    DEFAULT_MAX_LOADED,
-    SkillValidationError,
 )
 
 from .config import AppConfig

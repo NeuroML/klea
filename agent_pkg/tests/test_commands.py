@@ -128,12 +128,7 @@ class TestSkillsHandler:
             env_dir = tmp_path / env_var.lower()
             env_dir.mkdir()
             monkeypatch.setenv(env_var, str(env_dir))
-        monkeypatch.setattr(
-            sys.modules[build_agent_commands.__module__],
-            "AGENT_SKILLS_PATH",
-            skills_dir,
-            raising=False,
-        )
+        monkeypatch.setenv("AGENT_SKILLS_PATH", str(skills_dir))
         node = _agent_node([])
         state = _skills_state("/skills load my-skill", [])
         state.project_root = str(tmp_path)
@@ -161,12 +156,7 @@ class TestSkillsHandler:
             env_dir = tmp_path / env_var.lower()
             env_dir.mkdir()
             monkeypatch.setenv(env_var, str(env_dir))
-        monkeypatch.setattr(
-            sys.modules[build_agent_commands.__module__],
-            "AGENT_SKILLS_PATH",
-            skills_dir,
-            raising=False,
-        )
+        monkeypatch.setenv("AGENT_SKILLS_PATH", str(skills_dir))
         node = _agent_node([])
         state = _skills_state("/skills load my-skill", [_skill_item()])
         state.project_root = str(tmp_path)
@@ -192,12 +182,7 @@ class TestSkillsHandler:
             env_dir = tmp_path / env_var.lower()
             env_dir.mkdir()
             monkeypatch.setenv(env_var, str(env_dir))
-        monkeypatch.setattr(
-            sys.modules[build_agent_commands.__module__],
-            "AGENT_SKILLS_PATH",
-            skills_dir,
-            raising=False,
-        )
+        monkeypatch.setenv("AGENT_SKILLS_PATH", str(skills_dir))
         registry, handlers = build_agent_commands(
             source_available=False, skills_max_loaded=1
         )

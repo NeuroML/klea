@@ -11,6 +11,7 @@ Shared utilities used by all Klea packages.
    utils/biblio
    utils/llm
    utils/mcp
+   utils/skills
    utils/models_catalog
    utils/api
    utils/commands

@@ -6,7 +6,7 @@ The bundled tool server runs as a stdio subprocess, so an MCP tool cannot
 write the agent's checkpointed state: a body loaded there would never reach
 ``discovery_persistent`` and the Planner would not see it.  The activation
 tool therefore lives in the agent process.  It reuses the shared loader in
-:mod:`klea_agent.skills`, so the name rules, the body character budget and
+:mod:`klea_utils.skills`, so the name rules, the body character budget and
 the provenance tag are exactly those of ``/skills load``, and its result is
 appended to the session discovery by
 :meth:`klea_agent.klea_agent.KleaAgent._record_skill_activation`.
@@ -21,18 +21,18 @@ import logging
 from typing import Any
 
 from klea_utils.mcp.schemas import ToolInfo
-
-from klea_agent.schemas import DiscoveryItem
-from klea_agent.skills import (
+from klea_utils.skills.discovery import discover_skills, resolve_skill
+from klea_utils.skills.errors import SkillValidationError
+from klea_utils.skills.loading import load_skill
+from klea_utils.skills.models import (
     DEFAULT_BODY_CHAR_LIMIT,
     DEFAULT_MAX_LOADED,
     SKILL_ORIGIN,
+    SkillBody,
     SkillCatalog,
-    SkillValidationError,
-    discover_skills,
-    load_skill,
-    resolve_skill,
 )
+
+from klea_agent.schemas import DiscoveryItem
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +96,47 @@ SKILL_TOOL_INFO = ToolInfo(
 )
 
 
+def _discovery_item(body: SkillBody) -> DiscoveryItem:
+    """Build the agent's skill-tagged discovery item from a loaded body.
+
+    The shared loader returns a schema-free :class:`SkillBody`; this converts it
+    into the agent's :class:`DiscoveryItem`, with ``source`` set to the skill
+    name, ``content`` to the bounded body and the skill provenance tags, so the
+    item survives an instruction-file refresh and ``/skills unload`` can remove
+    exactly the skill items.  The tag fields are set only when the installed
+    schema provides them, which keeps the helper compatible with an older
+    ``DiscoveryItem``.
+
+    :param body: The body returned by
+        :func:`klea_utils.skills.loading.load_skill`.
+    :returns: The skill-tagged discovery item.
+    """
+
+    fields = getattr(DiscoveryItem, "model_fields", None)
+    if fields is None:
+        fields = getattr(DiscoveryItem, "__fields__", {})
+
+    kwargs: dict[str, Any] = {"source": body.name, "content": body.body}
+    if fields:
+        if "origin" in fields:
+            kwargs["origin"] = SKILL_ORIGIN
+        if "is_skill" in fields:
+            kwargs["is_skill"] = True
+
+    try:
+        item = DiscoveryItem(**kwargs)
+    except TypeError:
+        item = DiscoveryItem(source=body.name, content=body.body)
+
+    for attribute, value in (("origin", SKILL_ORIGIN), ("is_skill", True)):
+        try:
+            setattr(item, attribute, value)
+        except (AttributeError, TypeError, ValueError):
+            logger.debug(f"DiscoveryItem does not accept attribute {attribute}")
+
+    return item
+
+
 def skill_catalog(
     project_root: str | None = None,
     catalog: SkillCatalog | None = None,
@@ -138,7 +179,8 @@ def activate_skill(
         close matches) or the skill file cannot be read.
     """
     active = skill_catalog(project_root, catalog)
-    item = load_skill(name, catalog=active, body_char_limit=body_char_limit)
+    body = load_skill(name, catalog=active, body_char_limit=body_char_limit)
+    item = _discovery_item(body)
     logger.debug(f"activated skill {name!r} ({len(item.content)} chars)")
     return item
 
@@ -211,7 +253,8 @@ def add_skill_item(
             "first"
         )
 
-    item = load_skill(skill.name, catalog=active, body_char_limit=body_char_limit)
+    body = load_skill(skill.name, catalog=active, body_char_limit=body_char_limit)
+    item = _discovery_item(body)
     items.append(item)
     logger.debug(
         f"appended skill {skill.name!r} to the session discovery "

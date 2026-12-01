@@ -20,6 +20,9 @@ from klea_utils.mcp.schemas import ToolInfo
 from klea_utils.nodes.abstract import NodeStreamData
 from klea_utils.nodes.base import BaseLLMNode
 from klea_utils.nodes.context import LLMNodeContext
+from klea_utils.skills.discovery import discover_skills
+from klea_utils.skills.models import SKILL_CATALOG_HEADING
+from klea_utils.skills.rendering import render_skill_catalog
 from langchain_core.messages import AIMessage
 
 from klea_agent.nodes.plan_content import plan_content_blocks
@@ -32,10 +35,12 @@ from klea_agent.schemas import (
     StepSchema,
     trim_plan_history,
 )
-from klea_agent.skills import (
-    SKILL_CATALOG_HEADING,
-    discover_skills,
-    render_skill_catalog,
+
+#: Activation sentence rendered under the skill catalog heading.  The shared
+#: renderer hard-codes no command or tool name, so the agent supplies its own
+#: wording here.
+_SKILL_CATALOG_INTRO = (
+    "A skill can be activated with the `activate_skill` tool or by `/skills load`."
 )
 
 logger = logging.getLogger(__name__)
@@ -170,7 +175,7 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
         """
         project_root = getattr(state, "project_root", "") or None
         catalog = discover_skills(project_root=project_root)
-        rendered = render_skill_catalog(catalog.skills)
+        rendered = render_skill_catalog(catalog.skills, intro=_SKILL_CATALOG_INTRO)
         if not rendered:
             self.logger.debug("no skills discovered; omitting the skill catalog")
             return ""

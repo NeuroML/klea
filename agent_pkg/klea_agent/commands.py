@@ -46,23 +46,23 @@ from klea_utils.mcp.path_approval import (
     resolve_project_root,
     resolve_user_path,
 )
+from klea_utils.skills.discovery import discover_skills, resolve_skill
+from klea_utils.skills.errors import SkillValidationError
+from klea_utils.skills.loading import load_skill
+from klea_utils.skills.models import (
+    DEFAULT_BODY_CHAR_LIMIT,
+    DEFAULT_MAX_LOADED,
+    OMISSION_MARKER,
+    SKILL_ORIGIN,
+    SkillBody,
+)
+from klea_utils.skills.state import remove_skill_items
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
 
 from klea_agent.discovery import refresh_project_files
 from klea_agent.nodes.mode_router import decide_mode
-from klea_agent.schemas import Discovery, Mode
-from klea_agent.skills import (
-    DEFAULT_BODY_CHAR_LIMIT,
-    DEFAULT_MAX_LOADED,
-    OMISSION_MARKER,
-    SKILL_ORIGIN,
-    SkillValidationError,
-    discover_skills,
-    load_skill,
-    remove_skill_items,
-    resolve_skill,
-)
+from klea_agent.schemas import Discovery, DiscoveryItem, Mode
 
 logger = logging.getLogger(__name__)
 
@@ -769,6 +769,46 @@ def _handle_mcp(
     return handler
 
 
+def _discovery_item(body: SkillBody) -> DiscoveryItem:
+    """Build the agent's skill-tagged discovery item from a loaded body.
+
+    The shared loader returns a schema-free :class:`SkillBody`; this converts it
+    into the agent's :class:`DiscoveryItem` with ``source`` set to the skill
+    name, ``content`` to the bounded body and the skill provenance tags, so the
+    item survives an instruction-file refresh and ``/skills unload`` can remove
+    exactly the skill items.  The tag fields are set only when the installed
+    schema provides them.
+
+    :param body: The body returned by
+        :func:`klea_utils.skills.loading.load_skill`.
+    :returns: The skill-tagged discovery item.
+    """
+
+    fields = getattr(DiscoveryItem, "model_fields", None)
+    if fields is None:
+        fields = getattr(DiscoveryItem, "__fields__", {})
+
+    kwargs: dict[str, Any] = {"source": body.name, "content": body.body}
+    if fields:
+        if "origin" in fields:
+            kwargs["origin"] = SKILL_ORIGIN
+        if "is_skill" in fields:
+            kwargs["is_skill"] = True
+
+    try:
+        item = DiscoveryItem(**kwargs)
+    except TypeError:
+        item = DiscoveryItem(source=body.name, content=body.body)
+
+    for attribute, value in (("origin", SKILL_ORIGIN), ("is_skill", True)):
+        try:
+            setattr(item, attribute, value)
+        except (AttributeError, TypeError, ValueError):
+            logger.debug(f"DiscoveryItem does not accept attribute {attribute}")
+
+    return item
+
+
 def _loaded_skill_names(items: Iterable[Any]) -> list[str]:
     """Return the source names of the skill items in *items*.
 
@@ -862,13 +902,13 @@ def _handle_skills(
                     message=message, summary=message, details=details
                 )
             try:
-                item = load_skill(
+                body = load_skill(
                     skill.name, catalog=catalog, body_char_limit=body_char_limit
                 )
             except SkillValidationError as exc:
                 return GraphCommandResult(message=str(exc))
-            discovery.items.append(item)
-            truncated = OMISSION_MARKER in item.content
+            discovery.items.append(_discovery_item(body))
+            truncated = OMISSION_MARKER in body.body
             scope = getattr(skill.scope, "value", str(skill.scope))
             message = f"Loaded skill '{skill.name}' (scope: {scope})."
             if scope != "project":

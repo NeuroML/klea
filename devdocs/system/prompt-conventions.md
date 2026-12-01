@@ -87,7 +87,9 @@ the heading/empty check in a node.
 The Planner's skill catalog is a worked example of Rule 2's conditional
 input.  `_get_skill_catalog` builds the block from the metadata of the
 skills discovery resolved -- `name` and `description` only, never a body --
-and the node renders it through `_optional_section`.  When no skill is
+and the node renders it through `_optional_section`.  The shared helpers
+(`discover_skills`, `render_skill_catalog`) live in
+`utils_pkg/klea_utils/skills/`; see `system/skills.md`.  When no skill is
 available the heading and its body are omitted **together**; otherwise the
 block lists one entry per skill.  The block is placed in the user prompt as
 `skills_block`, not in the cacheable system prefix, because it changes per

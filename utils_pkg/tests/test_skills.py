@@ -1,9 +1,15 @@
-# Copyright 2026 Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
-"""Tests for skill discovery, validation and loading (ADR-0063).
+#!/usr/bin/env python3
+"""
+Tests for the shared skill primitives (ADR-0063).
 
-These tests exercise :mod:`klea_agent.skills` in isolation: no live LLM is
+These tests exercise :mod:`klea_utils.skills` in isolation: no live LLM is
 used, every search path is passed explicitly (so no test depends on ``HOME``),
 and all files live under ``tmp_path`` (so no POSIX-only assumptions).
+
+File: utils_pkg/tests/test_skills.py
+
+Copyright 2026 Ankur Sinha
+Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
 from __future__ import annotations
@@ -16,7 +22,15 @@ from typing import Any, cast
 
 import pytest
 import yaml
-from klea_agent.skills import (
+from klea_utils.skills.discovery import (
+    default_skill_search_paths,
+    discover_skills,
+    resolve_skill,
+)
+from klea_utils.skills.errors import SkillValidationError
+from klea_utils.skills.frontmatter import parse_skill_frontmatter, validate_skill
+from klea_utils.skills.loading import load_skill
+from klea_utils.skills.models import (
     DEFAULT_BODY_CHAR_LIMIT,
     DEFAULT_MAX_LOADED,
     MAX_COMPATIBILITY_LENGTH,
@@ -26,19 +40,17 @@ from klea_agent.skills import (
     PROJECT_SKILLS_DIR,
     SKILL_CATALOG_HEADING,
     SKILL_FILE,
+    SKILL_ORIGIN,
+    SkillBody,
     SkillCatalog,
     SkillMetadata,
     SkillScope,
-    SkillValidationError,
-    default_skill_search_paths,
-    discover_skills,
-    load_skill,
-    parse_skill_frontmatter,
-    remove_skill_items,
-    render_skill_catalog,
-    resolve_skill,
-    validate_skill,
 )
+from klea_utils.skills.rendering import render_skill_catalog
+from klea_utils.skills.state import remove_skill_items
+
+#: The activation note the agent passes to ``render_skill_catalog``.
+CATALOG_INTRO = "A skill can be activated by a tool call or by `/skills load`."
 
 
 def _valid_frontmatter(name: str, **extra: Any) -> dict[str, Any]:
@@ -89,6 +101,8 @@ def test_module_exposes_the_adr_caps() -> None:
     assert MAX_COMPATIBILITY_LENGTH == 500
     assert PROJECT_SKILLS_DIR == ".agents/skills"
     assert SKILL_FILE == "SKILL.md"
+    assert SKILL_ORIGIN == "skill"
+    assert SKILL_CATALOG_HEADING == "## Available skills"
 
 
 # ---------------------------------------------------------------------------
@@ -587,18 +601,23 @@ def test_resolve_skill_raises_without_suggestion() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_load_skill_returns_body_as_discovery_item(tmp_path: Path) -> None:
-    """Loading returns the body (without frontmatter) tagged as a skill."""
+def test_load_skill_returns_the_bounded_body(tmp_path: Path) -> None:
+    """Loading returns a schema-free body with its name and scope."""
 
     base = tmp_path / "skills"
     _write_skill(base, "alpha", body="Hello\nWorld\n")
     catalog = discover_skills(search_paths=[(base, SkillScope.PROJECT)])
 
-    item = load_skill("alpha", catalog=catalog)
+    loaded = load_skill("alpha", catalog=catalog)
 
-    assert item.source == "alpha"
-    assert item.content == "Hello\nWorld"
-    assert item.origin == "skill"
+    assert isinstance(loaded, SkillBody)
+    assert loaded.name == "alpha"
+    assert loaded.body == "Hello\nWorld"
+    assert loaded.scope is SkillScope.PROJECT
+    assert loaded.path == base / "alpha" / SKILL_FILE
+    field_names = {item.name for item in dataclasses.fields(SkillBody)}
+    assert "content" not in field_names
+    assert "origin" not in field_names
 
 
 def test_load_skill_truncates_body_with_omission_marker(tmp_path: Path) -> None:
@@ -608,11 +627,11 @@ def test_load_skill_truncates_body_with_omission_marker(tmp_path: Path) -> None:
     _write_skill(base, "alpha", body="A" * 50)
     catalog = discover_skills(search_paths=[(base, SkillScope.PROJECT)])
 
-    item = load_skill("alpha", catalog=catalog, body_char_limit=10)
+    loaded = load_skill("alpha", catalog=catalog, body_char_limit=10)
 
-    assert item.content == "A" * 10 + OMISSION_MARKER
-    assert item.content.endswith(OMISSION_MARKER)
-    assert OMISSION_MARKER in item.content
+    assert loaded.body == "A" * 10 + OMISSION_MARKER
+    assert loaded.body.endswith(OMISSION_MARKER)
+    assert OMISSION_MARKER in loaded.body
 
 
 def test_load_skill_keeps_body_at_the_character_limit(tmp_path: Path) -> None:
@@ -622,10 +641,10 @@ def test_load_skill_keeps_body_at_the_character_limit(tmp_path: Path) -> None:
     _write_skill(base, "alpha", body="B" * 10)
     catalog = discover_skills(search_paths=[(base, SkillScope.PROJECT)])
 
-    item = load_skill("alpha", catalog=catalog, body_char_limit=10)
+    loaded = load_skill("alpha", catalog=catalog, body_char_limit=10)
 
-    assert item.content == "B" * 10
-    assert OMISSION_MARKER not in item.content
+    assert loaded.body == "B" * 10
+    assert OMISSION_MARKER not in loaded.body
 
 
 def test_load_skill_raises_for_unknown_skill(tmp_path: Path) -> None:
@@ -649,8 +668,8 @@ def test_remove_skill_items_removes_only_skill_items() -> None:
     """Only skill-sourced items are removed, optionally by name."""
 
     items = [
-        SimpleNamespace(source="alpha", origin="skill"),
-        SimpleNamespace(source="beta", origin="skill"),
+        SimpleNamespace(source="alpha", origin=SKILL_ORIGIN),
+        SimpleNamespace(source="beta", origin=SKILL_ORIGIN),
         SimpleNamespace(source="gamma", origin=""),
     ]
     discovery = SimpleNamespace(items=list(items))
@@ -663,6 +682,19 @@ def test_remove_skill_items_removes_only_skill_items() -> None:
     removed_all = remove_skill_items(discovery)
 
     assert removed_all == 1
+    assert [item.source for item in discovery.items] == ["gamma"]
+
+
+def test_remove_skill_items_honours_the_is_skill_flag() -> None:
+    """An item tagged only with ``is_skill`` is still removed."""
+
+    items = [
+        SimpleNamespace(source="alpha", is_skill=True),
+        SimpleNamespace(source="gamma"),
+    ]
+    discovery = SimpleNamespace(items=list(items))
+
+    assert remove_skill_items(discovery) == 1
     assert [item.source for item in discovery.items] == ["gamma"]
 
 
@@ -693,9 +725,39 @@ def test_render_skill_catalog_lists_names_and_descriptions() -> None:
         validate_skill(_valid_frontmatter("beta", description="second skill"), "beta"),
     ]
 
-    rendered = render_skill_catalog(skills)
+    rendered = render_skill_catalog(skills, intro=CATALOG_INTRO)
 
     assert rendered.startswith(SKILL_CATALOG_HEADING + "\n")
+    assert CATALOG_INTRO in rendered
     assert "- `alpha`: first skill" in rendered
     assert "- `beta`: second skill" in rendered
     assert rendered.endswith("\n")
+
+
+def test_render_skill_catalog_omits_an_empty_intro() -> None:
+    """Without an intro the block is the heading and the entries only."""
+
+    skills = [validate_skill(_valid_frontmatter("alpha"), "alpha")]
+
+    rendered = render_skill_catalog(skills)
+
+    assert rendered == SKILL_CATALOG_HEADING + "\n\n- `alpha`: alpha skill\n"
+
+
+def test_render_skill_catalog_omits_a_whitespace_only_intro() -> None:
+    """A blank intro renders exactly like no intro at all."""
+
+    skills = [validate_skill(_valid_frontmatter("alpha"), "alpha")]
+
+    assert render_skill_catalog(skills, intro="   ") == render_skill_catalog(skills)
+
+
+def test_render_skill_catalog_honours_a_custom_heading() -> None:
+    """The caller can override the block heading."""
+
+    skills = [validate_skill(_valid_frontmatter("alpha"), "alpha")]
+
+    rendered = render_skill_catalog(skills, heading="## Skills")
+
+    assert rendered.startswith("## Skills\n")
+    assert SKILL_CATALOG_HEADING not in rendered
