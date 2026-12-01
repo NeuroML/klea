@@ -45,7 +45,7 @@ def test_format_details_drops_not_displayed_keys() -> None:
     # A key added to the not-displayed set later must fail this test, so the
     # frontends' filtering stays in step with the harness bookkeeping.
     assert NOT_DISPLAYED_DETAIL_KEYS == frozenset(
-        {"retry_count", "max_retries", "details"}
+        {"retry_count", "max_retries", "running_calls", "details"}
     )
 
 
@@ -223,3 +223,40 @@ def test_duplicate_query_example_renders_both():
     out = format_details(details)
     assert out.count("the query") == 2
     assert "\\n" not in out
+
+
+def test_running_tool_round_section_hides_raw_json() -> None:
+    """A dispatching tool round renders only its grouped lines, never raw JSON.
+
+    The tools caller stamps the in-flight call records on the section's
+    ``details`` (``running_calls``) for the Stop path, so the filter must be
+    display-only: the records stay readable in the stored payload while the
+    rendered details block stays empty and the section body shows only the
+    grouped ``display`` lines.
+    """
+    from klea_utils.ui.inspect_format import (
+        format_details_block,
+        visible_details,
+    )
+
+    details = {
+        "retry_count": 0,
+        "running_calls": [
+            {"tool": "read_file", "title": "Read", "call": 'read_file(path="a.py")'},
+            {"tool": "read_file", "title": "Read", "call": 'read_file(path="b.py")'},
+        ],
+    }
+    display = "- **Read**: running x2"
+
+    # Display-only filter: the stored records stay intact for the Stop path.
+    assert len(details["running_calls"]) == 2
+    assert visible_details(details) == {}
+    rendered_details = format_details_block(details)
+    assert rendered_details == ""
+
+    # So the rendered section body is exactly the grouped tool lines.
+    body = display if not rendered_details else f"{display}\n{rendered_details}"
+    assert body == display
+    assert "running_calls" not in body
+    assert "call" not in body
+    assert "read_file(path=" not in body

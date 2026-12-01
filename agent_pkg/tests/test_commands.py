@@ -11,6 +11,7 @@ Author: Ankur Sinha <sanjay DOT ankur at gmail DOT com>
 import logging
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -19,6 +20,8 @@ from klea_agent.commands import (
     build_agent_commands,
     format_mcp_servers,
     group_tools_by_server,
+    plan_markdown,
+    plan_mermaid,
 )
 from klea_agent.klea_agent import KleaAgent
 from klea_agent.schemas import Discovery, DiscoveryItem, KleaAgentState
@@ -846,6 +849,193 @@ class TestInitCommand:
         assert updates["command_route"] == "init"
         assert updates["query"] == _INIT_PROMPT
         assert [m.content for m in updates["messages"]] == [_INIT_PROMPT]
+
+
+def _plan() -> Any:
+    """Return a two-step plan, the second step depending on the first."""
+    return SimpleNamespace(
+        status="in_progress",
+        plan_version=1,
+        step_list=[
+            SimpleNamespace(
+                step_number=1,
+                summary="Collect the inputs",
+                kind="tool",
+                status="done",
+                success_criteria="Inputs are listed",
+                depends_on=[],
+                needs_input=[],
+            ),
+            SimpleNamespace(
+                step_number=2,
+                summary=(
+                    "Write the report and verify it against the collected "
+                    "inputs before handing it over"
+                ),
+                kind="tool",
+                status="pending",
+                success_criteria="The report exists",
+                depends_on=[1],
+                needs_input=[],
+            ),
+        ],
+    )
+
+
+def _goal() -> Any:
+    """Return the goal that accompanies the sample plan."""
+    return SimpleNamespace(goal="Ship the export")
+
+
+def _plan_state(query: str) -> KleaAgentState:
+    """Return a minimal state carrying the sample plan."""
+    state = _state(query)
+    cast(Any, state).plan = _plan()
+    return state
+
+
+class TestPlanExports:
+    """The ``/plan`` exports render the plan as Markdown and as Mermaid."""
+
+    def test_markdown_lists_every_step_and_its_criteria(self):
+        markdown = plan_markdown(_plan(), exported_at="")
+        assert "Step 1" in markdown
+        assert "Step 2" in markdown
+        assert "Collect the inputs" in markdown
+        assert "Inputs are listed" in markdown
+        assert "The report exists" in markdown
+
+    def test_markdown_carries_the_goal(self):
+        markdown = plan_markdown(_plan(), goal=_goal(), exported_at="")
+        assert "Ship the export" in markdown
+
+    def test_markdown_accepts_the_plan_history(self):
+        markdown = plan_markdown(_plan(), history=[_plan()], exported_at="")
+        assert "Collect the inputs" in markdown
+
+    def test_markdown_reports_a_missing_plan(self):
+        assert "(no steps)" in plan_markdown(None, exported_at="").lower()
+
+    def test_mermaid_has_one_node_per_step(self):
+        mermaid = plan_mermaid(_plan(), markdown_name="chat-1-plan.md")
+        for step in _plan().step_list:
+            assert step.summary[:40] in mermaid
+
+    def test_mermaid_has_an_edge_per_dependency(self):
+        assert plan_mermaid(_plan()).count("-->") == 1
+
+    def test_mermaid_declares_status_classes(self):
+        mermaid = plan_mermaid(_plan())
+        assert "classDef" in mermaid
+        assert "class " in mermaid
+
+    def test_mermaid_truncates_long_summaries(self):
+        summary = _plan().step_list[1].summary
+        mermaid = plan_mermaid(_plan())
+        assert summary not in mermaid
+        assert summary[:40] in mermaid
+
+    def test_mermaid_cross_references_the_markdown_file(self):
+        mermaid = plan_mermaid(_plan(), markdown_name="chat-1-plan.md")
+        assert "%%" in mermaid
+        assert "chat-1-plan.md" in mermaid
+
+    def test_mermaid_reports_a_missing_plan(self):
+        assert "no plan" in plan_mermaid(None).lower()
+
+
+class TestPlanCommand:
+    """The ``/plan`` command writes its exports and reports the error paths."""
+
+    @pytest.mark.asyncio
+    async def test_bare_plan_reports_the_current_plan(self):
+        node = _agent_node([])
+        updates = await node.execute(_plan_state("/plan"))
+        assert updates["message_for_user"]
+
+    @pytest.mark.asyncio
+    async def test_markdown_verb_writes_the_file(self, tmp_path):
+        target = tmp_path / "chat-1-plan.md"
+        node = _agent_node([])
+        updates = await node.execute(_plan_state(f"/plan markdown {target}"))
+        assert target.exists()
+        assert "Collect the inputs" in target.read_text()
+        assert str(target) in updates["message_for_user"]
+
+    @pytest.mark.asyncio
+    async def test_mermaid_verb_writes_a_mmd_file(self, tmp_path):
+        target = tmp_path / "chat-1-plan.mmd"
+        node = _agent_node([])
+        updates = await node.execute(_plan_state(f"/plan mermaid {target}"))
+        assert target.exists()
+        assert "-->" in target.read_text()
+        assert str(target) in updates["message_for_user"]
+
+    @pytest.mark.asyncio
+    async def test_unknown_verb_is_rejected(self):
+        node = _agent_node([])
+        updates = await node.execute(_plan_state("/plan nope"))
+        message = updates["message_for_user"].lower()
+        assert "nope" in message or "usage" in message
+
+    @pytest.mark.asyncio
+    async def test_no_plan_is_reported_instead_of_writing(self, tmp_path):
+        target = tmp_path / "chat-1-plan.md"
+        node = _agent_node([])
+        state = _plan_state(f"/plan markdown {target}")
+        cast(Any, state).plan = None
+        updates = await node.execute(state)
+        assert "no steps" in updates["message_for_user"].lower()
+        assert not target.exists()
+
+    @pytest.mark.asyncio
+    async def test_empty_plan_is_reported_instead_of_writing(self, tmp_path):
+        target = tmp_path / "chat-1-plan.md"
+        node = _agent_node([])
+        state = _plan_state(f"/plan markdown {target}")
+        cast(Any, state).plan = SimpleNamespace(step_list=[])
+        updates = await node.execute(state)
+        assert "no steps" in updates["message_for_user"].lower()
+        assert not target.exists()
+
+    @pytest.mark.asyncio
+    async def test_default_markdown_goes_to_the_project_root(self, tmp_path):
+        # The default location is the session project root (the directory
+        # ``/export`` writes to), not the client's working directory.
+        root = tmp_path / "root"
+        root.mkdir()
+        state = _plan_state("/plan markdown")
+        state.project_root = str(root)
+        cast(Any, state).goal = _goal()
+        node = _agent_node([])
+        updates = await node.execute(state)
+        exports = sorted(root.glob("*-plan.md"))
+        assert len(exports) == 1
+        exported = exports[0]
+        assert exported.parent == root
+        assert exported.name.endswith("-plan.md")
+        assert "Collect the inputs" in exported.read_text()
+        assert str(exported) in updates["message_for_user"]
+
+    @pytest.mark.asyncio
+    async def test_default_markdown_falls_back_to_the_working_directory(
+        self, tmp_path, monkeypatch
+    ):
+        # With no project root in the state the command falls back to the
+        # process working directory (the same place the TUI ``/export`` uses).
+        monkeypatch.chdir(tmp_path)
+        state = _plan_state("/plan markdown")
+        cast(Any, state).goal = _goal()
+        node = _agent_node([])
+        updates = await node.execute(state)
+        exports = sorted(Path.cwd().glob("*-plan.md"))
+        assert len(exports) == 1
+        exported = exports[0]
+        assert exported.parent == Path.cwd()
+        assert exported.name.endswith("-plan.md")
+        assert "Collect the inputs" in exported.read_text()
+        assert str(exported) in updates["message_for_user"]
+        exported.unlink()
 
 
 class TestRouter:

@@ -113,9 +113,11 @@ async def test_hitl_input_form_separates_consecutive_question_sets(
     The ask only renders for the active chat (``render_turn_status`` reads the
     active chat's own state), so the test hydrates one chat, switches to it,
     and then inspects the mounted form: one ``.hitl-question-set`` wrapper per
-    question, each holding exactly one label and one input, in question order.
-    The separator is the adjacent-sibling ``border-top`` CSS rule on the
-    wrappers, so no divider element is mounted.
+    question, each holding exactly one label, in question order, with the
+    answer fields pinned in the sibling ``.hitl-ask-footer`` column (one input
+    per question) so a long prompt cannot scroll them out of view.  The
+    separator is the adjacent-sibling ``border-top`` CSS rule on the wrappers,
+    so no divider element is mounted.
     """
     from klea_utils.ui.state import ensure_chat
 
@@ -184,27 +186,41 @@ async def test_hitl_input_form_separates_consecutive_question_sets(
     for container in set_containers:
         descendants = _descendants(container)
         labels = [node for node in descendants if isinstance(node, ui.label)]
-        inputs = [node for node in descendants if isinstance(node, ui.input)]
+        # The answer field moved into the pinned footer so a long prompt cannot
+        # scroll it out of view, so a set holds only its question label.
+        assert [node for node in descendants if isinstance(node, ui.input)] == []
         assert len(labels) == 1
-        assert len(inputs) == 1
         question_texts.append(str(getattr(labels[0], "text", "")))
 
-    # ``find`` does not guarantee render order, so compare the questions as a
-    # set here; the render order is asserted below from the ask's slot
-    # children (which are mounted in question order).
-    assert sorted(question_texts) == ["first question?", "second question?"]
-
-    ask_containers = [
+    # The answer fields are pinned in the footer: one input per question, each
+    # mounted inside the single ``.hitl-ask-footer`` column.
+    footers = [
         column
         for column in utils_user.find(ui.column).elements
-        if "hitl-ask" in _classes(column)
+        if "hitl-ask-footer" in _classes(column).split()
     ]
-    assert len(ask_containers) == 1
-    slot = getattr(ask_containers[0], "default_slot", None)
+    assert len(footers) == 1
+    footer_inputs = [
+        node for node in _descendants(footers[0]) if isinstance(node, ui.input)
+    ]
+    assert len(footer_inputs) == 2
+
+    # ``find`` does not guarantee render order, so compare the questions as a
+    # set here; the render order is asserted below from the ask text column's
+    # slot children (which are mounted in question order).
+    assert sorted(question_texts) == ["first question?", "second question?"]
+
+    ask_texts = [
+        column
+        for column in utils_user.find(ui.column).elements
+        if "hitl-ask-text" in _classes(column).split()
+    ]
+    assert len(ask_texts) == 1
+    slot = getattr(ask_texts[0], "default_slot", None)
     ordered_sets = [
         child
         for child in list(getattr(slot, "children", []) or [])
-        if "hitl-question-set" in _classes(child)
+        if "hitl-question-set" in _classes(child).split()
     ]
     assert len(ordered_sets) == 2
     ordered_texts = []

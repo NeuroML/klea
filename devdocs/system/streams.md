@@ -257,9 +257,11 @@ sums only its fixed numeric key set, and `format_details`
 
 Some `details` keys are evaluation/harness-only: `retry_count` and
 `max_retries` ride the `inspect`, `state` and `tool` payloads for the harness
-and are not user-facing, and `details` itself is excluded because it is the
-`NodeStreamData` container echoing itself, never user data.  No frontend may
-render them.  The enforcement point
+and are not user-facing; a tool round's `running_calls` records ride its
+`state` payload only so the Stop path can read them, since the section body
+already shows the grouped tool lines; and `details` itself is excluded because
+it is the `NodeStreamData` container echoing itself, never user data.  No
+frontend may render them.  The enforcement point
 is `klea_utils/ui/inspect_format.py`: `NOT_DISPLAYED_DETAIL_KEYS` lists the
 keys, `drop_not_displayed` strips them from a `details` mapping at any depth, and
 `format_details`
@@ -335,8 +337,11 @@ dispatch and at the end of a round: one markdown bullet per distinct tool,
 keyed on the raw tool name and in first-seen call order.  The running
 (pre-dispatch) section labels each bullet `running` with no count suffix, while
 the finished section shows `ok xN` and `failed xM`, with a zero count omitted
-(a tool with no failures shows only `ok xN`); per-call detail stays in the
-section's `details` payload behind the collapsible.
+(a tool with no failures shows only `ok xN`).  Per-call detail is never
+rendered in the body: the round's `running_calls` records ride the section's
+`details` for the Stop path only (`stopped_tool_entries`) and are filtered out
+of the rendered body by `drop_not_displayed`, like the other not-displayed
+keys, so the body shows exactly the grouped lines.
 
 ### `usage`
 
