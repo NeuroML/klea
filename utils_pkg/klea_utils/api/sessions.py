@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 
 from klea_utils.api.chat_common import cancel_run, thread_id_for
 from klea_utils.api.sessions_db import SessionStore
-from klea_utils.graph.base import BaseLangGraph
+from klea_utils.graph.base import BaseLangGraph, vacuum_checkpointer
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +130,7 @@ def create_sessions_router() -> APIRouter:
         # append-only checkpoint DB keeps growing with every deleted chat).
         if graph.checkpointer:
             await graph.checkpointer.adelete_thread(thread_id_for(user_id, chat_id))
+            await vacuum_checkpointer(graph.checkpointer)
         # Close any pooled MCP sessions bound to this chat thread so a deleted
         # chat does not leave live client sessions behind.
         try:
@@ -173,6 +174,7 @@ def create_sessions_router() -> APIRouter:
                         thread_id,
                         exc_info=result,
                     )
+            await vacuum_checkpointer(graph.checkpointer)
         removed = len(thread_ids)
 
         # Purge sessions + messages.
