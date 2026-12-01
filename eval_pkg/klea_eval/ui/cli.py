@@ -48,11 +48,23 @@ def main(
     ),
 ) -> None:
     """Shared setup for every ``klea-eval`` invocation."""
-    level = (
-        logging.DEBUG
-        if debug
-        else _LOG_LEVELS.get(log_level.strip().upper(), logging.INFO)
-    )
+    if debug:
+        level = logging.DEBUG
+    else:
+        # An unrecognised level is a configuration fault, not a silent fallback:
+        # the name is checked against the accepted set and rejected with code 2,
+        # like the other run-configuration faults.  ``--log-level`` also takes
+        # $KLEA_LOG_LEVEL through its ``envvar``, so the same check covers both.
+        requested = log_level.strip().upper()
+        resolved = _LOG_LEVELS.get(requested)
+        if resolved is None:
+            typer.echo(
+                f"error: unknown --log-level '{log_level}'; expected one of "
+                f"{', '.join(_LOG_LEVELS)}",
+                err=True,
+            )
+            raise typer.Exit(code=2)
+        level = resolved
     logging.basicConfig(level=level)
     logger.debug("klea-eval: start")
 
@@ -84,6 +96,23 @@ def _parse_model_overrides(entries: list[str]) -> dict[str, str]:
     return overrides
 
 
+def _resolve_workspace_root(workspace: str | None) -> str:
+    """Resolve a ``--workspace`` value to the shared workspace root.
+
+    ``None`` (no flag) defers to the shared resolver, which honours
+    ``$KLEA_EVAL_WORKSPACE`` and otherwise falls back to
+    ``~/.local/share/klea-eval``, so every command reads and writes the same
+    root.
+    """
+    # Deferred imports: the workspace layer is not needed to render --help or
+    # to run the lightweight commands.
+    from pathlib import Path
+
+    from klea_eval.workspace import workspace_root
+
+    return str(workspace_root(Path(workspace) if workspace else None))
+
+
 @app.command()
 def run(
     suite: str = typer.Argument(..., help="Path to the JSONL suite to run."),
@@ -93,7 +122,7 @@ def run(
         "-w",
         help=(
             "Directory to write run artefacts into (defaults to "
-            "$KLEA_EVAL_WORKSPACE, else the current directory)."
+            "$KLEA_EVAL_WORKSPACE, else ~/.local/share/klea-eval)."
         ),
     ),
     base_url: str = typer.Option(
@@ -118,11 +147,14 @@ def run(
         "--timeout",
         help="Per-request timeout in seconds.",
     ),
-    harness_seed: int = typer.Option(
-        0,
+    harness_seed: int | None = typer.Option(
+        None,
         "--harness-seed",
         "-s",
-        help="Seed for the deterministic harness.",
+        help=(
+            "Seed for the deterministic harness.  Defaults to the case's own "
+            "run_config.harness_seed when omitted; an explicit value overrides it."
+        ),
     ),
     max_attempts: int = typer.Option(
         3,
@@ -149,8 +181,6 @@ def run(
     # Deferred imports: the pipeline pulls in the model client, the HTTP stack
     # and the reporting renderers, which are slow to import and are not needed
     # to render --help or to run the lightweight commands.
-    import os
-
     from klea_eval.errors import CaseValidationError
     from klea_eval.pipeline import (
         PipelineConfigError,
@@ -167,8 +197,7 @@ def run(
         raise typer.Exit(code=2)
 
     overrides = _parse_model_overrides(model)
-    env_workspace = os.environ.get("KLEA_EVAL_WORKSPACE", "").strip()
-    workspace_root = workspace or env_workspace or "."
+    workspace_root = _resolve_workspace_root(workspace)
     logger.debug(f"{workspace_root = }")
 
     try:
@@ -226,10 +255,20 @@ def report(
     """Render a report from the runs of an evaluation workspace root."""
     # Deferred import: the reporting stack pulls in the renderers and is only
     # needed once a command actually renders something.
+    from klea_eval.metrics import MetricsError
     from klea_eval.reporting import write_report
+    from klea_eval.results import ResultsError, read_index
 
     logger.debug("klea-eval: rendering report for workspace %s", workspace)
-    write_report(workspace, output)
+    try:
+        # A damaged index is a real fault for a report, so it is read strictly:
+        # a skipped line must not silently drop a run from the rendered report.
+        read_index(workspace, strict=True)
+        write_report(workspace, output)
+    except (ResultsError, MetricsError, OSError) as error:
+        # An unsupported or corrupt index is a real fault, never a traceback.
+        typer.echo(str(error), err=True)
+        raise typer.Exit(code=2) from error
 
 
 @app.command()
@@ -261,7 +300,10 @@ def show(
         "",
         "--workspace",
         "-w",
-        help="Workspace holding the runs (defaults to $KLEA_EVAL_WORKSPACE).",
+        help=(
+            "Workspace holding the runs (defaults to $KLEA_EVAL_WORKSPACE, "
+            "else ~/.local/share/klea-eval)."
+        ),
     ),
 ) -> None:
     """Show one stored run read back through the API (P8)."""
@@ -287,7 +329,10 @@ def runs(
         "",
         "--workspace",
         "-w",
-        help="Workspace holding the runs (defaults to $KLEA_EVAL_WORKSPACE).",
+        help=(
+            "Workspace holding the runs (defaults to $KLEA_EVAL_WORKSPACE, "
+            "else ~/.local/share/klea-eval)."
+        ),
     ),
     case_id: str = typer.Option(
         "",
@@ -321,7 +366,10 @@ def prune(
         "",
         "--workspace",
         "-w",
-        help="Workspace holding the runs (defaults to $KLEA_EVAL_WORKSPACE).",
+        help=(
+            "Workspace holding the runs (defaults to $KLEA_EVAL_WORKSPACE, "
+            "else ~/.local/share/klea-eval)."
+        ),
     ),
     keep: int = typer.Option(
         20,
@@ -355,16 +403,21 @@ def prune(
     # index, so the API and results stack are only imported once this command
     # actually runs, keeping --help and the lightweight commands instant.
     from klea_eval.api import ApiError, apply_retention
+    from klea_eval.metrics import MetricsError
+    from klea_eval.results import ResultsError, read_index
 
     logger.debug("klea-eval: pruning runs, keep=%d, purge=%s", keep, purge)
     try:
+        # A damaged index is a real fault for retention, so it is read strictly:
+        # archiving or purging must never act on a partially read index.
+        read_index(workspace or None, strict=True)
         result = apply_retention(
             workspace or None,
             keep=keep,
             purge=purge,
             dry_run=dry_run,
         )
-    except ApiError as error:
+    except (ApiError, ResultsError, MetricsError, OSError) as error:
         typer.echo(str(error), err=True)
         raise typer.Exit(code=2) from error
 
@@ -386,7 +439,7 @@ def check(
         "-w",
         help=(
             "Workspace root holding the runs directory (defaults to "
-            "$KLEA_EVAL_WORKSPACE, else the current directory)."
+            "$KLEA_EVAL_WORKSPACE, else ~/.local/share/klea-eval)."
         ),
     ),
     repair: bool = typer.Option(
@@ -464,7 +517,10 @@ def summary(
         "",
         "--workspace",
         "-w",
-        help="Workspace holding the runs (defaults to $KLEA_EVAL_WORKSPACE).",
+        help=(
+            "Workspace holding the runs (defaults to $KLEA_EVAL_WORKSPACE, "
+            "else ~/.local/share/klea-eval)."
+        ),
     ),
     k: int = typer.Option(
         1,
@@ -475,13 +531,18 @@ def summary(
     """Print the suite-level aggregate of the stored runs (P8)."""
     # Deferred import: the aggregate reads the per-run metrics, which are only
     # needed once this command actually summarises something.
-    from klea_eval.api import suite_summary
+    from klea_eval.api import ApiError, suite_summary
+    from klea_eval.metrics import MetricsError
+    from klea_eval.results import ResultsError, read_index
     from klea_eval.scoring import ScoringError
 
     logger.debug("klea-eval: summarising the suite, k=%d", k)
     try:
+        # A damaged index is a real fault for an aggregate, so it is read
+        # strictly: a skipped line must not silently shrink the suite score.
+        read_index(workspace or None, strict=True)
         aggregate = suite_summary(workspace or None, k=k)
-    except ScoringError as error:
+    except (ApiError, ResultsError, MetricsError, ScoringError, OSError) as error:
         # A schema violation in a stored run is a real error, never a quiet 0.0.
         typer.echo(str(error), err=True)
         raise typer.Exit(code=2) from error

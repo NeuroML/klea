@@ -1086,15 +1086,20 @@ def test_cli_run_workspace_env_applies_without_flag(
     assert recorded["kwargs"]["workspace_root"] == str(env_workspace)
 
 
-def test_cli_run_workspace_falls_back_to_cwd(tmp_path: Path, monkeypatch: Any) -> None:
-    """With neither the flag nor the env var set the command uses '.'."""
+def test_cli_run_workspace_falls_back_to_the_default_root(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """With neither the flag nor the env var set the command uses the shared root."""
     monkeypatch.delenv("KLEA_EVAL_WORKSPACE", raising=False)
     recorded = _stub_pipeline(monkeypatch, [StubCase("case-1", True)])
 
     result = _cli(["run", str(_valid_suite(tmp_path)), "-u", "http://example.test"])
 
     assert result.exit_code == 0, _combined(result)
-    assert recorded["kwargs"]["workspace_root"] == "."
+    # The fallback is the shared default root, not the current directory.
+    assert recorded["kwargs"]["workspace_root"] == str(
+        Path.home() / ".local" / "share" / "klea-eval"
+    )
 
 
 # ---------------------------------------------------------------------------
