@@ -403,16 +403,17 @@ Last updated: 2026-11-03.
   not look like the model's own tool call) is the crux.  Full notes and the
   chosen "B'" shape: `system/run-command.md`.
 
-- `/skills` (ADR-0047): **designed, not implemented** -- the design is
-  recorded in ADR-0063; the skills code is not written yet.  Tracked in
-  https://github.com/NeuroML/klea/issues/51.  The loading contract is now
-  decided in `adr/0063-skills-loading-and-discovery.md`: dual invocation
-  (Planner tool call plus an explicit `/skills` command over one shared body
-  loader), the skill format and the precedence-ordered discovery paths, the
-  body held as session state in `discovery_persistent`, and the permission
-  and access-level gating.  The notes below stay open (concurrent-load cap,
-  canonical location, package format, UI surface); implementation is still
-  deferred.
+- `/skills` (ADR-0047): **implemented** -- the design is
+  `adr/0063-skills-loading-and-discovery.md`; the code is the skills module
+  (the shared body loader plus discovery), the `/skills` session command
+  (`list`/`load`/`unload`/`clear`) and the agent-local `activate_skill`
+  tool.  Dual invocation (Planner tool call plus the explicit `/skills`
+  command over one shared body loader), the skill format and the
+  precedence-ordered discovery paths, the body held as session state in
+  `discovery_persistent`, and the permission and access-level gating are all
+  in place.  Tracked in
+  https://github.com/NeuroML/klea/issues/51.  The notes below stay open
+  (concurrent-load cap, canonical location, package format, UI surface).
   - `/skills` lists available skills from their metadata only (the
     `name`/`description` frontmatter of each skill), without loading bodies.
   - The user loads a skill; its body is read on demand at activation rather
@@ -427,7 +428,10 @@ Last updated: 2026-11-03.
     `PROJECT_INSTRUCTION_FILES` and never evict a skill.
   - Skills are task-scoped, user-level artifacts, not project-specific: the
     user installs them and loads the ones a task needs, and they need not
-    live under the project root.  Their canonical location(s) are still
+    live under the project root.  ADR-0063 adds a **project** scope at the
+    highest precedence, so a project can ship its own skills that win over
+    the user-level and system-level ones; the user-level note still holds
+    for the skills a user installs.  Their canonical location(s) are still
     being standardised -- see https://agentskills.io/home and the open
     location proposal,
     https://github.com/agentskills/agentskills/issues/589.  Implement a
