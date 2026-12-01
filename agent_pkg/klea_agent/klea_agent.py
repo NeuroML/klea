@@ -28,6 +28,8 @@ from klea_utils.nodes.guard_router import GuardRouterNode
 from klea_utils.nodes.summarise_memory import SummariseMemoryNode
 from klea_utils.nodes.tools_picker import MAX_BATCH_STEPS
 from klea_utils.paths import STORAGE_ROOT_ENV
+from klea_utils.skills.errors import SkillValidationError
+from klea_utils.skills.models import DEFAULT_BODY_CHAR_LIMIT, DEFAULT_MAX_LOADED
 from klea_utils.tools import tool_call_errors
 from langgraph.graph import END, START, StateGraph
 from mcp.types import TextContent
@@ -51,6 +53,11 @@ from klea_agent.nodes.triage_router import (
     current_step_key,
     update_tool_retry_counts,
 )
+from klea_agent.skill_tool import (
+    SKILL_TOOL_NAME,
+    add_skill_item,
+    register_agent_tools,
+)
 
 from .config import AppConfig
 from .schemas import (
@@ -60,6 +67,7 @@ from .schemas import (
     ContinuationEvidence,
     ContinuationStepEvidence,
     Discovery,
+    DiscoveryItem,
     EvaluationSchema,
     GoalSchema,
     KleaAgentState,
@@ -198,6 +206,206 @@ class KleaAgent(BaseLangGraph):
 
         self.mcp_config = MCPConfig(mcpServers=all_servers)
         self.domain_mcp_configs = {"code": MCPConfig(mcpServers=all_servers)}
+
+    @override
+    async def _get_mcp_tools(self) -> None:
+        """Fetch the MCP tools, then add the agent-local skill tool.
+
+        The skill activation tool cannot live on the bundled MCP server: that
+        server runs as a separate process and cannot write the checkpointed
+        state, so a body it loaded would never reach the Planner.  Registering
+        it here, after ``_build_tools_info``, puts it in the same catalogue as
+        the server tools, so the Planner is told about it, the picker may bind
+        it and the access-level and disabled-server filters treat it like any
+        other read-only tool (ADR-0063).
+        """
+        await super()._get_mcp_tools()
+        tools_info = getattr(self, "tools_info", None)
+        if not isinstance(tools_info, dict):
+            tools_info = {}
+            self.tools_info = tools_info
+        register_agent_tools(tools_info)
+
+    def _skill_limits(self) -> tuple[int, int]:
+        """Return the configured ``(max_loaded, body_char_limit)`` skill caps.
+
+        Reads ``app_config.general.skills`` (ADR-0063 caps); guarded like the
+        other ``app_config`` reads so the graph also compiles without a full
+        setup.
+
+        :returns: The load cap and the per-body character budget.
+        """
+        general = getattr(getattr(self, "app_config", None), "general", None)
+        skills = getattr(general, "skills", None)
+        max_loaded = int(getattr(skills, "max_loaded", DEFAULT_MAX_LOADED))
+        body_char_limit = int(
+            getattr(skills, "body_char_limit", DEFAULT_BODY_CHAR_LIMIT)
+        )
+        return max_loaded, body_char_limit
+
+    def _activate_skill_item(
+        self, discovery: Discovery, state: KleaAgentState, name: str
+    ) -> DiscoveryItem:
+        """Activate *name* and append it to *discovery*.
+
+        Shared by the ``activate_skill`` dispatch and
+        :meth:`_record_skill_activation`.  The shared loader applies the name
+        rules, bounds the body with ``general.skills.body_char_limit`` and tags
+        the item ``origin="skill"``; ``general.skills.max_loaded`` caps how many
+        bodies the session carries (ADR-0063).
+
+        :param discovery: The working discovery whose ``items`` are extended.
+        :param state: Current graph state (supplies the project root).
+        :param name: Skill name to activate.
+        :returns: The appended (or already present) skill item.
+        :raises SkillValidationError: When the name is unknown, the session
+            already holds the configured number of skills, or the skill file
+            cannot be read.
+        """
+        max_loaded, body_char_limit = self._skill_limits()
+        return add_skill_item(
+            discovery,
+            name,
+            project_root=getattr(state, "project_root", "") or None,
+            max_loaded=max_loaded,
+            body_char_limit=body_char_limit,
+        )
+
+    def _record_skill_activation(
+        self, state: KleaAgentState, name: str
+    ) -> dict[str, Any]:
+        """Append an activated skill to the session's discovery.
+
+        The state-writing half of the agent-local skill tool: the shared loader
+        bounds the body and tags it ``origin="skill"``, and this appends the
+        returned item to ``discovery_persistent`` so the Planner and the
+        reasoning nodes see the guidance on the next turn.  A fresh
+        :class:`Discovery` is built from the current items, so the
+        checkpointed object is never mutated in place.
+
+        :param state: Current graph state.
+        :param name: Skill name to activate.
+        :returns: State updates carrying the new ``discovery_persistent``.
+        :raises SkillValidationError: When the name is unknown, the session
+            already holds the configured number of skills, or the skill file
+            cannot be read.
+        """
+        current = getattr(state, "discovery_persistent", None)
+        discovery = Discovery(items=list(getattr(current, "items", None) or []))
+        item = self._activate_skill_item(discovery, state, name)
+        self.logger.debug(
+            f"skill activation recorded via {SKILL_TOOL_NAME}: "
+            f"{item.source = }, {len(discovery.items) = }"
+        )
+        return {"discovery_persistent": discovery}
+
+    async def _run_tools_with_skills(self, state: KleaAgentState) -> dict[str, Any]:
+        """Run the bound batch, serving agent-local skill calls in process.
+
+        ``activate_skill`` is disclosed to the Planner in ``tools_info`` but is
+        not an MCP tool: the bundled tool server runs as a separate process and
+        cannot write this graph's checkpointed state, so dispatching the call to
+        the MCP client would leave the skill body out of
+        ``discovery_persistent`` and the Planner would never see it.  The call
+        is therefore served here, through the same loader ``/skills load``
+        uses, and the returned item is appended to the session discovery.
+
+        A batch with no skill call is handed to the caller node unchanged.  In
+        a mixed batch only the remaining calls are dispatched, so
+        :meth:`_record_tool_round` still attributes every result to the call and
+        step it came from.
+
+        :param state: Current graph state (carries the bound ``tool_calls``).
+        :returns: The caller node's updates, extended with the skill results.
+        """
+        calls = list(getattr(state, "tool_calls", None) or [])
+        skill_indexes = {
+            index
+            for index, call in enumerate(calls)
+            if str(getattr(call, "tool", "")).strip() == SKILL_TOOL_NAME
+        }
+        if not skill_indexes:
+            return await self._tools_caller_node.execute(state)
+
+        self.logger.debug(
+            f"serving {len(skill_indexes)} agent-local skill call(s) in process"
+        )
+        skill_calls = [
+            call for index, call in enumerate(calls) if index in skill_indexes
+        ]
+        remote_calls = [
+            call for index, call in enumerate(calls) if index not in skill_indexes
+        ]
+
+        updates: dict[str, Any] = {}
+        if remote_calls:
+            remote_state = state.model_copy(update={"tool_calls": remote_calls})
+            updates = dict(await self._tools_caller_node.execute(remote_state) or {})
+
+        current = getattr(state, "discovery_persistent", None)
+        discovery = Discovery(items=list(getattr(current, "items", None) or []))
+        results: list[CallToolResult] = []
+        for call in skill_calls:
+            args = getattr(call, "args", None)
+            name = ""
+            if isinstance(args, dict):
+                name = str(args.get("name", "")).strip()
+            try:
+                if not name:
+                    raise SkillValidationError(
+                        "activate_skill needs a non-empty 'name' argument"
+                    )
+                item = self._activate_skill_item(discovery, state, name)
+            except SkillValidationError as exc:
+                self.logger.warning(f"activate_skill failed: {exc}")
+                text = str(exc)
+                is_error = True
+            else:
+                text = (
+                    f"Activated skill '{item.source}'; its instructions are now "
+                    "part of this session's discovery."
+                )
+                is_error = False
+            results.append(
+                CallToolResult(
+                    content=[TextContent(type="text", text=text)],
+                    structured_content=None,
+                    meta=None,
+                    is_error=is_error,
+                )
+            )
+
+        # Record the served calls exactly like a dispatched round, seeded with
+        # the remote half's updates so the step outputs and retry counts stay
+        # complete.
+        local_state = state.model_copy(
+            update={
+                "tool_calls": skill_calls,
+                "step_outputs": updates.get(
+                    "step_outputs", getattr(state, "step_outputs", None)
+                ),
+                "tool_retry_counts": updates.get(
+                    "tool_retry_counts", getattr(state, "tool_retry_counts", None)
+                ),
+            }
+        )
+        local_updates = dict(self._record_tool_round(local_state, results) or {})
+        reasons = [
+            str(updates.get("replan_reason") or ""),
+            str(local_updates.get("replan_reason") or ""),
+        ]
+        merged: dict[str, Any] = {
+            **updates,
+            **local_updates,
+            "tool_results": [*(updates.get("tool_results") or []), *results],
+            "replan_reason": "\n".join(reason for reason in reasons if reason),
+            "discovery_persistent": discovery,
+        }
+        self.logger.debug(
+            f"agent-local skill round served: {len(results) = }, "
+            f"{len(discovery.items) = }"
+        )
+        return merged
 
     @override
     async def _pre_graph(self) -> None:
@@ -811,8 +1019,11 @@ class KleaAgent(BaseLangGraph):
         self.workflow.add_node(
             self._tool_call_binder_node.label, self._tool_call_binder_node.execute
         )
+        # The agent-local ``activate_skill`` tool is served in process before the
+        # MCP dispatch (a stdio MCP server cannot write checkpointed state); a
+        # batch without it delegates straight to the caller.
         self.workflow.add_node(
-            self._tools_caller_node.label, self._tools_caller_node.execute
+            self._tools_caller_node.label, self._run_tools_with_skills
         )
         self.workflow.add_node(self._reasoning_node.label, self._reasoning_node.execute)
         self.workflow.add_node(

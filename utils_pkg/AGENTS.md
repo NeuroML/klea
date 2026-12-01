@@ -75,6 +75,8 @@ klea_utils/
 │   └── prompts/    # Prompt markdown templates per node
 ├── paths.py        # platformdirs wrapper for OS-appropriate cache/data/config dirs
 ├── plogging.py     # Logging setup, mask_sensitive (API key masking), logfmt output
+├── skills/         # Shared skills: frontmatter parse/validate, discovery, bounded
+│                   #   body load, catalog rendering, session-state helpers (ADR-0063)
 ├── stores/         # Vector store management
 │   ├── config.py   # Pydantic models for store configuration
 │   ├── ingestion.py # Document ingestion pipeline (chunking, embedding, storage)

@@ -7,9 +7,10 @@ Builds the agent's **server-side** command catalogue (served to frontends via
 Client-side commands (``/model``, ``/help``, ...) belong to the frontends, not
 here: the backend cannot know them without a circular dependency, so a
 client-side command reaching the graph is simply unknown.  ``/mode``,
-``/access``, and ``/mcp`` (list configured servers/tools, enable or disable a
-server for the chat) are implemented
-graph commands; ``/compact`` (memory-gated) hands off to the compaction
+``/access``, ``/mcp`` (list configured servers/tools, enable or disable a
+server for the chat), ``/cwd``/``/paths`` (session root and path approvals)
+and ``/skills`` (list, load, unload or clear the session's skills) are
+implemented graph commands; ``/compact`` (memory-gated) hands off to the compaction
 node, and ``/init`` hands off back into the normal path with a synthesised
 query.  The rest are documented stubs that reply "not implemented yet"
 until each lands.  See ``devdocs/system/session-commands.md``.
@@ -45,6 +46,17 @@ from klea_utils.mcp.path_approval import (
     resolve_project_root,
     resolve_user_path,
 )
+from klea_utils.skills.discovery import discover_skills, resolve_skill
+from klea_utils.skills.errors import SkillValidationError
+from klea_utils.skills.loading import load_skill
+from klea_utils.skills.models import (
+    DEFAULT_BODY_CHAR_LIMIT,
+    DEFAULT_MAX_LOADED,
+    OMISSION_MARKER,
+    SKILL_ORIGIN,
+    SkillBody,
+)
+from klea_utils.skills.state import remove_skill_items
 from klea_utils.ui.export import export_filename
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
@@ -52,7 +64,7 @@ from pydantic import BaseModel
 from klea_agent.discovery import refresh_project_files
 from klea_agent.nodes.mode_router import decide_mode
 from klea_agent.plan_export import plan_markdown, plan_mermaid
-from klea_agent.schemas import Discovery, Mode, truncate_plan_goal
+from klea_agent.schemas import Discovery, DiscoveryItem, Mode, truncate_plan_goal
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +154,40 @@ _MCP_COMMAND = Command(
             name="disable",
             summary="Stop using an MCP server's tools in this chat",
             arg_hint="<server>",
+        ),
+    ),
+)
+
+#: ``/skills``: list, load, unload or clear the skills injected into the
+#: session (ADR-0063).  A bare ``/skills`` and ``list`` report the loaded
+#: skills; ``load``/``unload`` act on one name and ``clear`` drops them all.
+#: The loaded bodies live in ``discovery_persistent`` with ``origin=skill``,
+#: and use the same loader the Planner's skill tool call uses.
+_SKILLS_COMMAND = Command(
+    name="skills",
+    summary="List, load or unload the skills available to this session",
+    side="server",
+    klass="session-state",
+    persists="checkpoint",
+    while_streaming="block",
+    subcommands=(
+        Subcommand(
+            name="list",
+            summary="List the skills loaded in this session",
+        ),
+        Subcommand(
+            name="load",
+            summary="Load a skill body into this session",
+            arg_hint="<name>",
+        ),
+        Subcommand(
+            name="unload",
+            summary="Remove a loaded skill from this session",
+            arg_hint="<name>",
+        ),
+        Subcommand(
+            name="clear",
+            summary="Remove every loaded skill from this session",
         ),
     ),
 )
@@ -924,6 +970,226 @@ def _handle_mcp(
     return handler
 
 
+def _discovery_item(body: SkillBody) -> DiscoveryItem:
+    """Build the agent's skill-tagged discovery item from a loaded body.
+
+    The shared loader returns a schema-free :class:`SkillBody`; this converts it
+    into the agent's :class:`DiscoveryItem` with ``source`` set to the skill
+    name, ``content`` to the bounded body and the skill provenance tags, so the
+    item survives an instruction-file refresh and ``/skills unload`` can remove
+    exactly the skill items.  The tag fields are set only when the installed
+    schema provides them.
+
+    :param body: The body returned by
+        :func:`klea_utils.skills.loading.load_skill`.
+    :returns: The skill-tagged discovery item.
+    """
+
+    fields = getattr(DiscoveryItem, "model_fields", None)
+    if fields is None:
+        fields = getattr(DiscoveryItem, "__fields__", {})
+
+    kwargs: dict[str, Any] = {"source": body.name, "content": body.body}
+    if fields:
+        if "origin" in fields:
+            kwargs["origin"] = SKILL_ORIGIN
+        if "is_skill" in fields:
+            kwargs["is_skill"] = True
+
+    try:
+        item = DiscoveryItem(**kwargs)
+    except TypeError:
+        item = DiscoveryItem(source=body.name, content=body.body)
+
+    for attribute, value in (("origin", SKILL_ORIGIN), ("is_skill", True)):
+        try:
+            setattr(item, attribute, value)
+        except (AttributeError, TypeError, ValueError):
+            logger.debug(f"DiscoveryItem does not accept attribute {attribute}")
+
+    return item
+
+
+def _loaded_skill_names(items: Iterable[Any]) -> list[str]:
+    """Return the source names of the skill items in *items*.
+
+    Skill bodies are tagged with ``origin=skill`` when they are injected, so
+    this reads the provenance rather than re-resolving the catalog.
+
+    :param items: The discovery item collection.
+    :returns: Loaded skill names, in the order they were injected.
+    """
+    return [
+        str(getattr(item, "source", ""))
+        for item in items
+        if getattr(item, "origin", "") == SKILL_ORIGIN
+    ]
+
+
+def _handle_skills(
+    *,
+    max_loaded: int = DEFAULT_MAX_LOADED,
+    body_char_limit: int = DEFAULT_BODY_CHAR_LIMIT,
+) -> GraphCommandHandler:
+    """Return the ``/skills`` graph handler (ADR-0063).
+
+    Bare ``/skills`` and ``/skills list`` report the skills loaded for the
+    session.  ``load`` resolves a name through the shared loader, appends the
+    skill-tagged body to ``discovery_persistent`` and reports the scope and any
+    truncation; ``unload`` removes one loaded skill and ``clear`` removes them
+    all.  No model is called: the loader's bounds and provenance are the same
+    ones the Planner's skill tool call uses.
+
+    :param max_loaded: Configured cap on concurrently loaded skill bodies.
+    :param body_char_limit: Configured character budget per skill body.
+    :returns: The handler.
+    """
+
+    def handler(state: BaseModel, parsed: ParsedCommand) -> GraphCommandResult:
+        verb = parsed.verb or "list"
+        current = getattr(state, "discovery_persistent", None)
+        # A fresh Discovery keeps the state update immutable: the loader helper
+        # mutates the collection it is handed, never the checkpointed one.
+        discovery = Discovery(items=list(getattr(current, "items", None) or []))
+        project_root = getattr(state, "project_root", "") or None
+        loaded = _loaded_skill_names(discovery.items)
+        logger.debug(f"command /skills: {verb = } {parsed.args = } {loaded = }")
+
+        if verb == "list":
+            if not loaded:
+                message = "No skills loaded in this session."
+            else:
+                lines = [f"Skills loaded ({len(loaded)}/{max_loaded}):"]
+                lines.extend(f"- `{name}`" for name in loaded)
+                message = "\n".join(lines)
+            return GraphCommandResult(
+                message=message,
+                summary="Loaded skills",
+                details={
+                    "action": "list",
+                    "loaded": loaded,
+                    "max_loaded": max_loaded,
+                },
+            )
+
+        if verb == "load":
+            requested = " ".join(parsed.args).strip()
+            if not requested:
+                return GraphCommandResult(message="Usage: /skills load <name>")
+            catalog = discover_skills(project_root=project_root)
+            try:
+                skill = resolve_skill(requested, catalog=catalog)
+            except SkillValidationError as exc:
+                # The resolver lists close matches for an unknown name.
+                return GraphCommandResult(message=str(exc))
+            details: dict[str, Any] = {
+                "action": "load",
+                "skill": skill.name,
+                "loaded": loaded,
+                "max_loaded": max_loaded,
+            }
+            if skill.name in loaded:
+                message = f"Skill '{skill.name}' is already loaded."
+                return GraphCommandResult(
+                    message=message, summary=message, details=details
+                )
+            if len(loaded) >= max_loaded:
+                message = (
+                    f"Cannot load '{skill.name}': the session already has "
+                    f"{len(loaded)} of at most {max_loaded} skills loaded. "
+                    "Unload one with /skills unload <name> first."
+                )
+                return GraphCommandResult(
+                    message=message, summary=message, details=details
+                )
+            try:
+                body = load_skill(
+                    skill.name, catalog=catalog, body_char_limit=body_char_limit
+                )
+            except SkillValidationError as exc:
+                return GraphCommandResult(message=str(exc))
+            discovery.items.append(_discovery_item(body))
+            truncated = OMISSION_MARKER in body.body
+            scope = getattr(skill.scope, "value", str(skill.scope))
+            message = f"Loaded skill '{skill.name}' (scope: {scope})."
+            if scope != "project":
+                # A non-project skill is outside the project root the user
+                # opened; loading it here is the explicit trust confirmation.
+                message += (
+                    f" Its body comes from the {scope} scope; loading it "
+                    "confirms that source is trusted for this session."
+                )
+            if truncated:
+                message += f" The body was truncated at {body_char_limit} characters."
+            new_loaded = [*loaded, skill.name]
+            details.update(
+                {
+                    "scope": scope,
+                    "truncated": truncated,
+                    "body_char_limit": body_char_limit,
+                    "loaded": new_loaded,
+                }
+            )
+            return GraphCommandResult(
+                updates={"discovery_persistent": discovery},
+                message=message,
+                summary=message,
+                details=details,
+            )
+
+        if verb == "unload":
+            requested = " ".join(parsed.args).strip()
+            if not requested:
+                return GraphCommandResult(message="Usage: /skills unload <name>")
+            removed = remove_skill_items(discovery, requested)
+            new_loaded = _loaded_skill_names(discovery.items)
+            details = {
+                "action": "unload",
+                "skill": requested,
+                "removed": removed,
+                "loaded": new_loaded,
+                "max_loaded": max_loaded,
+            }
+            if removed == 0:
+                message = f"Skill '{requested}' is not loaded in this session."
+                return GraphCommandResult(
+                    message=message, summary=message, details=details
+                )
+            message = f"Unloaded skill '{requested}'."
+            return GraphCommandResult(
+                updates={"discovery_persistent": discovery},
+                message=message,
+                summary=message,
+                details=details,
+            )
+
+        if verb == "clear":
+            removed = remove_skill_items(discovery)
+            details = {
+                "action": "clear",
+                "removed": removed,
+                "loaded": [],
+                "max_loaded": max_loaded,
+            }
+            if removed == 0:
+                message = "No skills loaded in this session."
+                return GraphCommandResult(
+                    message=message, summary=message, details=details
+                )
+            message = f"Removed {removed} loaded skill{'s' if removed != 1 else ''}."
+            return GraphCommandResult(
+                updates={"discovery_persistent": discovery},
+                message=message,
+                summary=message,
+                details=details,
+            )
+
+        # ``resolve_subcommand`` rejects unknown verbs before dispatch.
+        return GraphCommandResult(message=f"Unknown /skills subcommand: {verb}")
+
+    return handler
+
+
 def build_agent_commands(
     *,
     source_available: bool,
@@ -931,6 +1197,8 @@ def build_agent_commands(
     memory: bool = True,
     mcp_servers: Iterable[str] = (),
     mcp_tools: Iterable[str] = (),
+    skills_max_loaded: int = DEFAULT_MAX_LOADED,
+    skills_body_char_limit: int = DEFAULT_BODY_CHAR_LIMIT,
 ) -> tuple[CommandRegistry, dict[str, GraphCommandHandler]]:
     """Build the agent's server-side command registry and graph handlers.
 
@@ -945,6 +1213,10 @@ def build_agent_commands(
         by ``/mcp`` to list what is connected.
     :param mcp_tools: Flat tool names from ``tools_info``, grouped under
         *mcp_servers* for the listing.
+    :param skills_max_loaded: Cap on concurrently loaded skill bodies for
+        ``/skills`` (ADR-0063, from ``general.skills.max_loaded``).
+    :param skills_body_char_limit: Character budget for one skill body for
+        ``/skills`` (from ``general.skills.body_char_limit``).
     :returns: ``(registry, handlers)`` -- the catalogue and the graph handler
         map the command node dispatches to.
     """
@@ -956,6 +1228,7 @@ def build_agent_commands(
         _CWD_COMMAND,
         _PATHS_COMMAND,
         _MCP_COMMAND,
+        _SKILLS_COMMAND,
         _PLAN_COMMAND,
         _INIT_COMMAND,
         *_STUB_COMMANDS,
@@ -980,6 +1253,11 @@ def build_agent_commands(
         handlers["paths"] = _handle_paths
     if registry.get("mcp") is not None:
         handlers["mcp"] = _handle_mcp(server_names, tools_by_server)
+    if registry.get("skills") is not None:
+        handlers["skills"] = _handle_skills(
+            max_loaded=skills_max_loaded,
+            body_char_limit=skills_body_char_limit,
+        )
     if registry.get("plan") is not None:
         handlers["plan"] = _handle_plan
     if registry.get("init") is not None:

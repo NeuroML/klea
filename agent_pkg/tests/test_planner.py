@@ -1587,5 +1587,60 @@ class TestPlannerToolDisclosure(unittest.TestCase):
         self.assertEqual(PlanSchema().status_heading("Progress"), "Progress")
 
 
+def _prompt_planner() -> Planner:
+    """Build a Planner for prompt-variable rendering tests."""
+    return Planner(
+        logger=logging.getLogger("test"),
+        label="Planning",
+        llm_models={"plan": object()},
+        tools_info={"code": {"read_file": ToolInfo(read_only=True)}},
+    )
+
+
+def _isolate_skill_roots(tmp_path, monkeypatch) -> None:
+    """Point every skill-discovery root at a *tmp_path* subdirectory."""
+    monkeypatch.setenv("AGENT_SKILLS_PATH", str(tmp_path / "no-user"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+
+def test_planner_skills_block_empty_without_skills(tmp_path, monkeypatch):
+    """No discoverable skill omits the catalog block entirely."""
+    _isolate_skill_roots(tmp_path, monkeypatch)
+    state = KleaAgentState(query="q")
+    state.project_root = str(tmp_path)
+
+    variables = _prompt_planner()._get_prompt_variables(state, LLMNodeContext())
+
+    assert variables["skills_block"] == ""
+
+
+def test_planner_skills_block_lists_discovered_skills(tmp_path, monkeypatch):
+    """A discovered skill contributes its name and description."""
+    _isolate_skill_roots(tmp_path, monkeypatch)
+    skill_dir = tmp_path / ".agents" / "skills" / "demo-skill"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: demo-skill\n"
+        "description: A demonstration skill.\n"
+        "---\n"
+        "\n"
+        "Body text.\n",
+        encoding="utf-8",
+    )
+    state = KleaAgentState(query="q")
+    state.project_root = str(tmp_path)
+
+    variables = _prompt_planner()._get_prompt_variables(state, LLMNodeContext())
+
+    block = variables["skills_block"]
+    assert block
+    assert "demo-skill" in block
+    assert "A demonstration skill." in block
+
+
 if __name__ == "__main__":
     unittest.main()
