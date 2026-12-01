@@ -746,6 +746,9 @@ class DiscoveryItem(BaseModel):
 
     source: str = ""
     content: str = ""
+    #: Where the item came from: empty for ordinary project context, ``skill``
+    #: for a skill body injected at task entry.
+    origin: str = ""
 
 
 class Discovery(BaseModel):
