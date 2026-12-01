@@ -226,16 +226,29 @@ themes:
 - `.cred-status--muted` -- credential state text for an unknown/inactive
   credential; uses the derived `hint` role token (`--klea-hint`).  Also a
   colour rule in `@layer overrides`.
-- `.hitl-ask` -- the HITL ask container scope (`hitl_ask.py`): the ask's
-  controls are keyed to it, so its rules never leak onto the transcript or the
-  composer.
-- `.hitl-ask .hitl-ask-body` -- the body of one HITL ask: it restores the
-  `margin` and `line-height` that the code-block reset collapses, and bounds
-  the body to `40vh` with `overflow-y: auto` and `overscroll-behavior: contain`,
-  so a long ask scrolls inside itself instead of growing the transcript and
-  chaining its scroll out.  Like `.status-entry-body` this is a plain
-  (unlayered) layout rule, not a colour rule, so it needs no
-  `@layer overrides`.
+- `.hitl-ask` -- the HITL ask container scope (`chat_area.py`, `state_edit.py`):
+  the ask's controls are keyed to it, so its rules never leak onto the
+  transcript or the composer.  It is a plain flex column that sizes to its own
+  content: it carries no `max-height` of its own and adds no `overflow: hidden`,
+  so nothing clips the ask's own children and its layout never depends on the
+  height of an ancestor.  Its `.hitl-ask-body` restores the `margin` and
+  `line-height` that the code-block reset collapses, but the body itself neither
+  scrolls nor carries any height cap.
+- `.hitl-ask .hitl-ask-text` / `.hitl-ask .hitl-ask-footer` -- the prompt text
+  and the answer controls of all three web HITL forms: the review/input ask and
+  the path-permission form (`chat_area.py`), and the state editor
+  (`state_edit.py`).  The prompt body sits in a `hitl-ask-text` column, which is
+  the only region that scrolls: it carries a definite `40vh` `max-height`
+  (`vh`, not a percentage, so it resolves without any ancestor height and does
+  not depend on the pane's layout -- the same recipe as
+  `.inspector-entry-body`) plus `overflow-y: auto` with
+  `overscroll-behavior: contain`, so its scroll never chains into the
+  transcript.  The Submit/Cancel or Save/Cancel controls stay in a
+  `hitl-ask-footer` column laid out directly below the text region in normal
+  flow and declared `flex: none`, so it never shrinks; because nothing clips the
+  ask, those controls stay visible however long the prompt is and whatever the
+  pane height.  Like `.status-entry-body` these are plain (unlayered) layout
+  rules, not colour rules, so they need no `@layer overrides`.
 - `.hitl-question-set` -- the wrapper around one question and its input in a
   multi-question ask.  Consecutive sets are separated by an adjacent-sibling
   `border-top` rule (`.hitl-question-set + .hitl-question-set`), so N

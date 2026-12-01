@@ -45,73 +45,78 @@ def render_state_edit(ctx: Any, ask: dict[str, Any], interrupt_id: Any) -> None:
     path_values: dict[str, list[str]] = {}
     widgets: dict[str, Any] = {}
 
-    with ui.column().classes("w-full gap-2 p-3 border border-primary rounded"):
-        ui.label(title).classes("text-sm font-bold")
-        if description:
-            ui.label(description).classes("text-xs text-grey-6")
+    with ui.column().classes("w-full gap-2 p-3 border border-primary rounded hitl-ask"):
+        with ui.column().classes("w-full gap-2 hitl-ask-text"):
+            ui.label(title).classes("text-sm font-bold")
+            if description:
+                ui.label(description).classes("text-xs text-grey-6")
 
-        @ui.refreshable
-        def _rows() -> None:
-            for field in fields:
-                key = str(field.get("key", ""))
-                if not key:
-                    continue
-                kind = str(field.get("kind", "text"))
-                ui.label(str(field.get("label") or key)).classes("text-sm font-bold")
-                help_text = str(field.get("help") or "")
-                if help_text:
-                    ui.label(help_text).classes("text-xs text-grey-6")
-                if kind == "path_list":
-                    paths = path_values.setdefault(
-                        key, _path_list_value(field.get("value"))
+            @ui.refreshable
+            def _rows() -> None:
+                for field in fields:
+                    key = str(field.get("key", ""))
+                    if not key:
+                        continue
+                    kind = str(field.get("kind", "text"))
+                    ui.label(str(field.get("label") or key)).classes(
+                        "text-sm font-bold"
                     )
-                    with ui.column().classes("w-full gap-1"):
-                        for index, path in enumerate(paths):
-                            with ui.row().classes("w-full items-center no-wrap gap-1"):
-                                ui.label(path).classes("text-xs").style(
-                                    "white-space: pre-wrap; word-break: break-all"
-                                )
-                                if field.get("removable", True):
-                                    ui.button(
-                                        icon="delete",
-                                        on_click=lambda k=key, i=index: _remove(
-                                            k, i, path_values, _rows
-                                        ),
-                                    ).props("flat dense round size=sm").classes(
-                                        "icon-btn"
-                                    )
-                        if field.get("addable", True):
-                            add_input = (
-                                ui.input(placeholder="Add a path")
-                                .classes("w-full")
-                                .props("outlined dense")
-                            )
-                            ui.button(
-                                "Add",
-                                on_click=lambda k=key, inp=add_input: _add(
-                                    k, inp, path_values, _rows
-                                ),
-                            ).props("flat dense")
-                elif kind == "text":
-                    widgets[key] = (
-                        ui.input(value=str(field.get("value") or ""))
-                        .classes("w-full")
-                        .props("outlined dense")
-                    )
-                elif kind == "bool":
-                    widgets[key] = ui.switch(value=bool(field.get("value")))
-                elif kind == "select":
-                    options = [str(option) for option in field.get("options") or []]
-                    widgets[key] = (
-                        ui.select(
-                            options=options,
-                            value=field.get("value"),
+                    help_text = str(field.get("help") or "")
+                    if help_text:
+                        ui.label(help_text).classes("text-xs text-grey-6")
+                    if kind == "path_list":
+                        paths = path_values.setdefault(
+                            key, _path_list_value(field.get("value"))
                         )
-                        .classes("w-full")
-                        .props("outlined dense")
-                    )
+                        with ui.column().classes("w-full gap-1"):
+                            for index, path in enumerate(paths):
+                                with ui.row().classes(
+                                    "w-full items-center no-wrap gap-1"
+                                ):
+                                    ui.label(path).classes("text-xs").style(
+                                        "white-space: pre-wrap; word-break: break-all"
+                                    )
+                                    if field.get("removable", True):
+                                        ui.button(
+                                            icon="delete",
+                                            on_click=lambda k=key, i=index: _remove(
+                                                k, i, path_values, _rows
+                                            ),
+                                        ).props("flat dense round size=sm").classes(
+                                            "icon-btn"
+                                        )
+                            if field.get("addable", True):
+                                add_input = (
+                                    ui.input(placeholder="Add a path")
+                                    .classes("w-full")
+                                    .props("outlined dense")
+                                )
+                                ui.button(
+                                    "Add",
+                                    on_click=lambda k=key, inp=add_input: _add(
+                                        k, inp, path_values, _rows
+                                    ),
+                                ).props("flat dense")
+                    elif kind == "text":
+                        widgets[key] = (
+                            ui.input(value=str(field.get("value") or ""))
+                            .classes("w-full")
+                            .props("outlined dense")
+                        )
+                    elif kind == "bool":
+                        widgets[key] = ui.switch(value=bool(field.get("value")))
+                    elif kind == "select":
+                        options = [str(option) for option in field.get("options") or []]
+                        widgets[key] = (
+                            ui.select(
+                                options=options,
+                                value=field.get("value"),
+                            )
+                            .classes("w-full")
+                            .props("outlined dense")
+                        )
 
-        _rows()
+            _rows()
 
         def _submit() -> None:
             values = {
@@ -130,12 +135,13 @@ def render_state_edit(ctx: Any, ask: dict[str, Any], interrupt_id: Any) -> None:
                 False,
             )
 
-        with ui.row().classes("gap-2"):
-            ui.button("Save", on_click=_submit).props("unelevated color=primary")
-            ui.button(
-                "Cancel",
-                on_click=lambda: ctx.submit_interrupt(None, interrupt_id, True),
-            ).props("flat color=negative")
+        with ui.column().classes("w-full hitl-ask-footer"):  # noqa: SIM117
+            with ui.row().classes("gap-2"):
+                ui.button("Save", on_click=_submit).props("unelevated color=primary")
+                ui.button(
+                    "Cancel",
+                    on_click=lambda: ctx.submit_interrupt(None, interrupt_id, True),
+                ).props("flat color=negative")
 
 
 def _remove(

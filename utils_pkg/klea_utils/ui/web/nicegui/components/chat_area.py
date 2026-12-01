@@ -167,70 +167,81 @@ def _render_interrupt_form(ctx: PageContext) -> None:
         return
     heading = "Plan review" if kind == "review" else "User input"
     with ui.column().classes("w-full gap-2 p-3 border border-primary rounded hitl-ask"):
-        ui.label(heading).classes("text-sm font-bold")
-        if kind == "review":
-            # ``headline`` + ``sections`` adapt to the review's position
-            # (ADR-0051): a plan approval, or a checkpoint showing the work
-            # done since the last review plus what approval unblocks.  The
-            # sections are rendered monospace so tool names/paths stay literal
-            # (full results are in the inspection pane).
-            if headline := ask.get("headline"):
-                ui.label(headline).classes("text-sm font-bold")
-            if question := ask.get("question"):
-                ui.label(question).classes("text-xs text-grey-6")
-            _render_ask_sections(ask)
-            feedback = (
-                ui.textarea(placeholder="Feedback (required to revise)")
-                .props("outlined autogrow")
-                .classes("w-full chat-input")
-            )
+        # Only the ask's prompt text scrolls; the answer controls are pinned in
+        # the footer row below so a long plan/digest cannot hide them.
+        with ui.column().classes("w-full gap-2 hitl-ask-text"):
+            ui.label(heading).classes("text-sm font-bold")
+            if kind == "review":
+                # ``headline`` + ``sections`` adapt to the review's position
+                # (ADR-0051): a plan approval, or a checkpoint showing the work
+                # done since the last review plus what approval unblocks.  The
+                # sections are rendered monospace so tool names/paths stay
+                # literal (full results are in the inspection pane).
+                if headline := ask.get("headline"):
+                    ui.label(headline).classes("text-sm font-bold")
+                if question := ask.get("question"):
+                    ui.label(question).classes("text-xs text-grey-6")
+                _render_ask_sections(ask)
+            else:
+                # input kind: plan history (when present), then one question
+                # label per blocked step.
+                _render_ask_sections(ask)
+                questions = ask.get("questions")
+                if not isinstance(questions, list) or not questions:
+                    fallback = (
+                        ask.get("question") or "More information is needed to continue."
+                    )
+                    questions = [{"question": fallback}]
+                for question in questions:
+                    with ui.column().classes("w-full gap-2 hitl-question-set"):
+                        ui.label(str(question.get("question", ""))).classes("text-sm")
+
+        with ui.column().classes("w-full gap-2 hitl-ask-footer"):
+            if kind == "review":
+                feedback = (
+                    ui.textarea(placeholder="Feedback (required to revise)")
+                    .props("outlined autogrow")
+                    .classes("w-full chat-input")
+                )
+                with ui.row().classes("gap-2"):
+                    ui.button(
+                        "Continue",
+                        on_click=lambda: ctx.submit_interrupt(
+                            {"decision": "approve"}, interrupt_id, False
+                        ),
+                    ).props("unelevated color=primary")
+                    ui.button(
+                        "Revise with feedback",
+                        on_click=lambda: ctx.submit_interrupt(
+                            {"decision": "revise", "feedback": feedback.value or ""},
+                            interrupt_id,
+                            False,
+                        ),
+                    ).props("outline")
+                    ui.button(
+                        "Cancel",
+                        on_click=lambda: ctx.submit_interrupt(None, interrupt_id, True),
+                    ).props("flat color=negative")
+                return
+
+            # input kind: one field per question, then the actions.
+            fields = [
+                ui.input().props("outlined dense").classes("w-full") for _ in questions
+            ]
+
+            def _submit() -> None:
+                ctx.submit_interrupt(
+                    {"answers": [field.value or "" for field in fields]},
+                    interrupt_id,
+                    False,
+                )
+
             with ui.row().classes("gap-2"):
-                ui.button(
-                    "Continue",
-                    on_click=lambda: ctx.submit_interrupt(
-                        {"decision": "approve"}, interrupt_id, False
-                    ),
-                ).props("unelevated color=primary")
-                ui.button(
-                    "Revise with feedback",
-                    on_click=lambda: ctx.submit_interrupt(
-                        {"decision": "revise", "feedback": feedback.value or ""},
-                        interrupt_id,
-                        False,
-                    ),
-                ).props("outline")
+                ui.button("Answer", on_click=_submit).props("unelevated color=primary")
                 ui.button(
                     "Cancel",
                     on_click=lambda: ctx.submit_interrupt(None, interrupt_id, True),
                 ).props("flat color=negative")
-            return
-
-        # input kind: plan history (when present), then one text field per
-        # question.
-        _render_ask_sections(ask)
-        questions = ask.get("questions")
-        if not isinstance(questions, list) or not questions:
-            fallback = ask.get("question") or "More information is needed to continue."
-            questions = [{"question": fallback}]
-        fields = []
-        for question in questions:
-            with ui.column().classes("w-full gap-2 hitl-question-set"):
-                ui.label(str(question.get("question", ""))).classes("text-sm")
-                fields.append(ui.input().props("outlined dense").classes("w-full"))
-
-        def _submit() -> None:
-            ctx.submit_interrupt(
-                {"answers": [field.value or "" for field in fields]},
-                interrupt_id,
-                False,
-            )
-
-        with ui.row().classes("gap-2"):
-            ui.button("Answer", on_click=_submit).props("unelevated color=primary")
-            ui.button(
-                "Cancel",
-                on_click=lambda: ctx.submit_interrupt(None, interrupt_id, True),
-            ).props("flat color=negative")
 
 
 def _permission_key(request: dict[str, Any]) -> str:
@@ -701,86 +712,91 @@ def _render_permission_form(
         if isinstance(request, dict):
             decisions.setdefault(_permission_key(request), "deny")
 
-    with ui.column().classes("w-full gap-2 p-3 border border-primary rounded"):
-        count = len(requests)
-        noun = "path" if count == 1 else "paths"
-        ui.label(f"Permission required ({count} {noun})").classes("text-sm font-bold")
-        if question := ask.get("question"):
-            ui.label(str(question)).classes("text-xs text-grey-6")
-        # Display-only plan-step context: the work each requested path serves.
-        # Plain labels (never ``ui.html``), so the model-authored summary cannot
-        # inject markup; absent context renders nothing.  Per-request step
-        # context is grouped into the rows below, so these top-of-form lines are
-        # kept only for a legacy payload whose step context sits on the ask.
-        groups = _permission_groups(requests)
-        if not any(
-            _permission_request_steps(request)
-            for request in requests
-            if isinstance(request, dict)
-        ):
-            for step_line in _permission_step_lines(ask):
-                ui.label(step_line).classes(PERMISSION_STEP_HEADING_CLASSES)
+    with ui.column().classes("w-full gap-2 p-3 border border-primary rounded hitl-ask"):
+        with ui.column().classes("w-full gap-2 hitl-ask-text"):
+            count = len(requests)
+            noun = "path" if count == 1 else "paths"
+            ui.label(f"Permission required ({count} {noun})").classes(
+                "text-sm font-bold"
+            )
+            if question := ask.get("question"):
+                ui.label(str(question)).classes("text-xs text-grey-6")
+            # Display-only plan-step context: the work each requested path serves.
+            # Plain labels (never ``ui.html``), so the model-authored summary cannot
+            # inject markup; absent context renders nothing.  Per-request step
+            # context is grouped into the rows below, so these top-of-form lines are
+            # kept only for a legacy payload whose step context sits on the ask.
+            groups = _permission_groups(requests)
+            if not any(
+                _permission_request_steps(request)
+                for request in requests
+                if isinstance(request, dict)
+            ):
+                for step_line in _permission_step_lines(ask):
+                    ui.label(step_line).classes(PERMISSION_STEP_HEADING_CLASSES)
 
-        # Re-render on select so the chosen option shows its active state
-        # (``choice_buttons`` computes it at build time).
-        @ui.refreshable
-        def _rows() -> None:
-            shown_group = False
-            for heading, group in groups:
-                if heading:
-                    if shown_group:
-                        # One divider between adjacent step groups, never
-                        # before the first or after the last, so it mirrors
-                        # the TUI's rule between request blocks.  The column's
-                        # existing ``gap-2`` supplies the surrounding spacing.
-                        ui.separator()
-                    shown_group = True
-                    # Plain label (never ``ui.html``): the model-authored step
-                    # summary cannot inject markup.
-                    ui.label(heading).classes(PERMISSION_STEP_HEADING_CLASSES)
-                    group_coverage = _permission_group_coverage(group)
-                    if group_coverage:
-                        # Also a plain label, and muted via the existing token.
-                        ui.label(group_coverage).classes(
-                            PERMISSION_STEP_COVERAGE_CLASSES
+            # Re-render on select so the chosen option shows its active state
+            # (``choice_buttons`` computes it at build time).
+            @ui.refreshable
+            def _rows() -> None:
+                shown_group = False
+                for heading, group in groups:
+                    if heading:
+                        if shown_group:
+                            # One divider between adjacent step groups, never
+                            # before the first or after the last, so it mirrors
+                            # the TUI's rule between request blocks.  The column's
+                            # existing ``gap-2`` supplies the surrounding spacing.
+                            ui.separator()
+                        shown_group = True
+                        # Plain label (never ``ui.html``): the model-authored step
+                        # summary cannot inject markup.
+                        ui.label(heading).classes(PERMISSION_STEP_HEADING_CLASSES)
+                        group_coverage = _permission_group_coverage(group)
+                        if group_coverage:
+                            # Also a plain label, and muted via the existing token.
+                            ui.label(group_coverage).classes(
+                                PERMISSION_STEP_COVERAGE_CLASSES
+                            )
+                        group_also = _permission_group_also(group)
+                        if group_also:
+                            # The same muted label, so both notes read alike.
+                            ui.label(group_also).classes(
+                                PERMISSION_STEP_COVERAGE_CLASSES
+                            )
+                    for index, request, _ in group:
+                        path = _permission_path_display(request)
+                        if request.get("kind") == "sensitive":
+                            title = f"Sensitive file: {path}"
+                        else:
+                            title = f"Outside project path: {path}"
+                        title = f"{index}. {title}"
+                        scope = _permission_scope(request)
+                        key = _permission_key(request)
+
+                        def _set(value: str, k: str = key) -> None:
+                            decisions[k] = value
+                            _rows.refresh()
+
+                        choice_buttons(
+                            title,
+                            _permission_options(request),
+                            decisions.get(key, "deny"),
+                            _set,
+                            colors={"deny": "red-5", "not_a_path": "grey-7"},
+                            label_width="20ch",
+                            group_width="16rem",
                         )
-                    group_also = _permission_group_also(group)
-                    if group_also:
-                        # The same muted label, so both notes read alike.
-                        ui.label(group_also).classes(PERMISSION_STEP_COVERAGE_CLASSES)
-                for index, request, _ in group:
-                    path = _permission_path_display(request)
-                    if request.get("kind") == "sensitive":
-                        title = f"Sensitive file: {path}"
-                    else:
-                        title = f"Outside project path: {path}"
-                    title = f"{index}. {title}"
-                    scope = _permission_scope(request)
-                    key = _permission_key(request)
+                        if scope:
+                            ui.label(scope).classes("text-xs text-grey-6")
+                        _render_permission_hint(request)
+                        coverage = _permission_coverage(request)
+                        if coverage:
+                            ui.label(coverage).classes("text-xs text-grey-6").style(
+                                "white-space: pre-line"
+                            )
 
-                    def _set(value: str, k: str = key) -> None:
-                        decisions[k] = value
-                        _rows.refresh()
-
-                    choice_buttons(
-                        title,
-                        _permission_options(request),
-                        decisions.get(key, "deny"),
-                        _set,
-                        colors={"deny": "red-5", "not_a_path": "grey-7"},
-                        label_width="20ch",
-                        group_width="16rem",
-                    )
-                    if scope:
-                        ui.label(scope).classes("text-xs text-grey-6")
-                    _render_permission_hint(request)
-                    coverage = _permission_coverage(request)
-                    if coverage:
-                        ui.label(coverage).classes("text-xs text-grey-6").style(
-                            "white-space: pre-line"
-                        )
-
-        _rows()
+            _rows()
 
         def _submit() -> None:
             logger.debug(f"Submitting permission decisions\n{decisions = }")
@@ -795,12 +811,13 @@ def _render_permission_form(
                 False,
             )
 
-        with ui.row().classes("gap-2"):
-            ui.button("Submit", on_click=_submit).props("unelevated color=primary")
-            ui.button(
-                "Cancel",
-                on_click=lambda: ctx.submit_interrupt(None, interrupt_id, True),
-            ).props("flat color=negative")
+        with ui.column().classes("w-full gap-2 hitl-ask-footer"):  # noqa: SIM117
+            with ui.row().classes("gap-2"):
+                ui.button("Submit", on_click=_submit).props("unelevated color=primary")
+                ui.button(
+                    "Cancel",
+                    on_click=lambda: ctx.submit_interrupt(None, interrupt_id, True),
+                ).props("flat color=negative")
 
 
 #: Body classes that render a ``ChatBubble`` collapsed (mirrors the class

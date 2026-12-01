@@ -61,7 +61,7 @@
 - Status panes in both the terminal and web clients now cap each long state section, such as the plan, at a content-derived height and scroll it inside the pane, so the rest of the overview stays visible.
 - HITL ask sections now render their payload title verbatim, once per section, falling back to `Details` when the title is empty, so the synthetic `Option N` label no longer appears in either frontend.
 - The approval review controls are now `Continue` / `Revise with feedback` / `Cancel`; in the terminal the feedback field wraps and grows and submits only through its button (Enter no longer submits, Ctrl+J inserts a newline), and the ask bodies are spaced for readability.
-- The tool-execution status section now shows one line per distinct tool with its ok/failed counts instead of one line per call, so a repeated tool no longer makes the pane jump.
+- The tool-execution status section now shows one line per distinct tool with its ok/failed counts instead of one line per call, so a repeated tool no longer makes the pane jump; the running section shown before dispatch is grouped the same way, one `running` line per distinct tool.
 - Web UI: a long chat transcript now mounts only its newest messages, so a long session stays responsive.
 - Web UI: the chat transcript now pages older messages in when you scroll to the top and the newer ones back when you return to the bottom, so a long chat can be read from start to finish while staying responsive.
 - Web UI: startup now loads only the open chat's messages and inspection history; other chats load when first opened, so startup no longer slows down as the session history grows (issue 248).
@@ -105,6 +105,7 @@
 - TUI: a plain message composed while a run is streaming is no longer lost: the composer refuses the submit before clearing the field, keeps the composed text and warns, while a real slash command still dispatches mid-run.
 - `--continue` in the terminal and web clients now resumes the most recently used chat instead of the most recently created one, because persisting a message now advances the chat's last-activity time.
 - New chats now show the per-model token usage breakdown live, without needing a reload.
+- A long HITL prompt no longer pushes its answer controls out of view: in every ask, including the path-approval form, only the prompt text scrolls while the answer box and the action buttons stay visible at the bottom.
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 

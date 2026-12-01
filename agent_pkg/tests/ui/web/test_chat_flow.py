@@ -338,6 +338,15 @@ def _permission_form_separators(user):
     return separators
 
 
+def _ancestors(element):
+    """Yield *element* and each ancestor element, nearest first."""
+    current = element
+    while current is not None:
+        yield current
+        slot = getattr(current, "parent_slot", None)
+        current = getattr(slot, "parent", None) if slot is not None else None
+
+
 def test_permission_step_heading_caps_a_long_summary():
     """An over-long step summary wraps to two lines and ends in ``...``."""
     from klea_utils.ui.web.nicegui.components.chat_area import (
@@ -503,6 +512,36 @@ async def test_permission_interrupt_outside_renders_and_submits(
     await agent_user.should_see("Permission required", retries=50)
     await agent_user.should_see("Outside project path: /etc/hosts")
     await agent_user.should_see("Session approval covers: /etc")
+
+    # Structural guard, no layout or visual claim: the Submit control is a
+    # descendant of the ask's pinned footer, which is itself inside the ask's
+    # outermost column (the element carrying ``hitl-ask``).  This fails if the
+    # footer class is dropped or Submit leaves the footer.
+    asks = [
+        element
+        for element in agent_user.client.elements.values()
+        if "hitl-ask" in getattr(element, "_classes", ())
+    ]
+    footers = [
+        element
+        for element in agent_user.client.elements.values()
+        if "hitl-ask-footer" in getattr(element, "_classes", ())
+    ]
+    assert asks, "the ask's outermost column carries hitl-ask"
+    assert footers, "the ask renders a hitl-ask-footer column"
+    assert any(ask in _ancestors(footer) for footer in footers for ask in asks), (
+        "the footer is inside the hitl-ask column"
+    )
+    submits = [
+        element
+        for element in agent_user.client.elements.values()
+        if str(getattr(element, "text", "")) == "Submit"
+    ]
+    assert submits, "the ask renders a Submit control"
+    for submit in submits:
+        assert any(footer in _ancestors(submit) for footer in footers), (
+            "Submit is inside the pinned footer"
+        )
 
     agent_user.find("Session").click()
     await asyncio.sleep(0.1)

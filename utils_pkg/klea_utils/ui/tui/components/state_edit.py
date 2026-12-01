@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from textual.app import ComposeResult
-from textual.containers import Horizontal
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.widgets import Button, Input, Label, ListItem, ListView, Select, Switch
 
 from klea_utils.ui.tui.components.buttons import action_button
@@ -75,44 +75,45 @@ class StateEditPanel(HitlDecisionPanel):
 
     def compose(self) -> ComposeResult:
         """Compose the fields and the Save / Cancel row."""
-        yield SelectableStatic(
-            str(self.ask.get("title") or "Edit session settings"),
-            id="state-title",
-        )
-        description = str(self.ask.get("description") or "")
-        if description:
-            yield SelectableStatic(description, classes="state-help")
-        for field in self._fields:
-            key = str(field.get("key", ""))
-            if not key:
-                continue
-            yield SelectableStatic(str(field.get("label") or key))
-            help_text = str(field.get("help") or "")
-            if help_text:
-                yield SelectableStatic(help_text, classes="state-help")
-            kind = str(field.get("kind", "text"))
-            if kind == "path_list":
-                yield ListView(id=f"state-{key}")
-                if field.get("removable", True):
-                    yield action_button("Remove selected", id=f"rmbtn-{key}")
-                if field.get("addable", True):
-                    with Horizontal(classes="actions"):
-                        yield Input(placeholder="Add a path", id=f"add-{key}")
-                        yield action_button("Add", id=f"addbtn-{key}")
-            elif kind == "text":
-                yield Input(value=str(field.get("value") or ""), id=f"val-{key}")
-            elif kind == "bool":
-                yield Switch(value=bool(field.get("value")), id=f"val-{key}")
-            elif kind == "select":
-                options = [str(option) for option in field.get("options") or []]
-                current = field.get("value")
-                yield Select(
-                    [(option, option) for option in options],
-                    value=current if current in options else None,
-                    allow_blank=True,
-                    id=f"val-{key}",
-                )
-        with Horizontal(classes="actions"):
+        with VerticalScroll(classes="hitl-text"):
+            yield SelectableStatic(
+                str(self.ask.get("title") or "Edit session settings"),
+                id="state-title",
+            )
+            description = str(self.ask.get("description") or "")
+            if description:
+                yield SelectableStatic(description, classes="state-help")
+            for field in self._fields:
+                key = str(field.get("key", ""))
+                if not key:
+                    continue
+                yield SelectableStatic(str(field.get("label") or key))
+                help_text = str(field.get("help") or "")
+                if help_text:
+                    yield SelectableStatic(help_text, classes="state-help")
+                kind = str(field.get("kind", "text"))
+                if kind == "path_list":
+                    yield ListView(id=f"state-{key}")
+                    if field.get("removable", True):
+                        yield action_button("Remove selected", id=f"rmbtn-{key}")
+                    if field.get("addable", True):
+                        with Horizontal(classes="actions"):
+                            yield Input(placeholder="Add a path", id=f"add-{key}")
+                            yield action_button("Add", id=f"addbtn-{key}")
+                elif kind == "text":
+                    yield Input(value=str(field.get("value") or ""), id=f"val-{key}")
+                elif kind == "bool":
+                    yield Switch(value=bool(field.get("value")), id=f"val-{key}")
+                elif kind == "select":
+                    options = [str(option) for option in field.get("options") or []]
+                    current = field.get("value")
+                    yield Select(
+                        [(option, option) for option in options],
+                        value=current if current in options else None,
+                        allow_blank=True,
+                        id=f"val-{key}",
+                    )
+        with Vertical(classes="hitl-footer"), Horizontal(classes="actions"):
             yield action_button("Save", id="state-save", variant="primary")
             yield action_button("Cancel", id="state-cancel", variant="default")
 
