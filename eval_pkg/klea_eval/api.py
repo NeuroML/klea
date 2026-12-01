@@ -259,6 +259,22 @@ def apply_retention(
     if not isinstance(dry_run, bool):
         raise ApiError(f"dry_run must be a boolean, got {type(dry_run).__name__}")
 
+    # The index snapshot, the retention decision and a purge rewrite are one
+    # read-modify-write of ``runs/index.jsonl``: the cross-process index lock is
+    # held across all three, so an index append cannot land between the snapshot
+    # and the rewrite and be silently dropped by it.
+    with locking.index_lock(results.index_path(root)):
+        return _retain_locked(root, keep=keep, purge=purge, dry_run=dry_run)
+
+
+def _retain_locked(
+    root: str | Path | None,
+    *,
+    keep: int,
+    purge: bool,
+    dry_run: bool,
+) -> RetentionResult:
+    """Plan and apply one retention pass; the caller holds the index lock."""
     entries = results.read_index(root)
     if not entries:
         logger.debug(f"{root = }, {keep = }, {purge = }, no index entries")
@@ -344,7 +360,7 @@ def apply_retention(
         entry for position, entry in enumerate(entries) if position not in dropped_lines
     ]
     if dropped_lines and not dry_run:
-        _rewrite_index(results.index_path(root), survivors)
+        _write_index(results.index_path(root), survivors)
 
     result = RetentionResult(
         keep=keep,
@@ -660,13 +676,21 @@ def _prune_positions(
 def _rewrite_index(target: Path, entries: Sequence[results.IndexEntry]) -> None:
     """Rewrite ``runs/index.jsonl`` atomically from ``entries``, in order.
 
-    The surviving lines are written to a fsynced sibling temporary file that is
-    moved into place with :func:`os.replace`, so a reader sees the old index or
-    the new one and never a truncated file.  The index is never edited in place.
     The whole sequence runs under the cross-process lock of
     :mod:`klea_eval.locking`, derived from ``target`` itself, so a retention
     rewrite and an index append contend on the same ``<index>.lock`` and two
     processes cannot duplicate a run id or lose an entry.
+    """
+    with locking.index_lock(target):
+        _write_index(target, entries)
+
+
+def _write_index(target: Path, entries: Sequence[results.IndexEntry]) -> None:
+    """Write ``entries`` to ``target`` atomically; the caller holds the lock.
+
+    The surviving lines are written to a fsynced sibling temporary file that is
+    moved into place with :func:`os.replace`, so a reader sees the old index or
+    the new one and never a truncated file.  The index is never edited in place.
     """
     lines = [
         json.dumps(entry.to_dict(), sort_keys=True, ensure_ascii=True)
@@ -677,19 +701,16 @@ def _rewrite_index(target: Path, entries: Sequence[results.IndexEntry]) -> None:
 
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        with locking.index_lock(target):
-            descriptor = os.open(
-                temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644
-            )
-            try:
-                os.write(descriptor, payload)
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
-            os.replace(temporary, target)
-            # Workspace owns the directory-fsync semantics; reuse them here so the
-            # rename is as durable as it is for a published run.
-            workspace._fsync_dir(target.parent)
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            os.write(descriptor, payload)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        os.replace(temporary, target)
+        # Workspace owns the directory-fsync semantics; reuse them here so the
+        # rename is as durable as it is for a published run.
+        workspace._fsync_dir(target.parent)
     except OSError as exc:
         try:
             temporary.unlink(missing_ok=True)

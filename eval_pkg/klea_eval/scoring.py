@@ -281,13 +281,17 @@ def _recorded_grade(run: metrics.RunMetrics) -> bool | None:
     A run that recorded deterministic expectation verdicts (ADR-0061) is graded
     from them -- any failing check fails it and a run whose checks all passed
     passes -- so a run whose envelope omitted ``task_success`` is still graded
-    instead of being counted ungraded.  A run with no recorded verdicts, or one
-    whose verdicts are all unverifiable, falls back to its ``task_success``,
-    which may itself be ``None``.
+    instead of being counted ungraded.  A passing verdict never overrides an
+    unverifiable one, matching :func:`klea_eval.expectations.grade_checks`, so a
+    run carrying both stays ungraded and is excluded from the denominator.  A run
+    with no recorded verdicts, or one whose verdicts are all unverifiable, falls
+    back to its ``task_success``, which may itself be ``None``.
     """
     if run.expectation_checks:
         if any(check.outcome == "fail" for check in run.expectation_checks):
             return False
+        if any(check.unverifiable for check in run.expectation_checks):
+            return None
         if any(check.passed for check in run.expectation_checks):
             return True
         return None

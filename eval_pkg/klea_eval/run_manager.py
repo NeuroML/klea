@@ -508,6 +508,33 @@ def _reprepare(context: RunContext) -> RunContext:
     return replace(context, run_dir=run_dir, fixtures=copied)
 
 
+def _attempt_context(context: RunContext, attempt: int) -> RunContext:
+    """Return ``context`` with the fresh chat a retry of a turn must use.
+
+    Every retry starts a fresh backend chat: the ``|attempt=<n>`` discriminator
+    of :func:`klea_eval.identity.derive_chat_id` keeps ``run_id`` and ``user_id``
+    stable while changing only the ``chat_id`` (ADR-0057, ADR-0060).  The first
+    attempt (``attempt`` 0) keeps the run's own identity unchanged.
+    """
+    if attempt == 0:
+        return context
+
+    from klea_eval.identity import derive_chat_id
+
+    identity = replace(
+        context.identity,
+        chat_id=derive_chat_id(
+            context.run_id,
+            context.user_id,
+            attempt=attempt,
+            revision=context.revision,
+        ),
+        attempt=attempt,
+    )
+    logger.debug("run_manager: %s %s", f"{attempt = }", f"{identity.chat_id = }")
+    return replace(context, identity=identity)
+
+
 def _execute_one(
     context: RunContext,
     turn: Turn,
@@ -528,8 +555,9 @@ def _execute_one(
             f"{turn.role = }",
             f"{attempts = }",
         )
+        attempt_context = _attempt_context(context, attempts - 1)
         try:
-            raw = execute_turn(context, turn)
+            raw = execute_turn(attempt_context, turn)
         except Exception as exc:
             if attempts >= max_attempts:
                 logger.warning(
@@ -559,7 +587,7 @@ def _execute_one(
         record.setdefault("case_id", context.case_id)
         record.setdefault("run_id", context.run_id)
         record.setdefault("user_id", context.user_id)
-        record.setdefault("chat_id", context.chat_id)
+        record.setdefault("chat_id", attempt_context.chat_id)
         record.setdefault("turn_number", turn.turn_number)
         record.setdefault("role", turn.role)
         record.setdefault("status", STATUS_COMPLETED)

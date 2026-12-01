@@ -371,6 +371,10 @@ def _run_one_case(
             # The workspace layer owns deletion of a published run; clearing it
             # first lets the run manager re-prepare the same deterministic id.
             workspace.prepare_run(run_id, root, overwrite=True)
+        # Every overwrite must start a fresh backend chat, so its revision is one
+        # more than the revision the published run recorded (ADR-0057, ADR-0060);
+        # a first overwrite starts at 1.
+        revision = _next_revision(run_id, root) if overwrite else 0
         context = run_manager.start_run(
             case,
             fixture_base,
@@ -380,10 +384,26 @@ def _run_one_case(
             endpoint=endpoint,
             base_url=base_url,
             attempt=attempt,
-            revision=1 if overwrite else 0,
+            revision=revision,
         )
     except Exception as exc:
         logger.exception("pipeline: could not prepare case %s", case.case_id)
+        # A fixture-copy failure escapes start_run after prepare_run has already
+        # created the staging tree, so drop it here instead of leaving an
+        # interrupted run behind.  discard_run is a guarded no-op when no
+        # staging tree exists, and a cleanup failure must not mask the original
+        # error.
+        try:
+            workspace.discard_run(run_id, root)
+            logger.info(
+                "pipeline: discarded the staging directory of case %s",
+                case.case_id,
+            )
+        except OSError:
+            logger.warning(
+                "pipeline: could not discard the staging directory of case %s",
+                case.case_id,
+            )
         return CaseRun(
             case_id=case.case_id,
             status=run_manager.STATUS_FAILED,
@@ -686,15 +706,17 @@ def _check_override_roles(
     # The active map is per chat, so address the chat the first case will use:
     # derive its identity from the same inputs the run manager uses, including
     # ``endpoint``, so the pre-flight ``chat_id`` can never drift from the one
-    # the run itself will use.  The pre-flight deliberately takes the suite-wide
-    # role union rather than the per-case merged overrides: the exposed role set
-    # is app-wide, so one read covers every case's own overrides too.
+    # the run itself will use.  The identity therefore takes the first case's own
+    # merged overrides -- exactly what :func:`run_manager.start_run` merges for
+    # it -- while the suite-wide role union above is only used for the
+    # role-presence check: the exposed role set is app-wide, so one read covers
+    # every case's own overrides too.
     reference = loaded_cases[0]
     seed = _normalized_seed(reference, harness_seed)
     derived = identity.derive_identity(
         reference.case_id,
         seed,
-        model_overrides=roles,
+        model_overrides=_merged_default_overrides(defaults, reference) or None,
         endpoint=endpoint,
         base_url=base_url,
     )
@@ -820,6 +842,25 @@ def _stored_metrics(run_dir: Path) -> metrics.RunMetrics | None:
     except metrics.MetricsError as exc:
         logger.debug(f"{run_dir = }, {exc = }")
         return None
+
+
+def _next_revision(run_id: str, root: Path) -> int:
+    """Return the revision an overwrite of ``run_id`` must record.
+
+    The prior revision is read from the published run's ``run.json``: every
+    overwrite must derive a fresh ``chat_id``, so the counter is incremented
+    rather than pinned to ``1`` (ADR-0057, ADR-0060).  A run with no readable
+    envelope -- a first overwrite, or a legacy one -- starts at ``1``.
+    """
+    try:
+        metadata = results.read_metadata(workspace.run_dir(run_id, root))
+    except (results.ResultsError, OSError) as exc:
+        logger.debug(f"pipeline: no prior revision for {run_id = }: {exc}")
+        return 1
+
+    revision = int(metadata.revision) + 1
+    logger.debug(f"pipeline: overwriting {run_id = } as {revision = }")
+    return revision
 
 
 def _is_indexed(run_id: str, root: Path) -> bool:
