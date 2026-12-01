@@ -712,7 +712,7 @@ def _render_permission_form(
         if isinstance(request, dict):
             decisions.setdefault(_permission_key(request), "deny")
 
-    with ui.column().classes("w-full gap-2 p-3 border border-primary rounded"):
+    with ui.column().classes("w-full gap-2 p-3 border border-primary rounded hitl-ask"):
         with ui.column().classes("w-full gap-2 hitl-ask-text"):
             count = len(requests)
             noun = "path" if count == 1 else "paths"

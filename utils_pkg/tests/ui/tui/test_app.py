@@ -818,8 +818,9 @@ async def test_permission_panel_with_many_requests_scrolls(fake_backend, make_ap
         await _settle(pilot, app)
         assert app.screen.query_one(PermissionPanel)
         panel = app.screen.query_one(PermissionPanel)
-        assert panel.max_scroll_y > 0
-        app.screen.query_one("#perm-submit", Button).press()
+        region = panel.query_one("#perm-text")
+        assert region.max_scroll_y > 0
+        panel.query_one("#perm-submit", Button).press()
         await _settle(pilot, app)
 
     assert fake_backend.calls[-1]["interrupt_id"] == "p1"

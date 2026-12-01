@@ -115,31 +115,35 @@ def _retry_count(state: Any) -> int:
 def _grouped_tool_lines(records: list[str]) -> list[str]:
     """Collapse per-call records into one status line per tool.
 
-    *records* holds one ``"<tool>\t<title>\t<ok|failed>"`` entry per dispatched
-    call, in the order the calls ran.  Lines are keyed on the raw tool name
-    (``title`` is only the displayed label, so two tools sharing a title never
-    merge), keep first-seen order, sum each tool's successes and failures, and
-    omit a zero count, so a round that called one tool five times successfully
-    reads ``ok x5``.
+    *records* holds one ``"<tool>\t<title>\t<outcome>"`` entry per dispatched
+    call, in the order the calls ran; *outcome* is ``ok``/``failed`` for the
+    end-of-round status section and ``running`` for the pre-dispatch one.
+    Lines are keyed on the raw tool name (``title`` is only the displayed
+    label, so two tools sharing a title never merge), keep first-seen order,
+    count each tool's outcomes, and omit a zero count, so a round that called
+    one tool five times successfully reads ``ok x5`` and a round that is about
+    to run it three times reads ``running x3``.
 
     :param records: The per-call records collected from the round.
     :returns: One markdown bullet per tool, or an empty list when no call ran.
     """
-    counts: dict[str, list[int]] = {}
+    counts: dict[str, dict[str, int]] = {}
     titles: dict[str, str] = {}
     for record in records:
         name, _, rest = record.partition("\t")
         title, _, outcome = rest.partition("\t")
-        entry = counts.setdefault(name, [0, 0])
-        entry[0 if outcome == "ok" else 1] += 1
+        per_tool = counts.setdefault(name, {})
+        per_tool[outcome] = per_tool.get(outcome, 0) + 1
         titles.setdefault(name, title or name)
+    known = ("ok", "failed", "running")
     lines: list[str] = []
-    for name, (ok, failed) in counts.items():
-        parts: list[str] = []
-        if ok:
-            parts.append(f"ok x{ok}")
-        if failed:
-            parts.append(f"failed x{failed}")
+    for name, outcomes in counts.items():
+        ordered = [*known, *(o for o in outcomes if o not in known)]
+        parts = [
+            (outcome if outcome == "running" else f"{outcome} x{outcomes[outcome]}")
+            for outcome in ordered
+            if outcomes.get(outcome)
+        ]
         lines.append(f"- **{titles[name]}**: {', '.join(parts)}")
     return lines
 
@@ -907,7 +911,7 @@ class ToolsCallerNode(
         :returns: A status section, or ``None`` when there is nothing to run.
         """
         tool_calls = getattr(state, "tool_calls", []) or []
-        lines: list[str] = []
+        records: list[str] = []
         running_calls: list[dict[str, str]] = []
         sent = set(dispatched)
         for i, tc in enumerate(tool_calls):
@@ -915,11 +919,14 @@ class ToolsCallerNode(
                 continue
             info = self._tool_infos.get(tc.tool) if self._tool_infos else None
             title = info.title if info and info.title else tc.tool
-            lines.append(f"- **{title}**: running")
+            records.append(f"{tc.tool}\t{title}\trunning")
             if i in sent:
                 running_calls.append(
                     {"tool": tc.tool, "title": title, "call": self._call_line(tc)}
                 )
+        # One line per tool, not per call: a round that calls the same tool
+        # several times stays compact in the status pane.
+        lines = _grouped_tool_lines(records)
         if not lines:
             return None
         return NodeStreamData(

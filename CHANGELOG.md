@@ -69,7 +69,7 @@
 - TUI: a plain message composed while a run is streaming is no longer lost: the composer refuses the submit before clearing the field, keeps the composed text and warns, while a real slash command still dispatches mid-run.
 - `--continue` in the terminal and web clients now resumes the most recently used chat instead of the most recently created one, because persisting a message now advances the chat's last-activity time.
 - New chats now show the per-model token usage breakdown live, without needing a reload.
-- A long HITL prompt no longer pushes its input box and buttons out of view: the prompt text scrolls while the controls stay pinned.
+- A long HITL prompt no longer pushes its answer controls out of view: in every ask, including the path-approval form, only the prompt text scrolls while the answer box and the action buttons stay visible at the bottom.
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 
