@@ -96,7 +96,12 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   editable), so restart the client to see the border-free block.
   State sections persist across turns rather than being cleared: starting a
   turn drops only the transient tool-round section, so the plan and other
-  state stay visible until the streamed `state` events replace them.  Each
+  state stay visible until the streamed `state` events replace them.  That
+  tool-round section's body shows only the grouped per-tool lines
+  (`running` before dispatch, then `ok`/`error`) built from its `display`, and
+  never the raw call payload: the round's `running_calls` records ride its
+  `details` for the Stop path and are filtered out of the rendered body by
+  `drop_not_displayed`, like the other not-displayed keys.  Each
   section's body is height-budgeted from its own content and scrolls inside
   itself once it overflows, so one long section never swallows the pane.
 
@@ -191,8 +196,9 @@ its own.
 The event catalogue and payload shapes are fixed by `system/streams.md`; the
 TUI must not reinterpret them.  The transcript renders named message-dict keys
 only and must never render not-displayed stream fields (`retry_count`,
-`max_retries`, and the nested `details` container key, which is the
-`NodeStreamData` payload echoing itself rather than user data);
+`max_retries`, the tool round's `running_calls` records, which only the Stop
+path reads from the stored `details`, and the nested `details` container key,
+which is the `NodeStreamData` payload echoing itself rather than user data);
 `drop_not_displayed` implements the filtering rule documented
 in `devdocs/system/streams.md`.  Per
 event:
