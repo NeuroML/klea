@@ -89,9 +89,12 @@ guessed value; ADR-0007 update 2026-10-14); guessed values keep the `session`
 option.  See ADR-0051 for review steps.
 
 An `input` ask carries `kind` plus `questions`, each entry carrying the
-blocked step's `step_number`, its `summary` and its `question`, and no
-`sections`; review asks carry `sections`.  The resume payload is unchanged
-(`answers` / `action`).
+blocked step's `step_number`, its `summary` and its `question`; a plain
+needs-input ask carries no `sections`, while the budget-exhausted guidance
+ask carries the plan-history `sections` like a review ask.  The resume payload is unchanged
+(`answers` / `action`).  The answer is recorded in the transcript as the user
+turn: each question followed by the user's answer, and a review decision as
+`Continue` or `Revise with feedback:` with the feedback on a new line.
 
 `context` carries the checkpointed session context (e.g. the agent operating
 mode / tool access, ADR-0030/0032).  The web frontend stores it on the chat and
@@ -174,9 +177,15 @@ persisted server-side and rehydrated on load:
   model under its provider and gives each model its input figure (with the cached
   subset when non-zero) and its output figure on separate indented lines beneath
   the model name (a key carrying no provider namespace falls back to a
-  provider-less group, so no model entry is dropped).  The live
-  `usage` stream event carries no model identity, so the breakdown is
-  hydration-sourced only.
+  provider-less group, so no model entry is dropped).  The live `usage`
+  stream event carries the same breakdown per invocation: its
+  `details.by_model` maps this invocation's effective model name (the ledger
+  key, `unknown` when no model is configured) to that model's `TokenUsage`
+  dump, so both frontends accumulate it into `token_usage_by_model` as the
+  events arrive and the collapsible renders the per-model rows live, without
+  a reload.  An absent or empty `by_model` mapping leaves the group on the
+  total-only fallback (the plain total line), so a producer that omits it
+  degrades exactly as before.
   `cached_tokens` is the cache-read subset of `input_tokens`, not an
   additional quantity; the status lines show it as `(<n> cached)` only when
   non-zero.  `usage` events are therefore **not** stored: they are a projection
@@ -321,11 +330,13 @@ number, `total` the number of plan steps), the same progress text the plaintext
 `display` shows, so the glyphed and plain renderings report the same position.
 RAG keeps the base behaviour and its payload is unchanged.
 
-The tool-execution status section body renders one markdown bullet per distinct
-tool, `- **<title>**: ok xN, failed xM`, grouped by the raw tool name, in
-first-seen call order, with a zero count omitted (a tool with no failures shows
-only `ok xN`); per-call detail stays in the section's `details` payload behind
-the collapsible.
+The tool-execution status section bodies are grouped the same way before
+dispatch and at the end of a round: one markdown bullet per distinct tool,
+keyed on the raw tool name and in first-seen call order.  The running
+(pre-dispatch) section labels each bullet `running` with no count suffix, while
+the finished section shows `ok xN` and `failed xM`, with a zero count omitted
+(a tool with no failures shows only `ok xN`); per-call detail stays in the
+section's `details` payload behind the collapsible.
 
 ### `usage`
 
@@ -335,7 +346,12 @@ totals (`input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens`,
 `llm_usage` list: one dict per LLM invocation in the node execution, in call
 order and with validation retries included, each carrying that invocation's
 `input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens` and
-`reasoning_tokens`.  The top-level totals and `llm_calls` are unchanged, so a
+`reasoning_tokens`.  `details.by_model` carries this invocation's per-model
+delta: a mapping from the ledger's effective model name (`unknown` when no
+model is configured) to that model's `TokenUsage` dump, which the frontends
+merge into `token_usage_by_model` so the usage group shows the breakdown
+live; an absent or empty mapping keeps the total-only fallback.  The
+top-level totals and `llm_calls` are unchanged, so a
 consumer that ignores `llm_usage` sees the event it always saw; the peak
 context of the step is derivable as `max(input_tokens + output_tokens)` over
 the list.  The list is empty when no usage was recorded.  `llm_usage` is

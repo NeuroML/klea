@@ -687,7 +687,7 @@ class TestHitlInterrupts:
         assert sent.resume == {"action": "answer", "answers": ["a.txt"]}
         messages = store.get_messages("u", "c")
         assert [m["role"] for m in messages] == ["user", "assistant"]
-        assert messages[0]["content"] == "a.txt"
+        assert messages[0]["content"] == "which file?\na.txt"
 
     async def test_review_answer_user_row_is_human_readable(self, store):
         """A review decision is persisted as prose, not the wire literal."""
@@ -699,7 +699,7 @@ class TestHitlInterrupts:
             interrupt_response={"decision": "approve"},
         )
         messages = store.get_messages("u", "c")
-        assert messages[0]["content"] == "Plan approved"
+        assert messages[0]["content"] == "Continue"
 
     async def test_cancel_resumes_with_cancel_sentinel(self, store):
         graph, _ = _hitl_graph(before=[self._blocked()], after=())
@@ -778,7 +778,7 @@ class TestHitlInterrupts:
         assert isinstance(seen["input"], Command)
         messages = store.get_messages("u", "c")
         assert [m["role"] for m in messages] == ["user", "assistant"]
-        assert messages[0]["content"] == "a.txt"
+        assert messages[0]["content"] == "which file?\na.txt"
         assert messages[1]["content"] == "done"
 
 

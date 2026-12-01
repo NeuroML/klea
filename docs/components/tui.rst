@@ -202,7 +202,10 @@ missing fact
 shows one field per question, and a tool call that would touch a path outside
 the project directory (or a sensitive file inside it, such as ``.env``) shows
 one **Once** / **Session** / **Deny** choice per path.  Answering (or
-requesting a revision) resumes the same run with its state intact.
+requesting a revision) resumes the same run with its state intact.  A long HITL
+prompt scrolls only its text, while the answer box and its action buttons stay
+visible at the bottom; that holds for every ask, including the path-approval
+form.
 
 Identity
 --------

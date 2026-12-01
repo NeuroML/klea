@@ -73,8 +73,10 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   output figure on two separate indented lines.  The entries are seeded from
   `token_usage_by_model`, keyed by the effective model string; a key carrying
   no provider namespace falls back to a provider-less group, so no model entry
-  is dropped.  The per-model rows come only from a hydrated chat, so a live
-  turn leaves them empty, and when there is no breakdown the group shows only
+  is dropped.  The per-model rows come from the hydrated chat and from the live `usage`
+  event's `by_model` mapping, both accumulated into `token_usage_by_model` as
+  the events arrive, so a live turn fills them without a reload; when there is
+  no breakdown the group shows only
   the plain total line.  Whether the group was left expanded persists as the
   `status_usage_expanded` key, alongside `status_models_expanded`.  The models
   group and the usage group follow one another as a single border-free block:
@@ -201,7 +203,7 @@ event:
 | `ping` | Ignored (keeps the SSE alive) | ignored |
 | `inspect` | Append an entry to the inspector view (chat-panel toggle; `format_details` for `details`) | inspection pane |
 | `state` | Update a status-panel section keyed by `data.key` or node label | status pane |
-| `usage` | Accumulate token totals in the status panel | token totals |
+| `usage` | Accumulate token totals and the per-model breakdown in the status panel | token totals |
 | `tool` | Append a message widget (MIME-aware, text fallback) | chat blocks |
 | `notice` | Append a muted progress line (full content; collapsed until expanded) | collapsible transcript note |
 | `token` | Not consumed (no live typing; see streams.md) | ignored |
@@ -373,6 +375,14 @@ cannot drift.  A pending interrupt is re-presented on load/switch from
 The review, input and permission asks share one visual grammar, so a long ask
 stays readable while the transcript keeps scrolling beneath it and the panel
 does not change height under the reader (ADR-0046, ADR-0007).
+
+Inside a panel only the prompt text scrolls.  The permission and state-editor
+asks put it in a `VerticalScroll(classes="hitl-text")` that takes the space
+left in the bounded panel and is the only region that scrolls; the panel
+itself no longer scrolls, so the reader's place is kept while the text region
+scrolls internally.  Their Submit/Cancel or Save/Cancel row sits in a
+`Vertical(classes="hitl-footer")` beneath it, which is auto-height and never
+shrinks, so a long ask never pushes its answer controls out of view.
 
 The permission ask groups its paths by plan step.  `_step_static(line,
 coverage)` renders one bold `Step N: summary` heading on the same markup-free

@@ -1116,7 +1116,11 @@ class KleaTuiApp(App[None]):
         chat = ensure_chat(self.ctx.user_id, self.ctx.chat_id)
         chat["messages"].append(
             {
-                "text": interrupt_display(decision.response, cancel=decision.cancel),
+                "text": interrupt_display(
+                    decision.response,
+                    cancel=decision.cancel,
+                    questions=(chat.get("interrupt") or {}).get("questions"),
+                ),
                 "stamp": _stamp(),
                 "role": "user",
                 "header": "",

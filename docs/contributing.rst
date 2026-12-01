@@ -27,6 +27,14 @@ system sphinx and the ``.. typer::`` CLI reference pages render empty::
    uv pip install -r requirements-docs.txt
    cd docs && make html   # -> docs/_build/html
 
+Project board
+--------------
+
+The project board is publicly visible on GitHub: https://github.com/orgs/NeuroML/projects/6/views/1
+When looking for issues, please look at the "Ready" issues.
+Please comment on an issue to indicate your interest before you start working
+on it.
+
 Workflow
 --------
 
