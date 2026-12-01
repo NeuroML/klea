@@ -200,12 +200,15 @@ class IndexEntry:
             raise ResultsError(
                 f"{source} field 'run_id' is not a valid run id: {run_id!r} ({exc})"
             ) from exc
+        checked_metrics_path = _checked_metrics_path(
+            _checked_text(metrics_path, "metrics_path", source), source
+        )
         return cls(
             run_id=run_id,
             case_id=_checked_text(data.get("case_id"), "case_id", source),
             status=_checked_text(data.get("status"), "status", source),
             timestamp=_checked_text(data.get("timestamp"), "timestamp", source),
-            metrics_path=_checked_text(metrics_path, "metrics_path", source),
+            metrics_path=checked_metrics_path,
             schema_version=_checked_schema_version(version, source),
         )
 
@@ -235,6 +238,31 @@ def index_path(root: str | Path | None = None) -> Path:
     path = workspace.runs_dir(root_path) / INDEX_FILE_NAME
     logger.debug(f"{path = }")
     return path
+
+
+def _checked_metrics_path(value: str, source: str) -> str:
+    """Return ``value`` if it stays inside a run directory, else raise.
+
+    ``metrics_path`` is joined onto a run directory when a stored run is read,
+    so an absolute path or a ``..`` component would let an index line name a
+    file outside that run directory.  Only a relative path with at least one
+    ordinary component and no parent traversal is accepted, so the joined path
+    can never escape the run it belongs to (ADR-0059).
+    """
+    path = Path(value)
+    if path.is_absolute() or not path.parts:
+        raise ResultsError(
+            f"{source} field 'metrics_path' must be a relative path inside the "
+            f"run directory: {value!r}"
+        )
+    if any(part in {"", ".", ".."} for part in path.parts):
+        raise ResultsError(
+            f"{source} field 'metrics_path' must not traverse outside the run "
+            f"directory: {value!r}"
+        )
+
+    logger.debug(f"{value = }")
+    return value
 
 
 def write_metadata(run_dir: str | Path, metadata: RunMetadata) -> RunMetadata:
@@ -359,17 +387,30 @@ def append_index_entry(entry: IndexEntry, root: str | Path | None = None) -> Pat
         return target
 
 
-def read_index(root: str | Path | None = None) -> tuple[IndexEntry, ...]:
+def read_index(
+    root: str | Path | None = None, *, strict: bool = False
+) -> tuple[IndexEntry, ...]:
     """Read ``runs/index.jsonl`` in file order.
 
     A missing index is not an error and yields an empty tuple.  Blank,
     unparsable and non-object lines are skipped with a logged warning so that
     one damaged line does not hide the rest; a line carrying an unsupported
     ``schema_version`` raises :class:`ResultsSchemaError`.
+
+    With ``strict=True`` the reader hides no damage: an index path that exists
+    but cannot be read as a file raises :class:`ResultsError`, and an
+    unparsable or non-object line, like an invalid entry or an unsupported
+    ``schema_version``, raises :class:`ResultsSchemaError` naming the index
+    path and line number.  A missing index is still an empty tuple, and the
+    default lenient behaviour is unchanged.
     """
     target = index_path(root)
-    logger.debug(f"{target = }")
+    logger.debug(f"{target = }, {strict = }")
     if not target.is_file():
+        if not strict:
+            return ()
+        if target.exists():
+            raise ResultsError(f"could not read '{target}': not a regular file")
         return ()
 
     try:
@@ -388,13 +429,22 @@ def read_index(root: str | Path | None = None) -> tuple[IndexEntry, ...]:
 
         try:
             data = json.loads(text)
-        except ValueError:
+        except ValueError as exc:
+            if strict:
+                raise ResultsSchemaError(
+                    f"index line {number} of '{target}' is not valid JSON: {exc}"
+                ) from exc
             logger.warning(
                 "results: skipping unparsable index line %d in %s", number, target
             )
             continue
 
         if not isinstance(data, Mapping):
+            if strict:
+                raise ResultsSchemaError(
+                    f"index line {number} of '{target}' must be a JSON object, "
+                    f"got {type(data).__name__}"
+                )
             logger.warning(
                 "results: skipping non-object index line %d in %s", number, target
             )
@@ -402,9 +452,17 @@ def read_index(root: str | Path | None = None) -> tuple[IndexEntry, ...]:
 
         try:
             entries.append(IndexEntry.from_dict(data))
-        except ResultsSchemaError:
+        except ResultsSchemaError as exc:
+            if strict:
+                raise ResultsSchemaError(
+                    f"index line {number} of '{target}' is invalid: {exc}"
+                ) from exc
             raise
-        except ResultsError:
+        except ResultsError as exc:
+            if strict:
+                raise ResultsSchemaError(
+                    f"index line {number} of '{target}' is invalid: {exc}"
+                ) from exc
             logger.warning(
                 "results: skipping invalid index line %d in %s", number, target
             )
