@@ -22,8 +22,8 @@ menu); more are planned in both groups.
 
    Client commands are shared by the web UI and the TUI.  Server commands
    depend on the app's graph: the agent registers ``/mode``, ``/access``,
-   ``/cwd``, ``/init`` and ``/compact``, while the RAG graphs register none
-   yet.
+   ``/cwd``, ``/init``, ``/compact`` and ``/plan``, while the RAG graphs
+   register none yet.
 
 UI commands (client)
 --------------------
@@ -129,8 +129,24 @@ These are sent to the graph and run there.
        argument it reports the current stance.
    * - ``/hitl``
      - ``/hitl [on|off]``
-     - Show or turn human-in-the-loop approvals on or off; with no argument it
-       reports the current setting.
+      - Show or turn human-in-the-loop approvals on or off; with no argument it
+        reports the current setting.
+   * - ``/plan``
+     - ``/plan [markdown|mermaid] [path]``
+     - Export the current plan; with no argument it reports whether a plan
+       exists and how many steps it holds.
+   * - ``/plan markdown``
+     - ``/plan markdown [path]``
+     - Write the plan as Markdown -- the goal, every step's number, status and
+       success criteria, the dependencies and the plan history -- to
+       ``<slug>-plan.md`` in the session project root (the directory ``/export``
+       writes to), or to ``path``.
+   * - ``/plan mermaid``
+     - ``/plan mermaid [path]``
+     - Write the plan as a Mermaid diagram of its steps and dependencies to
+       ``<slug>-plan.mmd`` in the session project root (the directory ``/export``
+       writes to), or to ``path``.  The
+       diagram is a concise overview that cross-references the Markdown file.
 
 ``/init`` writes ``AGENTS.md`` in the project directory, so its file-write
 needs the ``full`` tool access level; ``/compact`` is offered only when

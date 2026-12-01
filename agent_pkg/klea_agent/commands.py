@@ -45,12 +45,14 @@ from klea_utils.mcp.path_approval import (
     resolve_project_root,
     resolve_user_path,
 )
+from klea_utils.ui.export import export_filename
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
 
 from klea_agent.discovery import refresh_project_files
 from klea_agent.nodes.mode_router import decide_mode
-from klea_agent.schemas import Discovery, Mode
+from klea_agent.plan_export import plan_markdown, plan_mermaid
+from klea_agent.schemas import Discovery, Mode, truncate_plan_goal
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +142,32 @@ _MCP_COMMAND = Command(
             name="disable",
             summary="Stop using an MCP server's tools in this chat",
             arg_hint="<server>",
+        ),
+    ),
+)
+
+#: ``/plan``: report the current plan, or export it as a Markdown document
+#: (the authoritative detail source) or a Mermaid flowchart (the concise,
+#: cross-referencing diagram).  A session-state command: it writes a file and
+#: changes no graph state, so it persists nothing in the checkpoint or the chat.
+_PLAN_COMMAND = Command(
+    name="plan",
+    summary="Show the current plan or export it as Markdown or Mermaid",
+    side="server",
+    klass="session-state",
+    persists="none",
+    while_streaming="block",
+    arg_hint="[markdown|mermaid] [path]",
+    subcommands=(
+        Subcommand(
+            name="markdown",
+            summary="Write the plan as a Markdown document",
+            arg_hint="[path]",
+        ),
+        Subcommand(
+            name="mermaid",
+            summary="Write the plan as a Mermaid flowchart",
+            arg_hint="[path]",
         ),
     ),
 )
@@ -573,6 +601,179 @@ def _handle_init(state: BaseModel, parsed: ParsedCommand) -> GraphCommandResult:
     )
 
 
+#: Export verb -> file extension (and therefore the generated filename) for
+#: the ``/plan`` subcommands.
+_PLAN_SUFFIXES: dict[str, str] = {"markdown": "md", "mermaid": "mmd"}
+
+
+def _plan_slug(state: BaseModel) -> str:
+    """Return the base name used for a plan export file.
+
+    The goal is the only user-facing name the graph state carries, so it
+    becomes the filename stem: one line, bounded, and made filesystem-safe by
+    :func:`klea_utils.ui.export.export_filename` in :func:`_plan_filename`.
+
+    :param state: The graph state.
+    :returns: The bounded goal text (possibly empty).
+    """
+    goal = getattr(state, "goal", None)
+    return truncate_plan_goal(getattr(goal, "goal", "") or "", max_chars=40)
+
+
+def _plan_filename(state: BaseModel, verb: str) -> str:
+    """Return the export filename for *verb*, e.g. ``fix-the-bug-plan.md``.
+
+    :param state: The graph state.
+    :param verb: ``markdown`` or ``mermaid``.
+    :returns: A filesystem-safe ``<slug>-plan.<ext>`` filename.
+    """
+    suffix = _PLAN_SUFFIXES.get(verb, "md")
+    return export_filename(f"{_plan_slug(state)}-plan", suffix=suffix)
+
+
+def _plan_output_dir(state: BaseModel) -> Path:
+    """Return the directory a default plan export is written to.
+
+    Matches the default location of ``/export``: the session project root when
+    the state carries one, else the process working directory.
+
+    :param state: The graph state.
+    :returns: The directory a default export is written into.
+    """
+    base = getattr(state, "project_root", "") or Path.cwd()
+    return Path(base).expanduser()
+
+
+def _plan_target(state: BaseModel, verb: str, arg: str) -> Path:
+    """Return the file a ``/plan markdown|mermaid`` export writes.
+
+    An explicit *arg* overrides the default location: a path that names an
+    existing directory (or ends in a separator) takes the generated filename,
+    anything else is used as the file path itself.  A relative path resolves
+    against the session project root.
+
+    :param state: The graph state.
+    :param verb: ``markdown`` or ``mermaid``.
+    :param arg: The user-supplied path argument (``""`` for the default).
+    :returns: The target file path.
+    """
+    filename = _plan_filename(state, verb)
+    if not arg:
+        return _plan_output_dir(state) / filename
+    candidate = Path(arg).expanduser()
+    if not candidate.is_absolute():
+        base = getattr(state, "project_root", "") or Path.cwd()
+        candidate = Path(base).expanduser() / candidate
+    if arg.rstrip().endswith(("/", "\\")) or candidate.is_dir():
+        return candidate / filename
+    return candidate
+
+
+def _handle_plan(state: BaseModel, parsed: ParsedCommand) -> GraphCommandResult:
+    """Handle ``/plan``: report the plan, or export it to a file.
+
+    With no verb it reports the plan's status, progress and version, plus the
+    export usage.  ``markdown`` writes the authoritative detail document
+    (:func:`klea_agent.plan_export.plan_markdown`); ``mermaid`` writes the
+    concise flowchart that cross-references it
+    (:func:`klea_agent.plan_export.plan_mermaid`).  Both resolve their target
+    via :func:`_plan_target` -- the project root by default, an explicit path
+    argument when given -- write UTF-8, and report the absolute path.
+
+    An absent plan, a plan with no steps, an unknown verb and a failed write
+    are reported as clean messages rather than raised.
+
+    :param state: The graph state.
+    :param parsed: The parsed command (its ``verb`` selects the action).
+    :returns: The command result.
+    """
+    verb = parsed.verb
+    plan = getattr(state, "plan", None)
+    steps = list(getattr(plan, "step_list", []) or [])
+    logger.debug(f"command /plan: {verb = } {parsed.args = } {len(steps) = }")
+
+    if verb == "":
+        if plan is None or not steps:
+            message = "No plan yet. Run a task first, then /plan exports it."
+            return GraphCommandResult(
+                message=message,
+                summary=message,
+                details={"action": "status", "steps": 0},
+            )
+        heading = getattr(plan, "status_heading", None)
+        progress = str(heading()) if callable(heading) else "Plan"
+        status = getattr(plan, "status", "") or "unknown"
+        version = getattr(plan, "plan_version", 0)
+        message = (
+            f"{progress} - status: {status}, version {version}.\n"
+            "Export it with /plan markdown [path] or /plan mermaid [path]."
+        )
+        return GraphCommandResult(
+            message=message,
+            summary=progress,
+            details={
+                "action": "status",
+                "status": status,
+                "version": version,
+                "steps": len(steps),
+            },
+        )
+
+    if verb not in _PLAN_SUFFIXES:
+        # ``resolve_subcommand`` rejects unknown verbs before the handler runs;
+        # keep a fail-closed branch for safety.
+        return GraphCommandResult(message=f"Unknown /plan subcommand: {verb}")
+
+    if plan is None or not steps:
+        message = "The current plan has no steps to export."
+        return GraphCommandResult(
+            message=message,
+            summary=message,
+            details={"action": verb, "steps": 0},
+        )
+
+    arg = " ".join(parsed.args).strip()
+    target = _plan_target(state, verb, arg)
+    title = _plan_slug(state)
+    if verb == "markdown":
+        document = plan_markdown(
+            plan,
+            goal=getattr(state, "goal", None),
+            history=list(getattr(state, "plan_history", []) or []),
+            title=title,
+        )
+    else:
+        document = plan_mermaid(
+            plan,
+            title=title,
+            markdown_name=_plan_filename(state, "markdown"),
+        )
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(document, encoding="utf-8")
+    except OSError as exc:
+        logger.warning(f"command /plan {verb}: cannot write {target}: {exc}")
+        message = f"Cannot write the plan export to {target}: {exc}"
+        return GraphCommandResult(
+            message=message,
+            summary=message,
+            details={"action": verb, "path": str(target)},
+        )
+    resolved = target.resolve()
+    logger.info(f"command /plan {verb}: wrote {len(document)} chars to {resolved}")
+    message = f"Plan exported to {resolved}."
+    details: dict[str, Any] = {
+        "action": verb,
+        "path": str(resolved),
+        "bytes": len(document),
+    }
+    return GraphCommandResult(
+        message=message,
+        summary=message.splitlines()[0],
+        details=details,
+    )
+
+
 def group_tools_by_server(
     server_names: Iterable[str], tool_names: Iterable[str]
 ) -> dict[str, list[str]]:
@@ -755,6 +956,7 @@ def build_agent_commands(
         _CWD_COMMAND,
         _PATHS_COMMAND,
         _MCP_COMMAND,
+        _PLAN_COMMAND,
         _INIT_COMMAND,
         *_STUB_COMMANDS,
     ]
@@ -778,6 +980,8 @@ def build_agent_commands(
         handlers["paths"] = _handle_paths
     if registry.get("mcp") is not None:
         handlers["mcp"] = _handle_mcp(server_names, tools_by_server)
+    if registry.get("plan") is not None:
+        handlers["plan"] = _handle_plan
     if registry.get("init") is not None:
         handlers["init"] = _handle_init
     if registry.get("compact") is not None:
