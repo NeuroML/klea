@@ -94,7 +94,7 @@ STATUS_SKIPPED = "skipped"
 STATUS_UNGRADED = "ungraded"
 
 #: Workspace states that mean the run directory already holds a finished run.
-_SKIPPABLE_STATES = frozenset({"complete", "completed", "published"})
+_SKIPPABLE_STATES = frozenset({"complete", "completed", "published", "archived"})
 
 
 class RunManagerError(Exception):
@@ -194,6 +194,7 @@ def start_run(
     base_url: str | None = None,
     attempt: int = 0,
     revision: int = 0,
+    overwrite: bool = False,
 ) -> RunContext:
     """Derive the run identity and prepare an empty run workspace.
 
@@ -233,7 +234,7 @@ def start_run(
     )
     sources = _resolve_fixtures(case.fixtures, base, case.case_id)
 
-    prepared = workspace.prepare_run(identity.run_id, root)
+    prepared = workspace.prepare_run(identity.run_id, root, overwrite=overwrite)
     run_dir = Path(prepared) if prepared is not None else root / identity.run_id
     copied = _copy_fixtures(
         sources,
@@ -368,6 +369,13 @@ def run_case(
 
         if before_publish is not None:
             before_publish(context, context.run_dir)
+
+        # Publish inside the guarded region: renaming the staging directory can
+        # fail (a concurrent writer, a read-only parent, a full disk) and must
+        # then discard ``<run_id>.tmp`` like any other failure instead of
+        # leaving an interrupted staging tree behind.
+        published = workspace.publish_run(context.run_id, context.workspace_root)
+        output_dir = Path(published) if published is not None else context.run_dir
     except Exception as exc:
         attempts: int | None = None
         cause = exc
@@ -384,14 +392,18 @@ def run_case(
         }
         if attempts is not None:
             failure["attempts"] = attempts
+        # The staging tree is discarded below, so appending the failure record to
+        # its ``metrics.jsonl`` would delete it again.  The tree is cleaned up
+        # first and the record is then written to a log beside the run directory,
+        # which survives the cleanup and stays readable for the caller.
+        workspace.discard_run(context.run_id, context.workspace_root)
         try:
-            append_metric(metrics_file, failure)
+            append_metric(_failure_log_path(context), failure)
         except RunManagerError:
             logger.warning(
                 "run_manager: could not record the failure metric for run %s",
                 context.run_id,
             )
-        workspace.discard_run(context.run_id, context.workspace_root)
         return RunResult(
             context=context,
             status=STATUS_FAILED,
@@ -400,8 +412,6 @@ def run_case(
             error=error,
         )
 
-    published = workspace.publish_run(context.run_id, context.workspace_root)
-    output_dir = Path(published) if published is not None else context.run_dir
     logger.debug(
         "run_manager: %s %s %s",
         f"{context.run_id = }",
@@ -414,6 +424,20 @@ def run_case(
         metrics=tuple(records),
         output_dir=output_dir,
         error=None,
+    )
+
+
+def _failure_log_path(context: RunContext) -> Path:
+    """Return the failure log of ``context``, which outlives its staging tree.
+
+    A failed run's ``<run_id>.tmp`` staging directory is discarded, so a failure
+    record written inside it would be deleted with the tree.  The log sits
+    beside the run directory as ``<run_id>.failure.jsonl``, next to the published
+    run of the same id, so the reason a case failed stays readable after the
+    cleanup.
+    """
+    return Path(workspace.runs_dir(context.workspace_root)) / (
+        f"{context.run_id}.failure.jsonl"
     )
 
 
@@ -493,7 +517,9 @@ def append_transcript(path: str | Path, record: Mapping[str, Any]) -> None:
 
 def _reprepare(context: RunContext) -> RunContext:
     """Rebuild the run workspace for an overwrite of a finished run."""
-    prepared = workspace.prepare_run(context.run_id, context.workspace_root)
+    prepared = workspace.prepare_run(
+        context.run_id, context.workspace_root, overwrite=True
+    )
     run_dir = (
         Path(prepared)
         if prepared is not None
@@ -508,13 +534,17 @@ def _reprepare(context: RunContext) -> RunContext:
     return replace(context, run_dir=run_dir, fixtures=copied)
 
 
-def _attempt_context(context: RunContext, attempt: int) -> RunContext:
+def _attempt_context(context: RunContext, attempt: int, turn: int = 0) -> RunContext:
     """Return ``context`` with the fresh chat a retry of a turn must use.
 
-    Every retry starts a fresh backend chat: the ``|attempt=<n>`` discriminator
-    of :func:`klea_eval.identity.derive_chat_id` keeps ``run_id`` and ``user_id``
-    stable while changing only the ``chat_id`` (ADR-0057, ADR-0060).  The first
-    attempt (``attempt`` 0) keeps the run's own identity unchanged.
+    Every retry starts a fresh backend chat: the ``|attempt=<n>`` and
+    ``|turn=<n>`` discriminators of
+    :func:`klea_eval.identity.derive_chat_id` keep ``run_id`` and ``user_id``
+    stable while changing only the ``chat_id`` (ADR-0057, ADR-0060).  The turn
+    number is part of the name because the attempt counter restarts on every
+    turn, so without it the first retry of turn 2 would reuse the retry chat of
+    turn 1.  The first attempt (``attempt`` 0) keeps the run's own identity
+    unchanged.
     """
     if attempt == 0:
         return context
@@ -528,10 +558,16 @@ def _attempt_context(context: RunContext, attempt: int) -> RunContext:
             context.user_id,
             attempt=attempt,
             revision=context.revision,
+            turn=turn,
         ),
         attempt=attempt,
     )
-    logger.debug("run_manager: %s %s", f"{attempt = }", f"{identity.chat_id = }")
+    logger.debug(
+        "run_manager: %s %s %s",
+        f"{turn = }",
+        f"{attempt = }",
+        f"{identity.chat_id = }",
+    )
     return replace(context, identity=identity)
 
 
@@ -555,7 +591,7 @@ def _execute_one(
             f"{turn.role = }",
             f"{attempts = }",
         )
-        attempt_context = _attempt_context(context, attempts - 1)
+        attempt_context = _attempt_context(context, attempts - 1, turn.turn_number)
         try:
             raw = execute_turn(attempt_context, turn)
         except Exception as exc:

@@ -187,15 +187,24 @@ def _checked_counter(value: Any, label: str) -> int:
     return value
 
 
-def _chat_discriminator(attempt: int, revision: int) -> str:
-    """Return the ``attempt``/``revision`` suffix of the ``chat_id`` name."""
+def _chat_discriminator(attempt: int, revision: int, turn: int = 0) -> str:
+    """Return the ``attempt``/``revision``/``turn`` suffix of the ``chat_id`` name.
+
+    ``turn`` is appended last and only when it is non-zero, so an id derived
+    without a turn stays byte-identical to the earlier ``attempt``/``revision``
+    only encoding while a per-turn retry counter can no longer collide with the
+    retry of another turn.
+    """
     attempts = _checked_counter(attempt, "attempt")
     revisions = _checked_counter(revision, "revision")
+    turns = _checked_counter(turn, "turn")
     parts: list[str] = []
     if attempts:
         parts.append(f"attempt={attempts}")
     if revisions:
         parts.append(f"revision={revisions}")
+    if turns:
+        parts.append(f"turn={turns}")
     return "|".join(parts)
 
 
@@ -205,32 +214,36 @@ def derive_chat_id(
     *,
     attempt: int = 0,
     revision: int = 0,
+    turn: int = 0,
 ) -> str:
     """Derive the deterministic ``chat_id`` for a run and its user.
 
     The name is ``"<run_id>:<user_id>"`` over :data:`CHAT_NAMESPACE`
-    (ADR-0057, ADR-0060).  A non-zero ``attempt`` or ``revision`` appends a
-    ``"|attempt=<n>"`` and/or ``"|revision=<n>"`` discriminator, so a retried
-    run and an overwritten run each start a fresh backend chat while the plain
-    derivation stays pinned.
+    (ADR-0057, ADR-0060).  A non-zero ``attempt``, ``revision`` or ``turn``
+    appends a ``"|attempt=<n>"``, ``"|revision=<n>"`` and/or ``"|turn=<n>"``
+    discriminator, so a retried turn, an overwritten run and the retry of
+    another turn each start a fresh backend chat while the plain derivation
+    stays pinned.  The per-turn attempt counter restarts on every turn, so the
+    turn number is what keeps two ``(turn, attempt)`` pairs apart.
     """
     run_text = run_id.strip()
     user_text = user_id.strip()
     if not run_text or not user_text:
         raise ValueError("run_id and user_id must be non-empty strings")
     name = f"{run_text}:{user_text}"
-    suffix = _chat_discriminator(attempt, revision)
+    suffix = _chat_discriminator(attempt, revision, turn)
     if suffix:
         name = f"{name}|{suffix}"
     identifier = uuid.uuid5(CHAT_NAMESPACE, name)
     chat_id = str(identifier)
     logger.debug(
-        "identity: %s %s %s %s %s",
+        "identity: %s %s %s %s %s %s",
         f"{run_id = }",
         f"{user_id = }",
         f"{chat_id = }",
         f"{attempt = }",
         f"{revision = }",
+        f"{turn = }",
     )
     return chat_id
 
