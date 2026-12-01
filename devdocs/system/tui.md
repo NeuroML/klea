@@ -377,10 +377,12 @@ stays readable while the transcript keeps scrolling beneath it and the panel
 does not change height under the reader (ADR-0046, ADR-0007).
 
 Inside a panel only the prompt text scrolls.  The permission and state-editor
-asks put it in a `VerticalScroll(classes="hitl-text")` that takes the bounded
-height, and pin their Submit/Cancel or Save/Cancel row in a
-`Vertical(classes="hitl-footer")` beneath it, so a long ask never pushes its
-answer controls out of view.
+asks put it in a `VerticalScroll(classes="hitl-text")` that takes the space
+left in the bounded panel and is the only region that scrolls; the panel
+itself no longer scrolls, so the reader's place is kept while the text region
+scrolls internally.  Their Submit/Cancel or Save/Cancel row sits in a
+`Vertical(classes="hitl-footer")` beneath it, which is auto-height and never
+shrinks, so a long ask never pushes its answer controls out of view.
 
 The permission ask groups its paths by plan step.  `_step_static(line,
 coverage)` renders one bold `Step N: summary` heading on the same markup-free

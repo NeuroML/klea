@@ -45,7 +45,7 @@ def render_state_edit(ctx: Any, ask: dict[str, Any], interrupt_id: Any) -> None:
     path_values: dict[str, list[str]] = {}
     widgets: dict[str, Any] = {}
 
-    with ui.column().classes("w-full gap-2 p-3 border border-primary rounded"):
+    with ui.column().classes("w-full gap-2 p-3 border border-primary rounded hitl-ask"):
         with ui.column().classes("w-full gap-2 hitl-ask-text"):
             ui.label(title).classes("text-sm font-bold")
             if description:

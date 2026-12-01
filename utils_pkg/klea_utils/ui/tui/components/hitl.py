@@ -84,8 +84,9 @@ class HitlDecisionPanel(Vertical):
 
     DEFAULT_CSS = """
     HitlDecisionPanel {
-        height: auto;
+        height: 1fr;
         max-height: 60%;
+        overflow: hidden;
         border: round $primary;
         padding: 0 2;
         background: $surface;
@@ -157,8 +158,8 @@ class HitlDecisionPanel(Vertical):
         margin-top: 1;
     }
     HitlDecisionPanel .hitl-text {
-        height: auto;
-        max-height: 1fr;
+        height: 1fr;
+        overflow-y: auto;
     }
     HitlDecisionPanel .hitl-footer {
         height: auto;

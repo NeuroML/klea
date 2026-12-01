@@ -259,10 +259,16 @@ def _add_css_overrides() -> None:
     # inspector/status body bounds above; the global code reset's
     # ``margin: 0 !important`` targets the inner ``pre`` of a code box
     # (``theme.py:348-359``), not this wrapper, so no ``!important`` is needed.
+    # Each HITL form sizes to its own content: only the prompt text scrolls.
+    # The text region carries a definite ``40vh`` cap (the same recipe the
+    # inspector body uses just above), so it resolves without any ancestor
+    # height, and the element holding the inputs and the Submit/Cancel row is
+    # laid out directly below it in normal flow and never shrinks.  Nothing
+    # clips the form, so the controls stay visible whatever the pane height.
     ui.add_css(
-        ".hitl-ask { max-height: 60vh; display: flex; flex-direction: column; }"
+        ".hitl-ask { display: flex; flex-direction: column; }"
         ".hitl-ask .hitl-ask-text { "
-        "flex: 1 1 auto; min-height: 0; overflow-y: auto; "
+        "max-height: 40vh; overflow-y: auto; "
         "overscroll-behavior: contain; }"
         ".hitl-ask .hitl-ask-footer { flex: none; }"
         ".hitl-ask .hitl-ask-body { "
