@@ -183,7 +183,50 @@ def server_message_to_data(message: Mapping[str, Any]) -> MessageData:
     }
 
 
-async def hydrate_chats(server_url: str, user_id: str) -> None:
+async def hydrate_chat_history(server_url: str, user_id: str, chat_id: str) -> bool:
+    """Fetch one chat's stored messages and UI events into the local state.
+
+    Used for a chat left unloaded by a lazy :func:`hydrate_chats`: the
+    ``history_pending`` flag is cleared before the first ``await``, so a
+    second call while the first is in flight does nothing (the events are
+    replayed once), and restored when a request fails so the next open
+    retries instead of showing an empty chat.
+
+    :param server_url: Base URL of the backend API server.
+    :param user_id: Opaque persistent user identifier.
+    :param chat_id: Chat conversation identifier.
+    :returns: True when the history was loaded by this call.
+    """
+    chat = chats.get(f"{user_id}:{chat_id}")
+    if chat is None or not chat.pop("history_pending", False):
+        return False
+    base = f"{server_url}/chat/{user_id}/{chat_id}"
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            msg_resp = await client.get(f"{base}/messages")
+            evt_resp = await client.get(f"{base}/events")
+        msg_resp.raise_for_status()
+        evt_resp.raise_for_status()
+        messages = msg_resp.json()
+        events = evt_resp.json()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Failed to load history for chat %s: %s", chat_id, e)
+        chat["history_pending"] = True
+        return False
+    chat["messages"] = [server_message_to_data(msg) for msg in messages]
+    replay_chat_events(chat, events)
+    logger.debug(
+        "loaded history for chat %s: %d message(s), %d event(s)",
+        chat_id,
+        len(messages),
+        len(events),
+    )
+    return True
+
+
+async def hydrate_chats(
+    server_url: str, user_id: str, *, lazy: bool = False, active_chat_id: str = ""
+) -> None:
     """Fetch all chats and their messages from the server into the local state.
 
     Populates the in-memory ``chats`` dict with every conversation belonging
@@ -192,6 +235,17 @@ async def hydrate_chats(server_url: str, user_id: str) -> None:
     After this call the frontend can switch between any chat without
     additional server round-trips.  If the server has no data for this
     user yet the local store stays empty.
+
+    With *lazy*, only *active_chat_id* gets its messages and UI events (the
+    heavy part); every other chat still gets its title, preview and session
+    context (so a pending ask is still flagged in the chat list) and is
+    marked ``history_pending`` for :func:`hydrate_chat_history` to load when
+    it is opened.  Startup cost then no longer grows with the whole history.
+
+    :param server_url: Base URL of the backend API server.
+    :param user_id: Opaque persistent user identifier.
+    :param lazy: Load messages and events only for *active_chat_id*.
+    :param active_chat_id: The chat the page opens (``""`` for a new chat).
     """
     try:
         async with httpx.AsyncClient(timeout=10) as client:
@@ -215,31 +269,45 @@ async def hydrate_chats(server_url: str, user_id: str) -> None:
                     # a human-readable hint in the picker / chat-list tooltip.
                     chats[key]["preview"] = chat_data.get("preview") or ""
 
-                # Fetch messages for every chat returned by the server.
+                # Fetch messages for every chat returned by the server (with
+                # *lazy*, only for the open chat; the rest load when opened).
                 for chat_data in chats_from_server:
                     chat_id = chat_data["chat_id"]
-                    logger.debug("GET /chat/%s/%s/messages", user_id, chat_id)
-                    msg_resp = await client.get(
-                        f"{server_url}/chat/{user_id}/{chat_id}/messages"
-                    )
-                    if msg_resp.status_code == 200:
-                        key = f"{user_id}:{chat_id}"
+                    key = f"{user_id}:{chat_id}"
+                    if lazy and chat_id != active_chat_id:
                         current_chat = chats.get(key)
-                        if current_chat:
-                            current_chat["messages"] = [
-                                server_message_to_data(msg) for msg in msg_resp.json()
-                            ]
-                    # Stored UI events rebuild the inspection/status panes
-                    # (ADR-0032 update); replayed through the shared reducer so
-                    # a reloaded chat matches the live session.
-                    logger.debug("GET /chat/%s/%s/events", user_id, chat_id)
-                    evt_resp = await client.get(
-                        f"{server_url}/chat/{user_id}/{chat_id}/events"
-                    )
-                    if evt_resp.status_code == 200:
-                        current_chat = chats.get(key)
-                        if current_chat:
-                            replay_chat_events(current_chat, evt_resp.json())
+                        # Never re-mark a chat that already holds a transcript
+                        # or panes (a repeated hydration), or opening it would
+                        # replay its events twice.
+                        if (
+                            current_chat is not None
+                            and not current_chat["messages"]
+                            and not current_chat["inspector_entries"]
+                        ):
+                            current_chat["history_pending"] = True
+                    else:
+                        logger.debug("GET /chat/%s/%s/messages", user_id, chat_id)
+                        msg_resp = await client.get(
+                            f"{server_url}/chat/{user_id}/{chat_id}/messages"
+                        )
+                        if msg_resp.status_code == 200:
+                            current_chat = chats.get(key)
+                            if current_chat:
+                                current_chat["messages"] = [
+                                    server_message_to_data(msg)
+                                    for msg in msg_resp.json()
+                                ]
+                        # Stored UI events rebuild the inspection/status panes
+                        # (ADR-0032 update); replayed through the shared reducer
+                        # so a reloaded chat matches the live session.
+                        logger.debug("GET /chat/%s/%s/events", user_id, chat_id)
+                        evt_resp = await client.get(
+                            f"{server_url}/chat/{user_id}/{chat_id}/events"
+                        )
+                        if evt_resp.status_code == 200:
+                            current_chat = chats.get(key)
+                            if current_chat:
+                                replay_chat_events(current_chat, evt_resp.json())
                     # Session context (the agent's operating mode etc.,
                     # ADR-0032) is a projection of checkpointed graph state.
                     # Restore it so the selector renders correctly before

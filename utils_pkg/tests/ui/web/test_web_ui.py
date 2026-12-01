@@ -229,6 +229,52 @@ async def test_empty_state_prompts_when_a_required_model_is_missing(
     await utils_user.should_see("Choose models")
 
 
+async def test_chat_history_loads_only_when_the_chat_is_opened(
+    fake_backend, utils_user
+):
+    """Startup loads no chat's history; opening a chat fetches it (issue 248)."""
+    # Real timestamps: Windows cannot convert the epoch (0) to local time, so
+    # the chat-list tooltip would fail before the second chat is drawn.
+    created = 1_764_000_000.0
+    fake_backend.chats = [
+        {"chat_id": "c1", "title": "First Chat", "created_at": created},
+        {"chat_id": "c2", "title": "Second Chat", "created_at": created},
+    ]
+    fake_backend.messages["c2"] = [
+        {
+            "role": "user",
+            "content": "hello from the second chat",
+            "metadata": None,
+            "created_at": created,
+        }
+    ]
+
+    def _history_requests() -> list[str]:
+        return [
+            r.url.path
+            for r in fake_backend.requests
+            if r.url.path.endswith(("/messages", "/events"))
+        ]
+
+    await utils_user.open("/")
+    await utils_user.should_see("Second Chat", retries=50)
+    # The page opens a new chat, so no stored history is needed yet.
+    assert _history_requests() == []
+
+    items = [
+        item
+        for item in utils_user.find(ui.item).elements
+        if any(
+            "Second Chat" in str(getattr(node, "text", "") or "")
+            for node in [item, *item.descendants()]
+        )
+    ]
+    assert items
+    UserInteraction(utils_user, {items[0]}, None).click()
+    await utils_user.should_see("hello from the second chat", retries=50)
+    assert _history_requests() == ["/chat/u/c2/messages", "/chat/u/c2/events"]
+
+
 async def test_session_list_shows_hydrated_chats(fake_backend, utils_user):
     """A chat returned by the backend appears in the session list."""
     fake_backend.chats = [{"chat_id": "c1", "title": "First Chat", "created_at": 0}]

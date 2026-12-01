@@ -73,8 +73,10 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   output figure on two separate indented lines.  The entries are seeded from
   `token_usage_by_model`, keyed by the effective model string; a key carrying
   no provider namespace falls back to a provider-less group, so no model entry
-  is dropped.  The per-model rows come only from a hydrated chat, so a live
-  turn leaves them empty, and when there is no breakdown the group shows only
+  is dropped.  The per-model rows come from the hydrated chat and from the live `usage`
+  event's `by_model` mapping, both accumulated into `token_usage_by_model` as
+  the events arrive, so a live turn fills them without a reload; when there is
+  no breakdown the group shows only
   the plain total line.  Whether the group was left expanded persists as the
   `status_usage_expanded` key, alongside `status_models_expanded`.  The models
   group and the usage group follow one another as a single border-free block:
@@ -201,7 +203,7 @@ event:
 | `ping` | Ignored (keeps the SSE alive) | ignored |
 | `inspect` | Append an entry to the inspector view (chat-panel toggle; `format_details` for `details`) | inspection pane |
 | `state` | Update a status-panel section keyed by `data.key` or node label | status pane |
-| `usage` | Accumulate token totals in the status panel | token totals |
+| `usage` | Accumulate token totals and the per-model breakdown in the status panel | token totals |
 | `tool` | Append a message widget (MIME-aware, text fallback) | chat blocks |
 | `notice` | Append a muted progress line (full content; collapsed until expanded) | collapsible transcript note |
 | `token` | Not consumed (no live typing; see streams.md) | ignored |
@@ -216,7 +218,9 @@ One run is in flight at a time and is always attached to the active session
 (ADR-0050, I1/I2).  A query starts the run worker; the worker drives
 `stream_events`, feeds the shared reducer, and posts a message per event so
 widgets refresh on the app loop.  Stop cancels the worker and best-effort
-`POST /query/cancel`.  A failure `resume` re-runs with `resume=True`; a HITL
+`POST /query/cancel`; a tool call still running gets a block saying it may
+still be running (`apply_stopped_tool_round`, the same rows the server
+stores).  A failure `resume` re-runs with `resume=True`; a HITL
 answer/cancel re-runs with `interrupt_response` / `interrupt_cancel` (I6).
 Switching sessions is refused while a run is streaming.  A plain message
 submitted from the composer during a run is likewise refused: the submit is

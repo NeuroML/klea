@@ -38,9 +38,13 @@
 - The tool-execution status section now shows one line per distinct tool with its ok/failed counts instead of one line per call, so a repeated tool no longer makes the pane jump.
 - Web UI: a long chat transcript now mounts only its newest messages, so a long session stays responsive.
 - Web UI: the chat transcript now pages older messages in when you scroll to the top and the newer ones back when you return to the bottom, so a long chat can be read from start to finish while staying responsive.
-- Needs-input HITL prompts no longer show abandoned plan versions, only the blocked step and its question.
+- Web UI: startup now loads only the open chat's messages and inspection history; other chats load when first opened, so startup no longer slows down as the session history grows (issue 248).
+- Plain needs-input HITL prompts show only the blocked step and its question, without the abandoned plan versions, while the budget-exhausted guidance ask again shows the plan history.
+- HITL transcript entries now show each question with the user's answer beneath it, and a plan review is recorded as `Continue` or `Revise with feedback:` with the feedback on its own line.
 
 ### Fixed
+
+- Stopping a run while a tool is running now leaves a block in the chat for each running call, saying it may still be running and should be terminated manually, and the block is still there after a reload.
 
 - TUI status pane: no longer draws two horizontal separators above the plan section.
 - Web UI: opening the same local server via `localhost`, a LAN IP, or a docker bridge IP now shares one `user_id` (and therefore the same chat sessions) instead of minting a new cookie identity per hostname; secondary LAN NICs are found via `ifaddr` (same approach as NiceGUI's welcome URLs) so multi-homed hosts no longer fall back to a cookie for one of their own IPs.
@@ -64,6 +68,7 @@
 - An empty JSON block no longer appears in the plan and tool-execution inspection entries.
 - TUI: a plain message composed while a run is streaming is no longer lost: the composer refuses the submit before clearing the field, keeps the composed text and warns, while a real slash command still dispatches mid-run.
 - `--continue` in the terminal and web clients now resumes the most recently used chat instead of the most recently created one, because persisting a message now advances the chat's last-activity time.
+- New chats now show the per-model token usage breakdown live, without needing a reload.
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 

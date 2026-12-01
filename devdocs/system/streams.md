@@ -89,9 +89,12 @@ guessed value; ADR-0007 update 2026-10-14); guessed values keep the `session`
 option.  See ADR-0051 for review steps.
 
 An `input` ask carries `kind` plus `questions`, each entry carrying the
-blocked step's `step_number`, its `summary` and its `question`, and no
-`sections`; review asks carry `sections`.  The resume payload is unchanged
-(`answers` / `action`).
+blocked step's `step_number`, its `summary` and its `question`; a plain
+needs-input ask carries no `sections`, while the budget-exhausted guidance
+ask carries the plan-history `sections` like a review ask.  The resume payload is unchanged
+(`answers` / `action`).  The answer is recorded in the transcript as the user
+turn: each question followed by the user's answer, and a review decision as
+`Continue` or `Revise with feedback:` with the feedback on a new line.
 
 `context` carries the checkpointed session context (e.g. the agent operating
 mode / tool access, ADR-0030/0032).  The web frontend stores it on the chat and
@@ -147,7 +150,8 @@ persisted server-side and rehydrated on load:
   (`role="tool"`, `content` = the display fallback, rendering keys
   `header`/`mime`/`data`/`meta`/`is_error` in the row's `metadata`), plus a
   `notice` row for each user-facing progress note (`role="notice"`, with the
-  emitting node as `header`).  Hydrated via
+  emitting node as `header`), plus a `tool` row for each call still running
+  when the run was stopped (see `state` above).  Hydrated via
   `GET /chat/{user_id}/{chat_id}/messages`;
   `server_message_to_data` rebuilds the frontend message shape.
 * **Inspection/status panes** - `sessions_db.chat_events`:
@@ -173,13 +177,30 @@ persisted server-side and rehydrated on load:
   model under its provider and gives each model its input figure (with the cached
   subset when non-zero) and its output figure on separate indented lines beneath
   the model name (a key carrying no provider namespace falls back to a
-  provider-less group, so no model entry is dropped).  The live
-  `usage` stream event carries no model identity, so the breakdown is
-  hydration-sourced only.
+  provider-less group, so no model entry is dropped).  The live `usage`
+  stream event carries the same breakdown per invocation: its
+  `details.by_model` maps this invocation's effective model name (the ledger
+  key, `unknown` when no model is configured) to that model's `TokenUsage`
+  dump, so both frontends accumulate it into `token_usage_by_model` as the
+  events arrive and the collapsible renders the per-model rows live, without
+  a reload.  An absent or empty `by_model` mapping leaves the group on the
+  total-only fallback (the plain total line), so a producer that omits it
+  degrades exactly as before.
   `cached_tokens` is the cache-read subset of `input_tokens`, not an
   additional quantity; the status lines show it as `(<n> cached)` only when
   non-zero.  `usage` events are therefore **not** stored: they are a projection
   of checkpointed state (same reasoning as `context`; see ADR-0032).
+
+The web UI hydrates lazily (issue 248): on startup `hydrate_chats(...,
+lazy=True, active_chat_id=...)` lists every chat and fetches each one's
+`/context` (cheap, and it carries the pending ask the chat list flags), but
+fetches `/messages` and `/events` only for the chat the page opens (none for a
+new chat).  The other chats are marked `history_pending` and
+`ui/client.py:hydrate_chat_history` loads them the first time they are
+switched to; the flag is cleared before the first request (so the events are
+replayed once) and restored on failure (so the next open retries).  Startup
+therefore no longer grows with the whole history.  The TUI already hydrates
+only the chat it opens.
 
 Only these UI-relevant events are persisted; `progress`/`ping`/`token` are
 transient, and `complete`/`tool`/`notice`/`interrupt` are covered by the
@@ -253,6 +274,21 @@ section in place (empty = key by node label); the Planner and Evaluator share
 renders `display` as monospace `<pre>` (the plan) so tool names with `_` are
 not parsed as markdown.
 
+The tool round's `running` section (`_get_running_tools`, key
+`TOOL_ROUND_SECTION_KEY`) also lists each dispatched call in
+`details.running_calls` (`tool`, `title` and the `tool(arg=...)` call line).
+The section emitted before the gates has an empty list; `dispatch_tool_calls`
+calls `on_dispatch` with the calls that passed every gate just before sending
+them, and the node re-emits the section with only those, so a call denied by
+a gate or waiting on a permission ask is never reported as still running.
+The end-of-round `ok`/`failed` section replaces it and has none.  When a run
+is stopped mid-round, `ui/stream_events.py:stopped_tool_entries` turns those
+calls into error `tool` entries with `STOPPED_TOOL_NOTE` ("Run cancelled but
+this tool may still be running. Please terminate it manually."), because
+Stop does not yet cancel a tool on the MCP server (#254).  `chat_core` stores
+them as `tool` rows, and the frontends show the same blocks on Stop through
+`apply_stopped_tool_round`, so the live chat and a reload match.
+
 The shared `ToolsCallerNode` also emits its own `state` event at the start of a
 dispatch round, alongside (not inside) the running-tools entry, marking the
 steps in the batch.  Its data is a `NodeStreamData` with `key="plan"`.  It
@@ -308,7 +344,12 @@ totals (`input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens`,
 `llm_usage` list: one dict per LLM invocation in the node execution, in call
 order and with validation retries included, each carrying that invocation's
 `input_tokens`, `output_tokens`, `total_tokens`, `cached_tokens` and
-`reasoning_tokens`.  The top-level totals and `llm_calls` are unchanged, so a
+`reasoning_tokens`.  `details.by_model` carries this invocation's per-model
+delta: a mapping from the ledger's effective model name (`unknown` when no
+model is configured) to that model's `TokenUsage` dump, which the frontends
+merge into `token_usage_by_model` so the usage group shows the breakdown
+live; an absent or empty mapping keeps the total-only fallback.  The
+top-level totals and `llm_calls` are unchanged, so a
 consumer that ignores `llm_usage` sees the event it always saw; the peak
 context of the step is derivable as `max(input_tokens + output_tokens)` over
 the list.  The list is empty when no usage was recorded.  `llm_usage` is
