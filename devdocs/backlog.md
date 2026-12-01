@@ -142,10 +142,12 @@ Last updated: 2026-11-03.
   offer a more efficient mechanism (e.g. `DeltaChannel` delta storage, a
   per-thread checkpoint retention/pruning policy, or `checkpoint_during`),
   and is the full per-super-step history needed for resume?  A pragmatic
-  fallback is a retention policy (keep the last N checkpoints per thread) plus
-  SQLite `VACUUM`; confirm it does not break resume (ADR-0043) or HITL
+  fallback is a retention policy (keep the last N checkpoints per thread);
+  confirm it does not break resume (ADR-0043) or HITL
   (`interrupt`/`Command(resume=...)`, ADR-0046).  Measure first (per-checkpoint
-  size, super-step count) before choosing.
+  size, super-step count) before choosing.  On-disk space reclamation is now
+  handled by the threshold-gated `VACUUM` run after deletes (ADR-0023); row
+  retention/compaction remains open.
 
 - Path-containment limits (`check_path_access`, mcp-permissions): containment
   is path-based and taken as a snapshot.  A hard link inside the root to an
@@ -341,6 +343,8 @@ Last updated: 2026-11-03.
   persist it.
 - `chat_events` retention/pruning: the per-chat UI-event store grows with
   every run; add a retention/size policy (cf. the checkpoint-growth item).
+  On-disk space reclamation is handled by the threshold-gated `VACUUM` run
+  after deletes (ADR-0023); row retention remains open.
 - Chat/inspect pagination (later, if needed): the transcript hydrates every
   persisted message of the opened chat and the inspector replays every stored
   event (the web UI loads only the opened chat since issue 248, and both

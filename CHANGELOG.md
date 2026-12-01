@@ -258,6 +258,8 @@
 - Terminal UI: the review/input (HITL) and path-permission dialogs now scroll, so their action buttons stay reachable when the plan/progress or the list of paths is long (previously the dialog was clipped at 80% height and the buttons fell off-screen).
 - Web UI: the inspect pane no longer auto-scrolls to the newest entry while the graph runs, so an entry scrolled into view is not dragged away.
 
+- The SQLite session and checkpoint stores are now vacuumed after deletions, so deleting a chat or a user returns the freed on-disk space to the filesystem.
+
 ### Dependencies
 
 - `klea_utils[tui]` (`textual`) provides the terminal UI; it is included in the `full` extra.
