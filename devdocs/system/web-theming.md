@@ -228,14 +228,19 @@ themes:
   colour rule in `@layer overrides`.
 - `.hitl-ask` -- the HITL ask container scope (`hitl_ask.py`): the ask's
   controls are keyed to it, so its rules never leak onto the transcript or the
-  composer.
-- `.hitl-ask .hitl-ask-body` -- the body of one HITL ask: it restores the
-  `margin` and `line-height` that the code-block reset collapses, and bounds
-  the body to `40vh` with `overflow-y: auto` and `overscroll-behavior: contain`,
-  so a long ask scrolls inside itself instead of growing the transcript and
-  chaining its scroll out.  Like `.status-entry-body` this is a plain
-  (unlayered) layout rule, not a colour rule, so it needs no
-  `@layer overrides`.
+  composer.  It is a bounded flex column, capped in height so the ask never
+  grows the transcript.  Its `.hitl-ask-body` still restores the `margin` and
+  `line-height` that the code-block reset collapses, but the body no longer
+  scrolls and no longer carries a per-section `40vh` cap.
+- `.hitl-ask .hitl-ask-text` / `.hitl-ask .hitl-ask-footer` -- the permission
+  and state-editor forms inside a HITL ask (`chat_area.py`, `state_edit.py`):
+  the prompt body sits in a `hitl-ask-text` column, which is the only region
+  that scrolls (`overflow-y: auto` with `overscroll-behavior: contain`, so its
+  scroll never chains into the transcript), while the Submit/Cancel or
+  Save/Cancel controls stay in a `hitl-ask-footer` column pinned at the bottom
+  of the bounded ask column, so a long prompt never pushes its answer controls
+  out of view.  Like `.status-entry-body` these are plain (unlayered) layout
+  rules, not colour rules, so they need no `@layer overrides`.
 - `.hitl-question-set` -- the wrapper around one question and its input in a
   multi-question ask.  Consecutive sets are separated by an adjacent-sibling
   `border-top` rule (`.hitl-question-set + .hitl-question-set`), so N

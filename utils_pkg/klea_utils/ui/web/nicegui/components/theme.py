@@ -260,9 +260,13 @@ def _add_css_overrides() -> None:
     # ``margin: 0 !important`` targets the inner ``pre`` of a code box
     # (``theme.py:348-359``), not this wrapper, so no ``!important`` is needed.
     ui.add_css(
+        ".hitl-ask { max-height: 60vh; display: flex; flex-direction: column; }"
+        ".hitl-ask .hitl-ask-text { "
+        "flex: 1 1 auto; min-height: 0; overflow-y: auto; "
+        "overscroll-behavior: contain; }"
+        ".hitl-ask .hitl-ask-footer { flex: none; }"
         ".hitl-ask .hitl-ask-body { "
-        "margin: 0.35rem 0; line-height: 1.5; "
-        "max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; }"
+        "margin: 0.35rem 0; line-height: 1.5; }"
     )
     # Consecutive question sets in a multi-question HITL ask: a rule between
     # adjacent sets reproduces the TUI's N-1 divider behaviour without an

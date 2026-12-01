@@ -145,7 +145,8 @@ would
 touch a path outside the project directory (or a sensitive file inside it,
 such as ``.env``) shows one **Once** / **Session** / **Deny** choice per path.
 Answering (or requesting a revision) resumes the same run with its state
-intact.
+intact.  A long ask scrolls its prompt text inside the ask while the answer
+controls stay pinned at the bottom.
 
 .. note::
 
