@@ -28,10 +28,10 @@ def create_messages_router() -> APIRouter:
     @router.get("/{user_id}/{chat_id}/messages")
     async def get_messages(user_id: str, chat_id: str, request: Request):
         store: SessionStore = request.app.state.chat_sessions
-        if not store.get_chat(user_id, chat_id):
+        if not await store.aget_chat(user_id, chat_id):
             logger.warning("get_messages(%s, %s): chat not found", user_id, chat_id)
             raise HTTPException(status_code=404, detail="Chat not found")
-        msgs = store.get_messages(user_id, chat_id)
+        msgs = await store.aget_messages(user_id, chat_id)
         logger.debug("get_messages(%s, %s): %d message(s)", user_id, chat_id, len(msgs))
         return msgs
 

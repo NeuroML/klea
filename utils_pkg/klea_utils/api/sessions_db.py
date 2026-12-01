@@ -414,6 +414,106 @@ class SessionStore:
         logger.debug(f"{user_id = }")
         await asyncio.to_thread(self.delete_user_chats, user_id)
 
+    async def aget_messages(self, user_id: str, chat_id: str) -> list[dict[str, Any]]:
+        """Async wrapper for :meth:`get_messages`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        return await asyncio.to_thread(self.get_messages, user_id, chat_id)
+
+    async def aget_chat_events(
+        self, user_id: str, chat_id: str
+    ) -> list[dict[str, Any]]:
+        """Async wrapper for :meth:`get_chat_events`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        return await asyncio.to_thread(self.get_chat_events, user_id, chat_id)
+
+    async def aadd_message(
+        self,
+        user_id: str,
+        chat_id: str,
+        role: str,
+        content: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Async wrapper for :meth:`add_message`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{role = }\n{len(content) = }")
+        await asyncio.to_thread(
+            self.add_message, user_id, chat_id, role, content, metadata
+        )
+
+    async def aadd_messages(
+        self, user_id: str, chat_id: str, messages: Sequence[dict[str, Any]]
+    ) -> None:
+        """Async wrapper for :meth:`add_messages`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{len(messages) = }")
+        await asyncio.to_thread(self.add_messages, user_id, chat_id, messages)
+
+    async def aadd_chat_events(
+        self, user_id: str, chat_id: str, events: Sequence[dict[str, Any]]
+    ) -> None:
+        """Async wrapper for :meth:`add_chat_events`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{len(events) = }")
+        await asyncio.to_thread(self.add_chat_events, user_id, chat_id, events)
+
+    async def alist_credentials(self, user_id: str) -> list[dict[str, Any]]:
+        """Async wrapper for :meth:`list_credentials`."""
+        logger.debug(f"{user_id = }")
+        return await asyncio.to_thread(self.list_credentials, user_id)
+
+    async def aset_credential(
+        self, user_id: str, provider: str, endpoint: str, secret: str
+    ) -> None:
+        """Async wrapper for :meth:`set_credential`.
+
+        The secret itself is never logged; only its scope is.
+        """
+        logger.debug(f"{user_id = }\n{provider = }\n{endpoint = }")
+        await asyncio.to_thread(
+            self.set_credential, user_id, provider, endpoint, secret
+        )
+
+    async def aclear_credential(
+        self, user_id: str, provider: str, endpoint: str = ""
+    ) -> None:
+        """Async wrapper for :meth:`clear_credential`."""
+        logger.debug(f"{user_id = }\n{provider = }\n{endpoint = }")
+        await asyncio.to_thread(self.clear_credential, user_id, provider, endpoint)
+
+    async def aget_session_overrides(self, user_id: str) -> dict[str, dict[str, Any]]:
+        """Async wrapper for :meth:`get_session_overrides`."""
+        logger.debug(f"{user_id = }")
+        return await asyncio.to_thread(self.get_session_overrides, user_id)
+
+    async def aset_session_override(
+        self, user_id: str, role: str, config: dict[str, Any]
+    ) -> None:
+        """Async wrapper for :meth:`set_session_override`."""
+        logger.debug(f"{user_id = }\n{role = }")
+        await asyncio.to_thread(self.set_session_override, user_id, role, config)
+
+    async def aclear_session_override(self, user_id: str, role: str) -> None:
+        """Async wrapper for :meth:`clear_session_override`."""
+        logger.debug(f"{user_id = }\n{role = }")
+        await asyncio.to_thread(self.clear_session_override, user_id, role)
+
+    async def aget_overrides(
+        self, user_id: str, chat_id: str
+    ) -> dict[str, dict[str, Any]]:
+        """Async wrapper for :meth:`get_overrides`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        return await asyncio.to_thread(self.get_overrides, user_id, chat_id)
+
+    async def aset_override(
+        self, user_id: str, chat_id: str, role: str, config: dict[str, Any]
+    ) -> None:
+        """Async wrapper for :meth:`set_override`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{role = }")
+        await asyncio.to_thread(self.set_override, user_id, chat_id, role, config)
+
+    async def aclear_override(self, user_id: str, chat_id: str, role: str) -> None:
+        """Async wrapper for :meth:`clear_override`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{role = }")
+        await asyncio.to_thread(self.clear_override, user_id, chat_id, role)
+
     # ------------------------------------------------------------------
     # Model overrides (stored in chat_sessions.overrides JSON blob)
     # ------------------------------------------------------------------

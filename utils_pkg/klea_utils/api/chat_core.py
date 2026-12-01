@@ -356,11 +356,11 @@ async def run_query(
     # A command turn is ephemeral by default (ADR-0047): its state change is
     # checkpointed, but no chat rows are written.
     ephemeral_command = _command_persist_mode(graph, query) is False
-    store.create_chat(user_id, chat_id)
+    await store.acreate_chat(user_id, chat_id)
     if user_turn and not ephemeral_command:
         # Record the user turn when the run starts (not only on success), so
         # a turn that fails mid-run is still visible and retryable.
-        store.add_message(user_id, chat_id, "user", user_turn)
+        await store.aadd_message(user_id, chat_id, "user", user_turn)
 
     # Per-run runtime context (ADR-0033): the framework provides the stored
     # per-chat ``model_overrides`` slice; apps may add their own fields via
@@ -369,7 +369,9 @@ async def run_query(
     # *instance* here would skip that coercion, so chat_core stays
     # agnostic -- apps that diverge override the node layer, not the
     # runner).
-    overrides = resolve_model_overrides(graph, store, user_id, chat_id)
+    overrides = await asyncio.to_thread(
+        resolve_model_overrides, graph, store, user_id, chat_id
+    )
     context: dict[str, Any] = {
         **(context_fields or {}),
         "model_overrides": overrides or {},
@@ -401,7 +403,7 @@ async def run_query(
             # it (there is no final answer yet).
             question = _interrupt_question(pending[0])
             if not ephemeral_command:
-                store.add_message(user_id, chat_id, "assistant", question)
+                await store.aadd_message(user_id, chat_id, "assistant", question)
             logger.info(
                 "run_query(user_id=%s chat_id=%s): paused for input",
                 user_id,
@@ -410,7 +412,7 @@ async def run_query(
             return question
         message = result if isinstance(result, str) else str(result)
         if not ephemeral_command:
-            store.add_message(user_id, chat_id, "assistant", message)
+            await store.aadd_message(user_id, chat_id, "assistant", message)
         logger.info(
             "run_query(user_id=%s chat_id=%s): answer %d chars",
             user_id,
@@ -530,17 +532,19 @@ async def stream_response(
 
     # A command turn is ephemeral by default (ADR-0047); see run_query.
     ephemeral_command = _command_persist_mode(graph, query) is False
-    store.create_chat(user_id, chat_id)
+    await store.acreate_chat(user_id, chat_id)
     if user_turn and not ephemeral_command:
         # Record the user turn when the run starts (not on completion), so a
         # turn that fails mid-run is still visible and retryable; the
         # assistant row is written on ``complete``.
-        store.add_message(user_id, chat_id, "user", user_turn)
+        await store.aadd_message(user_id, chat_id, "user", user_turn)
 
     # Per-run runtime context (ADR-0033): same assembly as run_query -- the
     # framework's ``model_overrides`` slice plus any app ``context_fields``,
     # forwarded as a plain dict for boundary coercion/validation.
-    overrides = resolve_model_overrides(graph, store, user_id, chat_id)
+    overrides = await asyncio.to_thread(
+        resolve_model_overrides, graph, store, user_id, chat_id
+    )
     context: dict[str, Any] = {
         **(context_fields or {}),
         "model_overrides": overrides or {},
@@ -604,7 +608,7 @@ async def stream_response(
                         # so a reloaded chat shows it (the answer is a later
                         # user turn).
                         if not ephemeral_command:
-                            store.add_message(
+                            await store.aadd_message(
                                 user_id,
                                 chat_id,
                                 "assistant",
@@ -619,7 +623,7 @@ async def stream_response(
                         # The run finished: nothing is left running.
                         tool_round = None
                         if not ephemeral_command:
-                            store.add_message(
+                            await store.aadd_message(
                                 user_id,
                                 chat_id,
                                 "assistant",
@@ -637,7 +641,7 @@ async def stream_response(
                         if not ephemeral_command:
                             rows = _tool_event_messages(event)
                             if rows:
-                                store.add_messages(user_id, chat_id, rows)
+                                await store.aadd_messages(user_id, chat_id, rows)
                     elif t == "notice":
                         # A concise user-facing progress note (evaluator
                         # verdict/reasoning conclusion), persisted as a
@@ -649,7 +653,7 @@ async def stream_response(
                             or ""
                         ).strip()
                         if content and not ephemeral_command:
-                            store.add_message(
+                            await store.aadd_message(
                                 user_id,
                                 chat_id,
                                 "notice",
@@ -706,12 +710,12 @@ async def stream_response(
                 )
                 rows = _tool_event_messages({"data": {"tools": entries}})
                 try:
-                    store.add_messages(user_id, chat_id, rows)
+                    await store.aadd_messages(user_id, chat_id, rows)
                 except Exception as e:  # noqa: BLE001
                     logger.warning("failed to persist stopped tool calls: %s", e)
             if pane_events:
                 try:
-                    store.add_chat_events(user_id, chat_id, pane_events)
+                    await store.aadd_chat_events(user_id, chat_id, pane_events)
                 except Exception as e:  # noqa: BLE001
                     logger.warning("failed to persist UI events: %s", e)
 
