@@ -17,16 +17,19 @@ Derivation rules:
 - ``run_id`` is a UUID v5 over ``RUN_NAMESPACE`` and the length-prefixed
   name ``"<len(case_id)>:<case_id>:<len(seed)>:<seed>"``, suffixed with
   ``"|<config>"`` when a result-affecting configuration (model overrides,
-  resolved models, endpoint) is supplied, where ``<config>`` is its
-  ``sort_keys`` JSON serialisation.  The length prefix makes the encoding
-  unambiguous, so a ``:`` or ``|`` inside a case id or seed can no longer
-  collide with another pair.
+  endpoint, base URL) is supplied, where ``<config>`` is its ``sort_keys``
+  JSON serialisation.  The length prefix makes the encoding unambiguous, so a
+  ``:`` or ``|`` inside a case id or seed can no longer collide with another
+  pair.
 - ``user_id`` is a UUID v5 over ``USER_NAMESPACE`` and the same name, so it is
   deterministic in the same inputs while staying independent of ``run_id``.
 - ``chat_id`` is a UUID v5 over ``CHAT_NAMESPACE`` and the name
   ``"<run_id>:<user_id>"``, suffixed with ``"|attempt=<n>"`` and/or
   ``"|revision=<n>"`` when a run is retried or overwritten, so every attempt
   starts a fresh backend chat history (ADR-0057, ADR-0060).
+
+The resolved per-role model map is deliberately absent from the derivation: it
+is only recorded in ``run.json`` and ``metrics.jsonl``, never in an identifier.
 
 The namespace constants are fixed :class:`uuid.UUID` literals and must never
 be changed: doing so would silently change every derived identifier. Nothing
@@ -90,7 +93,6 @@ def _clean_mapping(value: Any) -> dict[str, str]:
 
 def _config_text(
     model_overrides: Any = None,
-    resolved_models: Any = None,
     endpoint: str | None = None,
     base_url: str | None = None,
 ) -> str:
@@ -108,9 +110,6 @@ def _config_text(
     overrides = _clean_mapping(model_overrides)
     if overrides:
         payload["model_overrides"] = overrides
-    resolved = _clean_mapping(resolved_models)
-    if resolved:
-        payload["resolved_models"] = resolved
     endpoint_text = str(endpoint).strip() if endpoint is not None else ""
     if endpoint_text:
         payload["endpoint"] = endpoint_text
@@ -148,7 +147,6 @@ def derive_run_id(
     harness_seed: str | int,
     *,
     model_overrides: Any = None,
-    resolved_models: Any = None,
     endpoint: str | None = None,
     base_url: str | None = None,
 ) -> str:
@@ -159,7 +157,7 @@ def derive_run_id(
     model sets, endpoints or base URLs for one case and seed therefore derive
     two distinct run ids.
     """
-    config = _config_text(model_overrides, resolved_models, endpoint, base_url)
+    config = _config_text(model_overrides, endpoint, base_url)
     name = _case_seed_name(case_id, harness_seed, config)
     identifier = uuid.uuid5(RUN_NAMESPACE, name)
     run_id = str(identifier)
@@ -255,7 +253,6 @@ def derive_identity(
     harness_seed: str | int,
     *,
     model_overrides: Any = None,
-    resolved_models: Any = None,
     endpoint: str | None = None,
     base_url: str | None = None,
     attempt: int = 0,
@@ -263,18 +260,18 @@ def derive_identity(
 ) -> Identity:
     """Derive the full :class:`Identity` for ``case_id`` and ``harness_seed``.
 
-    ``model_overrides``, ``resolved_models``, ``endpoint`` and ``base_url`` are
-    the result-affecting configuration of the run: they enter the ``run_id``
-    name, so the same case and seed under two model sets or two backends derive
-    two distinct runs.  ``attempt`` and ``revision`` only enter the ``chat_id``
-    name: a retried or overwritten run keeps its ``run_id`` but starts a fresh
-    backend chat.
+    ``model_overrides``, ``endpoint`` and ``base_url`` are the result-affecting
+    configuration of the run: they enter the ``run_id`` name, so the same case
+    and seed under two model sets or two backends derive two distinct runs.  The
+    resolved per-role model map is not part of the identity: it is only recorded
+    in ``run.json`` and ``metrics.jsonl``.  ``attempt`` and ``revision`` only
+    enter the ``chat_id`` name: a retried or overwritten run keeps its
+    ``run_id`` but starts a fresh backend chat.
     """
     run_id = derive_run_id(
         case_id,
         harness_seed,
         model_overrides=model_overrides,
-        resolved_models=resolved_models,
         endpoint=endpoint,
         base_url=base_url,
     )

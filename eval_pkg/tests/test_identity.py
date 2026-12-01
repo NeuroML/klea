@@ -13,6 +13,7 @@ stay cheap to import and must not drag in the model client or HTTP stack.
 from __future__ import annotations
 
 import uuid
+from typing import Any
 
 import pytest
 from klea_eval.identity import (
@@ -247,16 +248,11 @@ def test_different_endpoints_give_different_run_ids() -> None:
     assert first.run_id != second.run_id
 
 
-def test_resolved_models_give_different_run_ids() -> None:
-    """The resolved model names also participate in the run id."""
-    first = derive_identity(
-        PINNED_CASE_ID, PINNED_SEED, resolved_models={"planner": "model-a"}
-    )
-    second = derive_identity(
-        PINNED_CASE_ID, PINNED_SEED, resolved_models={"planner": "model-b"}
-    )
-
-    assert first.run_id != second.run_id
+def test_resolved_models_keyword_is_rejected() -> None:
+    """The resolved map is not an identity input, so the keyword is gone."""
+    extra: dict[str, Any] = {"resolved_models": {"planner": "model-a"}}
+    with pytest.raises(TypeError):
+        derive_run_id(PINNED_CASE_ID, PINNED_SEED, **extra)
 
 
 def test_model_override_order_does_not_change_the_run_id() -> None:

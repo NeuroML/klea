@@ -361,11 +361,12 @@ below is current.
 
 - Run identity (refines D6): `klea_eval.identity.derive_identity` folds the
   attempt index, the case revision, the requested per-role model map
-  (`model_overrides`), the resolved model map (`resolved_models`) and the
-  request endpoint into the derived `run_id`, so two runs of a case differ
-  whenever their attempt, revision, requested role models, resolved models or
-  endpoint differ, while identical inputs still give a comparable, resumable
-  id.
+  (`model_overrides`), the request endpoint and the base URL into the derived
+  `run_id`, so two runs of a case differ whenever their attempt, revision,
+  requested role models, endpoint or base URL differ, while identical inputs
+  still give a comparable, resumable id.  The resolved model map
+  (`resolved_models`) is not an identity input: it is only recorded in
+  `run.json` and `metrics.jsonl`.
 - Publication order: `run.json` is written before the `COMPLETE` marker is set
   and before the `runs/index.jsonl` line is appended, so a directory that
   carries the marker always carries its metadata.
