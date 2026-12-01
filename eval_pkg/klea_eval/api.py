@@ -241,12 +241,18 @@ def apply_retention(
     workspace artifacts and the ``COMPLETE`` marker intact.  Its index line is
     kept, so the run still resolves while no longer being a fresh result; a
     failed workspace removal after the marker is only logged, because the run is
-    already archived and listed.  A run that already carries ``ARCHIVED`` is skipped, so a second pass
-    is a no-op.  With ``purge`` a run loses its whole directory in one removal and
+    already archived and listed.  A run that already carries ``ARCHIVED`` and no
+    longer has a ``workspace/`` tree is skipped, so a second pass is a no-op; an
+    archived run whose tree survived an interrupted pass has that removal
+    retried.  With ``purge`` a run loses its whole directory in one removal and
     its index line is dropped by an atomic rewrite of ``runs/index.jsonl``, so a
-    run directory is never edited in place.  ``dry_run`` reports what would be
-    archived or purged without touching the filesystem.  An absent or empty index
-    is a no-op.  A run that lacks the ``COMPLETE`` marker is an interrupted run,
+    run directory is never edited in place; an index line whose directory an
+    interrupted pass already removed is dropped by the next pass, so the index
+    never keeps naming a deleted run.  ``dry_run`` reports what would be
+    archived or purged without touching the filesystem.  The removals of a real
+    pass run with no index lock held, so a slow ``rmtree`` or marker write never
+    blocks an index append.  An absent or empty index is a no-op.  A run that
+    lacks the ``COMPLETE`` marker is an interrupted run,
     not a result, so it is never pruned: neither a purge nor an archive removes
     anything from it, and its index line is kept.
     """
@@ -259,44 +265,69 @@ def apply_retention(
     if not isinstance(dry_run, bool):
         raise ApiError(f"dry_run must be a boolean, got {type(dry_run).__name__}")
 
-    # The index snapshot, the retention decision and a purge rewrite are one
-    # read-modify-write of ``runs/index.jsonl``: the cross-process index lock is
-    # held across all three, so an index append cannot land between the snapshot
-    # and the rewrite and be silently dropped by it.
-    with locking.index_lock(results.index_path(root)):
-        return _retain_locked(root, keep=keep, purge=purge, dry_run=dry_run)
+    root_path = Path(root) if root is not None else None
+
+    if dry_run:
+        # A dry run only reports what a pass would do, so it must leave the
+        # filesystem untouched: taking the index lock would create ``runs/`` and
+        # ``index.jsonl.lock`` as a side effect, so the index is read without it.
+        plan = _retention_plan(
+            results.read_index(root_path), root_path, keep=keep, purge=purge
+        )
+        return _reported_retention(plan, keep=keep)
+
+    # The index snapshot and the retention decision are one read-modify-write of
+    # ``runs/index.jsonl``, so they are taken under the cross-process index lock
+    # and no append can land between them.  The lock is released again before any
+    # removal below: an ``rmtree`` or a marker write can be slow, and holding the
+    # lock across it would block every index append for its duration.
+    with locking.index_lock(results.index_path(root_path)):
+        plan = _retention_plan(
+            results.read_index(root_path), root_path, keep=keep, purge=purge
+        )
+
+    return _apply_retention(plan, root_path, keep=keep)
 
 
-def _retain_locked(
-    root: str | Path | None,
+@dataclass(frozen=True, slots=True)
+class _RetentionPlan:
+    """The decision of one retention pass, taken while the index lock is held."""
+
+    keep: int
+    entries: tuple[results.IndexEntry, ...] = ()
+    to_purge: tuple[results.IndexEntry, ...] = ()
+    to_archive: tuple[results.IndexEntry, ...] = ()
+
+
+def _retention_plan(
+    entries: Sequence[results.IndexEntry],
+    root: Path | None,
     *,
     keep: int,
     purge: bool,
-    dry_run: bool,
-) -> RetentionResult:
-    """Plan and apply one retention pass; the caller holds the index lock."""
-    entries = results.read_index(root)
-    if not entries:
-        logger.debug(f"{root = }, {keep = }, {purge = }, no index entries")
-        return RetentionResult(keep=keep)
+) -> _RetentionPlan:
+    """Decide what one retention pass removes, without changing anything.
 
-    dropped = _prune_positions(entries, keep)
+    The decision reads the run directories to tell a purge candidate from an
+    already archived run, an interrupted one and a missing directory, but it
+    writes nothing: the caller takes it under the index lock and performs the
+    removals after releasing it.
+    """
+    entry_tuple = tuple(entries)
+    if not entry_tuple:
+        logger.debug(f"{root = }, {keep = }, {purge = }, no index entries")
+        return _RetentionPlan(keep=keep)
+
+    dropped = _prune_positions(entry_tuple, keep)
     if not dropped:
         logger.debug(f"{root = }, {keep = }, {purge = }, nothing to prune")
-        return RetentionResult(
-            keep=keep,
-            kept_runs=tuple(entry.run_id for entry in entries),
-            kept_entries=len(entries),
-        )
+        return _RetentionPlan(keep=keep, entries=entry_tuple)
 
-    root_path = Path(root) if root is not None else None
-    pruned_runs: list[str] = []
-    archived_runs: list[str] = []
-    dropped_lines: set[int] = set()
-
+    to_purge: list[results.IndexEntry] = []
+    to_archive: list[results.IndexEntry] = []
     for position in sorted(dropped):
-        entry = entries[position]
-        directory = workspace.run_dir(entry.run_id, root_path)
+        entry = entry_tuple[position]
+        directory = workspace.run_dir(entry.run_id, root)
 
         if directory.is_dir() and not workspace.is_complete(directory):
             logger.warning(
@@ -306,37 +337,115 @@ def _retain_locked(
             continue
 
         if purge:
-            if dry_run:
-                pruned_runs.append(entry.run_id)
-                dropped_lines.add(position)
-                logger.debug(f"api: would purge run {entry.run_id} at {directory}")
-                continue
-            try:
-                if directory.is_dir():
-                    shutil.rmtree(directory)
-                    pruned_runs.append(entry.run_id)
-            except OSError as exc:
-                logger.warning(
-                    "api: could not purge the run directory %s (%s)", directory, exc
+            # A missing directory is still a purge candidate: an earlier pass
+            # removed it but was interrupted before it dropped the index line, so
+            # the line is dropped now and the index stops naming a deleted run
+            # instead of reporting it as an orphan on the next drift check
+            # (ADR-0059).
+            if directory.is_dir():
+                logger.debug(
+                    f"api: run {entry.run_id} is a purge candidate at {directory}"
                 )
-                continue
-            dropped_lines.add(position)
-            logger.debug(f"api: purged run {entry.run_id} at {directory}")
+            else:
+                logger.debug(
+                    f"api: run {entry.run_id} is a completed purge at {directory}"
+                )
+            to_purge.append(entry)
             continue
 
         if workspace.is_archived(directory):
+            # An earlier archive pass wrote ``ARCHIVED`` and was then interrupted
+            # before it removed the workspace tree, so the leftover tree is
+            # retried here instead of the run being skipped as already archived.
+            if (directory / workspace.WORKSPACE_DIR_NAME).is_dir():
+                logger.debug(
+                    f"api: run {entry.run_id} is archived with a leftover "
+                    f"workspace at {directory}"
+                )
+                to_archive.append(entry)
+                continue
             logger.debug(f"api: run {entry.run_id} is already archived at {directory}")
             continue
         if not directory.is_dir():
             logger.debug(f"api: run {entry.run_id} has no directory at {directory}")
             continue
+        logger.debug(f"api: run {entry.run_id} is an archive candidate at {directory}")
+        to_archive.append(entry)
 
+    logger.debug(
+        f"{len(entry_tuple) = }, {len(dropped) = }, "
+        f"{len(to_purge) = }, {len(to_archive) = }"
+    )
+    return _RetentionPlan(
+        keep=keep,
+        entries=entry_tuple,
+        to_purge=tuple(to_purge),
+        to_archive=tuple(to_archive),
+    )
+
+
+def _reported_retention(plan: _RetentionPlan, *, keep: int) -> RetentionResult:
+    """Render ``plan`` as the result of a dry run, which changes nothing."""
+    pruned = tuple(entry.run_id for entry in plan.to_purge)
+    result = RetentionResult(
+        keep=keep,
+        kept_runs=tuple(entry.run_id for entry in plan.entries),
+        pruned_runs=pruned,
+        archived_runs=tuple(entry.run_id for entry in plan.to_archive),
+        kept_entries=len(plan.entries),
+        removed_entries=len(pruned),
+    )
+    logger.debug(
+        f"{result.kept_entries = }, {result.removed_entries = }, "
+        f"{len(result.pruned_runs) = }, {len(result.archived_runs) = }"
+    )
+    return result
+
+
+def _apply_retention(
+    plan: _RetentionPlan,
+    root: Path | None,
+    *,
+    keep: int,
+) -> RetentionResult:
+    """Carry out ``plan`` with no index lock held.
+
+    The marker writes, the workspace removals and their fsyncs run here, so a
+    slow removal never blocks an index append.  A purge rewrites the index only
+    after its directories are gone, and that rewrite re-reads the index under the
+    lock, so a line appended in the meantime survives and only the runs whose
+    directory was actually removed lose their lines.
+    """
+    pruned: list[str] = []
+    purged: set[str] = set()
+    archived: list[str] = []
+
+    for entry in plan.to_purge:
+        directory = workspace.run_dir(entry.run_id, root)
+        if directory.is_dir():
+            try:
+                shutil.rmtree(directory)
+            except OSError as exc:
+                logger.warning(
+                    "api: could not purge the run directory %s (%s)", directory, exc
+                )
+                continue
+            logger.debug(f"api: purged run {entry.run_id} at {directory}")
+        else:
+            # The directory is already gone: an earlier pass removed it and was
+            # interrupted before it dropped the index line, so only the line is
+            # dropped here.  The run counts as pruned either way, which keeps
+            # ``pruned_runs`` and ``removed_entries`` derived from one set.
+            logger.debug(
+                f"api: run {entry.run_id} has no directory at {directory}; "
+                "completing its purge"
+            )
+        pruned.append(entry.run_id)
+        purged.add(entry.run_id)
+
+    for entry in plan.to_archive:
+        directory = workspace.run_dir(entry.run_id, root)
         workspace_dir = directory / workspace.WORKSPACE_DIR_NAME
-        if dry_run:
-            archived_runs.append(entry.run_id)
-            logger.debug(f"api: would archive run {entry.run_id} at {directory}")
-            continue
-
         try:
             _write_marker(directory, workspace.ARCHIVED_MARKER_NAME)
         except OSError as exc:
@@ -353,28 +462,48 @@ def _retain_locked(
                     exc,
                 )
 
-        archived_runs.append(entry.run_id)
+        archived.append(entry.run_id)
         logger.debug(f"api: archived run {entry.run_id} at {directory}")
 
-    survivors = [
-        entry for position, entry in enumerate(entries) if position not in dropped_lines
-    ]
-    if dropped_lines and not dry_run:
-        _write_index(results.index_path(root), survivors)
+    if purged:
+        _drop_index_lines(root, purged)
 
+    kept_runs = tuple(
+        entry.run_id for entry in plan.entries if entry.run_id not in purged
+    )
+    # Both reported values come from the one removal sequence, so a run that was
+    # pruned but whose directory was already gone is counted exactly once.
+    removed = tuple(pruned)
     result = RetentionResult(
         keep=keep,
-        kept_runs=tuple(entry.run_id for entry in survivors),
-        pruned_runs=tuple(pruned_runs),
-        archived_runs=tuple(archived_runs),
-        kept_entries=len(survivors),
-        removed_entries=len(dropped_lines),
+        kept_runs=kept_runs,
+        pruned_runs=removed,
+        archived_runs=tuple(archived),
+        kept_entries=len(kept_runs),
+        removed_entries=len(removed),
     )
     logger.debug(
         f"{result.kept_entries = }, {result.removed_entries = }, "
         f"{len(result.pruned_runs) = }, {len(result.archived_runs) = }"
     )
     return result
+
+
+def _drop_index_lines(root: str | Path | None, run_ids: set[str]) -> None:
+    """Drop every index line naming a run in ``run_ids`` under one lock hold.
+
+    The index is re-read inside the lock, so a line appended by a concurrent
+    writer between the retention decision and this rewrite is preserved unless it
+    names a purged run.  ``_write_index`` is called lock-free because the lock is
+    already held here and ``index_lock`` is not re-entrant.
+    """
+    target = results.index_path(root)
+    with locking.index_lock(target):
+        entries = results.read_index(root)
+        survivors = [entry for entry in entries if entry.run_id not in run_ids]
+        _write_index(target, survivors)
+
+    logger.debug(f"{target = }, {len(run_ids) = }, {len(survivors) = }")
 
 
 #: Suffix of the transient backup directory created while a run is replaced.
@@ -445,7 +574,8 @@ def detect_drift(root: str | Path | None = None) -> ConsistencyResult:
 
     A leftover ``<run_id>.tmp`` staging directory is counted separately and is
     never drift: an interrupted run is never a result and never carries an index
-    line.
+    line.  The transient ``<index>.tmp`` sibling of an interrupted index rewrite
+    is ignored for the same reason.
     """
     root_path = Path(root) if root is not None else None
     entries = results.read_index(root_path)
@@ -455,8 +585,15 @@ def detect_drift(root: str | Path | None = None) -> ConsistencyResult:
     archived: list[str] = []
     staging: list[str] = []
     runs_directory = workspace.runs_dir(root_path)
+    index_sibling = _index_temp_name(results.index_path(root_path))
     if runs_directory.is_dir():
         for item in sorted(runs_directory.iterdir(), key=lambda path: path.name):
+            if item.name == index_sibling:
+                # The transient sibling a ``_write_index`` rewrite writes before
+                # it renames it into place is never a run directory and never
+                # drift (ADR-0059).
+                logger.debug(f"api: ignoring the transient index sibling {item}")
+                continue
             if not item.is_dir():
                 continue
             name = item.name
@@ -561,12 +698,16 @@ def check_consistency(
         logger.info("api: re-indexed run %s", run_id)
 
     if detected.orphan_entries or detected.duplicate_entries:
-        survivors = _surviving_entries(
-            results.read_index(root_path),
+        # The index is re-read, repaired and rewritten under a single lock hold:
+        # a concurrent ``append_index_entry`` (which appends under the same lock)
+        # either commits before the read, so its line survives, or after the
+        # write, so it is never dropped.  The previous read-then-rewrite sequence
+        # lost any line appended between the two.
+        _repair_index(
+            root_path,
             set(detected.orphan_entries),
             set(detected.duplicate_entries),
         )
-        _rewrite_index(results.index_path(root_path), survivors)
         for run_id in detected.orphan_entries:
             logger.warning("api: dropped orphan index line for run %s", run_id)
         for run_id in detected.duplicate_entries:
@@ -582,6 +723,28 @@ def check_consistency(
         archived_directories=detected.archived_directories,
         unrepairable_entries=tuple(unrepairable),
     )
+
+
+def _repair_index(
+    root: Path | None,
+    orphans: set[str],
+    duplicates: set[str],
+) -> None:
+    """Drop orphan and duplicate index lines under one lock hold.
+
+    The index is read, repaired and rewritten while
+    :func:`klea_eval.locking.index_lock` is held, so an append committed by a
+    concurrent writer between the read and the write can no longer be dropped.
+    The write goes through the lock-free :func:`_write_index` because the lock is
+    already held here and ``index_lock`` is not re-entrant.
+    """
+    target = results.index_path(root)
+    with locking.index_lock(target):
+        entries = results.read_index(root)
+        survivors = _surviving_entries(entries, orphans, duplicates)
+        _write_index(target, survivors)
+
+    logger.debug(f"{target = }, {len(survivors) = }")
 
 
 def _surviving_entries(
@@ -673,6 +836,16 @@ def _prune_positions(
     return frozenset(dropped)
 
 
+def _index_temp_name(target: Path) -> str:
+    """Return the name of the transient sibling a ``_write_index`` rewrite uses.
+
+    The sibling is written, fsynced and renamed into place while the index lock
+    is held, so one fixed name is enough; :func:`detect_drift` ignores that name
+    so a crash between the write and the rename is never reported as drift.
+    """
+    return f"{Path(target).name}.tmp"
+
+
 def _rewrite_index(target: Path, entries: Sequence[results.IndexEntry]) -> None:
     """Rewrite ``runs/index.jsonl`` atomically from ``entries``, in order.
 
@@ -697,7 +870,7 @@ def _write_index(target: Path, entries: Sequence[results.IndexEntry]) -> None:
         for entry in entries
     ]
     payload = "".join(f"{line}\n" for line in lines).encode()
-    temporary = target.with_name(f"{target.name}.tmp")
+    temporary = target.with_name(_index_temp_name(target))
 
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
