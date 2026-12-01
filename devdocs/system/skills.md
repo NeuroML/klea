@@ -29,7 +29,7 @@ imports nothing from `klea_agent`.
 | `frontmatter.py` | Reads the leading `---` block, parses it as YAML, and validates the result (including the `name`/directory agreement rule). | `parse_skill_frontmatter`, `validate_skill` |
 | `discovery.py` | Builds the search-path list, scans it for skill directories, records shadowed and invalid skills, and resolves a requested name. | `discover_skills`, `resolve_skill`, `default_skill_search_paths` |
 | `loading.py` | Reads a skill body and bounds it. | `load_skill` |
-| `rendering.py` | Renders the catalog text used by the Planner prompt and `/skills list`. | `render_skill_catalog` |
+| `rendering.py` | Renders the skill catalog block for the Planner prompt only; `/skills list` builds its own listing. | `render_skill_catalog` |
 | `state.py` | Session-state helpers over a discovery collection that is shaped like the agent's. | `remove_skill_items` |
 
 The spec constants live in `models.py` so both packages read one number:
@@ -56,11 +56,14 @@ the miss into an actionable error.
 
 ### `SkillBody`
 
-`load_skill(name, ...)` returns a `SkillBody`: the skill name, the body text
-with the frontmatter stripped, and the truncation state.  The body is kept to
-`DEFAULT_BODY_CHAR_LIMIT` characters; a longer body is cut at the limit and an
-`OMISSION_MARKER` is appended so the model can see that text was dropped.  A
-body of exactly the limit is kept whole and is not marked as truncated.
+`load_skill(name, ...)` returns a `SkillBody` with exactly four fields --
+`name`, `body`, `scope` and `path` (`utils_pkg/klea_utils/skills/models.py`):
+the skill name, the body text with the frontmatter stripped, its discovery
+scope, and the `SKILL.md` path.  There is no truncation field.  The body is
+kept to `DEFAULT_BODY_CHAR_LIMIT` characters; a longer body is cut at the limit
+and an `OMISSION_MARKER` is appended so the model can see that text was
+dropped, and the caller derives truncation from that trailing marker.  A body
+of exactly the limit is kept whole and carries no marker.
 
 ### `render_skill_catalog(skills, *, heading, intro)`
 
@@ -71,12 +74,17 @@ is omitted rather than rendered as a blank paragraph.  With no skills
 discovered the function returns an empty string, so callers can drop the
 section entirely instead of emitting an empty heading.
 
+The block feeds the Planner prompt only: `Planner._get_skill_catalog` fills the
+`{skills_block}` placeholder in `Planner_user.md`.  `/skills list` does not call
+it; the command builds its own listing from `_loaded_skill_names`
+(`agent_pkg/klea_agent/commands.py`).
+
 ### `remove_skill_items`
 
 Removes the skill-tagged items from a discovery collection and leaves the
 instruction items untouched.  It honours the explicit `is_skill` flag, tolerates
-a collection with no items, and returns the reduced collection -- the shared
-half of `/skills unload` and `/skills clear`.
+a collection with no items, and returns the number of items it removed as an
+`int` -- the shared half of `/skills unload` and `/skills clear`.
 
 ## Discovery to activation
 
