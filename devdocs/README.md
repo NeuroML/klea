@@ -126,6 +126,7 @@ the updated images alongside the source change.
 | `adr/0049-paper-search-tool.md` | ADR-0049: Paper search tool: peer-reviewed-first scholarly source pool with preprint gating |
 | `adr/0050-textual-tui.md` | ADR-0050: Terminal UI: a Textual client with a single active session |
 | `adr/0056-scientific-evidence-and-claim-verification.md` | ADR-0056: Scientific mode: retrieval-side evidence decision and claim verification |
+| `adr/0063-skills-loading-and-discovery.md` | ADR-0063: Skills loading and discovery: dual invocation, precedence-ordered search paths, bodies as session state |
 | `system/c4-component-rag.md` | C4 model Level 3: RAG component diagram (auto-generated Mermaid core + elk augmentation) |
 | `system/c4-component-agent.md` | C4 model Level 3: Agent component diagram (graph nodes + supporting components, auto-generated Mermaid core + elk augmentation) |
 | `system/c4-deployment.md` | C4 model Deployment: build-time vs local vs container platform (Docker with HuggingFace Spaces node) |

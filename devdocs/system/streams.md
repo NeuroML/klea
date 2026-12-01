@@ -252,8 +252,9 @@ additive retry keys and no new event type: `kind: "evaluator_retry"`,
 still rides `evaluations[step]["reason"]`.  These keys are additive, so no
 web/TUI change is needed: the shared reducer (`ui/stream_events.py:88-107`)
 sums only its fixed numeric key set, and `format_details`
-(`ui/inspect_format.py:118-142`) renders arbitrary keys except
-`retry_count`/`max_retries`.
+(`ui/inspect_format.py`) `format_details` renders arbitrary keys except the
+not-displayed ones listed below (`retry_count`, `max_retries`, a tool round's
+`running_calls` records and the nested `details` key).
 
 Some `details` keys are evaluation/harness-only: `retry_count` and
 `max_retries` ride the `inspect`, `state` and `tool` payloads for the harness

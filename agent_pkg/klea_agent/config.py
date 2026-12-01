@@ -16,6 +16,7 @@ from typing import Any
 
 from klea_utils.mcp.access import AccessLevel, ToolAccessOverride
 from klea_utils.mcp.server.config import BundledToolsConfig
+from klea_utils.skills.models import DEFAULT_BODY_CHAR_LIMIT, DEFAULT_MAX_LOADED
 from pydantic import BaseModel, Field
 
 
@@ -55,6 +56,21 @@ class MemoryConfig(BaseModel):
     )
 
 
+class SkillsConfig(BaseModel):
+    """Skill loading settings (ADR caps)."""
+
+    #: Maximum number of skill bodies loaded concurrently.
+    max_loaded: int = Field(
+        default=DEFAULT_MAX_LOADED,
+        description="Maximum number of skills loaded concurrently",
+    )
+    #: Character budget for a single skill body injected into the session.
+    body_char_limit: int = Field(
+        default=DEFAULT_BODY_CHAR_LIMIT,
+        description="Max characters per skill body",
+    )
+
+
 class GeneralConfig(BaseModel):
     """General, domain-agnostic application settings (agent)."""
 
@@ -71,6 +87,8 @@ class GeneralConfig(BaseModel):
     commands: CommandsConfig = Field(default_factory=CommandsConfig)
     #: Conversation-memory settings (summarisation).
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
+    #: Skill loading settings (ADR caps).
+    skills: SkillsConfig = Field(default_factory=SkillsConfig)
     #: Tool invocation access level (ADR-0037).  ``read_only`` hides and
     #: rejects mutating tools; per-request payloads may override it.
     access_level: AccessLevel = Field(
