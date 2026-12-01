@@ -30,9 +30,12 @@ supplies, is rejected up front.  Nothing is retried here (the run manager owns
 retries).  The credentials are pushed before the overrides and are never rolled
 back, since no inverse route exists.  A failed override or a failed final
 verification restores every already overridden role to the model its snapshot
-recorded, in reverse order, before the original error is re-raised unchanged;
-only an overridden role whose snapshot recorded no model is logged and left in
-place.
+recorded, in reverse order, before the original error is re-raised unchanged.  A
+role whose snapshot recorded no model is rejected up front, because it could not
+be restored at all.  A role that a failed run could not restore even after its
+retries is recorded in ``pending-overrides.jsonl`` under the workspace root and
+retried before the next run of the same chat applies its own overrides, so a
+failed run never leaves a permanent pin behind.
 
 API keys are read from the environment only, through the SDK-convention
 helper of :mod:`klea_utils.llm`, and are pushed once per provider.  The secret
@@ -49,7 +52,8 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
@@ -59,6 +63,15 @@ __all__ = ["ModelOverrideError", "apply_run_models", "check_override_roles"]
 
 #: Largest slice of a backend error detail echoed in an exception message.
 _DETAIL_LIMIT = 500
+
+#: Number of attempts one overridden role gets to be restored to its snapshot
+#: model before the pin is reported as stale.
+_RESTORE_ATTEMPTS = 2
+
+#: File, below the workspace root, that records the override restores a failed
+#: run could not apply, so the next run of the same chat retries them instead of
+#: leaving a permanent pin behind.
+_PENDING_RESTORES_FILE_NAME = "pending-overrides.jsonl"
 
 
 class ModelOverrideError(Exception):
@@ -131,8 +144,17 @@ def apply_run_models(
         session = httpx.Client(timeout=limit)
 
     try:
+        # A pin left by an earlier failed run of this chat is undone first, so
+        # this run starts from the configuration its own snapshot records rather
+        # than from the model a previous run could not restore.
+        _retry_pending_restores(session, base, user, chat, limit, owns_client)
         before = _read_active_models(session, base, user, chat, limit, owns_client)
         _require_roles(requested, before)
+        # Every override is rolled back to the model its snapshot recorded, so a
+        # role whose snapshot names no model cannot be restored: pinning it would
+        # leave the chat on this run's model for every later run.  Such a role is
+        # rejected here, while nothing has been written yet.
+        _require_snapshot_models(requested, before)
 
         secrets = _provider_secrets(requested, environment)
         _require_secrets(requested, before, secrets)
@@ -153,9 +175,17 @@ def apply_run_models(
             )
             _require_credentials(resolved, requested)
         except Exception:
-            _restore_overrides(
+            stale = _restore_overrides(
                 session, base, user, chat, overridden, limit, owns_client
             )
+            if stale:
+                _record_pending_restores(base, user, chat, stale)
+                logger.error(
+                    "run_config: the run failed and role(s) %s could not be "
+                    "restored; they are recorded as pending restores and retried "
+                    "before the next run of this chat",
+                    ", ".join(sorted(role for role, _model in stale)),
+                )
             raise
     finally:
         if owns_client and session is not None:
@@ -357,6 +387,28 @@ def _require_roles(requested: Mapping[str, str], active: Mapping[str, Any]) -> N
     )
 
 
+def _require_snapshot_models(
+    requested: Mapping[str, str], active: Mapping[str, Any]
+) -> None:
+    """Reject a role whose snapshot names no model, before anything is pushed.
+
+    Every override is rolled back to the model the snapshot recorded, so a role
+    whose snapshot names no model has no previous value to restore: pinning it
+    would leave the chat on the run's model for every later run.  Such a role is
+    rejected here, while nothing has been written yet, so the failed run leaves
+    no permanent pin behind.
+    """
+    unknown = [role for role in requested if not _snapshot_model(active, role)]
+    if not unknown:
+        return
+
+    raise ModelOverrideError(
+        f"role '{unknown[0]}' has no resolved model in the active map, so its "
+        "override could not be rolled back",
+        role=unknown[0],
+    )
+
+
 def _provider_secrets(
     requested: Mapping[str, str], environment: Mapping[str, str]
 ) -> dict[str, str]:
@@ -535,28 +587,303 @@ def _restore_overrides(
     overridden: list[tuple[str, str]],
     timeout: float,
     owner: bool,
-) -> None:
+) -> list[tuple[str, str]]:
     """Restore every overridden role to its snapshot model, in reverse order.
 
-    Best effort: a role whose snapshot recorded no model is logged and left
-    alone, and a failed restore is logged rather than raised, so the caller can
-    re-raise the original failure unchanged.
+    Best effort, but never silent: a restore is retried up to
+    :data:`_RESTORE_ATTEMPTS` times, because a pin that outlives the run changes
+    the model of every later run of the same chat.  A role the injected client
+    still cannot restore gets one final, forced restore through a client created
+    here and confirmed against a fresh read of the active map, so a caller-owned
+    session that has been closed or misconfigured cannot keep the pin alive.
+    The roles that remain pinned are returned together with the model they must
+    be restored to, so the caller can record them for a later run instead of
+    leaving the pin in place.  The original failure is never replaced: this
+    helper returns, it does not raise.
     """
+    stale: list[tuple[str, str]] = []
     for role, model in reversed(overridden):
         if not model:
             logger.warning(
                 "run_config: cannot restore role '%s'; the snapshot recorded no model",
                 role,
             )
+            stale.append((role, model))
+            continue
+
+        last_error: ModelOverrideError | None = None
+        for _ in range(_RESTORE_ATTEMPTS):
+            try:
+                _set_override(client, base, user, chat, role, model, timeout, owner)
+            except ModelOverrideError as exc:
+                last_error = exc
+                logger.warning(
+                    "run_config: could not restore role '%s' to %s (%s)",
+                    role,
+                    model,
+                    exc,
+                )
+                continue
+            logger.debug("run_config: restored role '%s' to %s", role, model)
+            break
+        else:
+            if _force_restore(base, user, chat, role, model, timeout):
+                logger.info(
+                    "run_config: restored role '%s' to %s with a forced restore",
+                    role,
+                    model,
+                )
+                continue
+            logger.error(
+                "run_config: role '%s' is still pinned to its override after %d "
+                "restore attempts and a forced restore; its previous model was %s (%s)",
+                role,
+                _RESTORE_ATTEMPTS,
+                model,
+                last_error,
+            )
+            stale.append((role, model))
+
+    return stale
+
+
+def _force_restore(
+    base: str, user: str, chat: str, role: str, model: str, timeout: float
+) -> bool:
+    """Restore ``role`` through a fresh client and confirm it took effect.
+
+    The injected client has already failed, so this final attempt uses a client
+    created (and closed) here: a session its owner closed or misconfigured must
+    not be able to keep the pin alive.  The active map is re-read afterwards, so
+    the restore is only reported as successful once ``role`` resolves to
+    ``model`` again.
+    """
+    try:
+        import httpx
+    except ImportError as exc:
+        logger.warning("run_config: cannot force a restore without httpx (%s)", exc)
+        return False
+
+    try:
+        with httpx.Client(timeout=timeout) as session:
+            _set_override(session, base, user, chat, role, model, timeout, True)
+            active = _read_active_models(session, base, user, chat, timeout, True)
+    except (ModelOverrideError, OSError) as exc:
+        logger.warning(
+            "run_config: the forced restore of role '%s' failed (%s)", role, exc
+        )
+        return False
+
+    current = _snapshot_model(active, role)
+    if current != model:
+        logger.warning(
+            "run_config: role '%s' resolves to %s after a forced restore, not to %s",
+            role,
+            current or "no model",
+            model,
+        )
+        return False
+
+    logger.debug(
+        "run_config: the forced restore of role '%s' to %s took effect", role, model
+    )
+    return True
+
+
+def _pending_restores_path() -> Path:
+    """Return the file that records the restores a failed run could not apply.
+
+    It sits at the workspace root rather than inside a run, because the pin
+    belongs to the chat and outlives the run that failed to undo it.
+    """
+    from klea_eval import workspace
+
+    path = workspace.workspace_root() / _PENDING_RESTORES_FILE_NAME
+    logger.debug(f"{path = }")
+    return path
+
+
+def _record_pending_restores(
+    base: str, user: str, chat: str, restores: Sequence[tuple[str, str]]
+) -> None:
+    """Append ``restores`` to the pending-restore file, one JSON line each.
+
+    Best effort: a ledger that cannot be written is logged and never replaces the
+    original failure, which the caller re-raises unchanged.  A role whose
+    previous model is unknown has nothing to restore, so it is not recorded.
+    """
+    lines = [
+        json.dumps(
+            {
+                "base_url": base,
+                "user_id": user,
+                "chat_id": chat,
+                "role": role,
+                "model": model,
+            },
+            sort_keys=True,
+            ensure_ascii=True,
+        )
+        for role, model in restores
+        if model
+    ]
+    if not lines:
+        return
+
+    target = _pending_restores_path()
+    payload = "".join(f"{line}\n" for line in lines).encode()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            os.write(descriptor, payload)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    except OSError as exc:
+        logger.warning("run_config: could not record the pending restores (%s)", exc)
+        return
+
+    logger.debug("run_config: recorded %d pending restore(s)", len(lines))
+
+
+def _read_pending_restores() -> list[dict[str, str]]:
+    """Return the recorded pending restores, skipping any damaged line.
+
+    A missing ledger is normal and yields an empty list; an unreadable one is
+    logged, because a lost restore can only be retried while it is recorded.
+    """
+    target = _pending_restores_path()
+    try:
+        text = target.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    except OSError as exc:
+        logger.warning("run_config: could not read the pending restores (%s)", exc)
+        return []
+
+    required = {"base_url", "user_id", "chat_id", "role", "model"}
+    entries: list[dict[str, str]] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped:
             continue
         try:
-            _set_override(client, base, user, chat, role, model, timeout, owner)
+            data = json.loads(stripped)
+        except ValueError:
+            logger.warning(
+                "run_config: skipping unparsable pending restore line %d", number
+            )
+            continue
+        if not isinstance(data, Mapping):
+            logger.warning(
+                "run_config: skipping non-object pending restore line %d", number
+            )
+            continue
+        entry = {
+            str(key): value for key, value in data.items() if isinstance(value, str)
+        }
+        if not required <= set(entry):
+            logger.warning(
+                "run_config: skipping incomplete pending restore line %d", number
+            )
+            continue
+        entries.append(entry)
+
+    logger.debug("run_config: read %d pending restore(s)", len(entries))
+    return entries
+
+
+def _write_pending_restores(entries: Sequence[Mapping[str, str]]) -> None:
+    """Rewrite the pending-restore file from ``entries``, or remove it if empty.
+
+    The survivors are written to a fsynced sibling that is moved into place, so
+    a crash never leaves a half-written ledger that a later run would misread.
+    """
+    target = _pending_restores_path()
+    try:
+        if not entries:
+            target.unlink(missing_ok=True)
+            logger.debug("run_config: cleared the pending restores")
+            return
+
+        payload = "".join(
+            f"{json.dumps(dict(entry), sort_keys=True, ensure_ascii=True)}\n"
+            for entry in entries
+        ).encode()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f"{target.name}.tmp")
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        try:
+            os.write(descriptor, payload)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+        os.replace(temporary, target)
+    except OSError as exc:
+        logger.warning("run_config: could not rewrite the pending restores (%s)", exc)
+        return
+
+    logger.debug("run_config: kept %d pending restore(s)", len(entries))
+
+
+def _retry_pending_restores(
+    client: Any, base: str, user: str, chat: str, timeout: float, owner: bool
+) -> None:
+    """Retry the restores a failed run recorded for ``chat``, then drop them.
+
+    Called before a run applies its own overrides, so a pin left by an earlier
+    failed run is undone first and the chat starts from the configuration its
+    snapshot records.  Entries of another chat or another backend are left alone,
+    and an entry that still cannot be restored stays recorded for the next run,
+    so a pin is retried rather than made permanent.
+    """
+    entries = _read_pending_restores()
+    if not entries:
+        return
+
+    remaining: list[dict[str, str]] = []
+    restored = 0
+    for entry in entries:
+        if (
+            entry["base_url"] != base
+            or entry["user_id"] != user
+            or entry["chat_id"] != chat
+        ):
+            remaining.append(entry)
+            continue
+        try:
+            _set_override(
+                client,
+                base,
+                user,
+                chat,
+                entry["role"],
+                entry["model"],
+                timeout,
+                owner,
+            )
         except ModelOverrideError as exc:
             logger.warning(
-                "run_config: could not restore role '%s' to %s (%s)", role, model, exc
+                "run_config: could not restore role '%s' to %s (%s)",
+                entry["role"],
+                entry["model"],
+                exc,
             )
-        else:
-            logger.debug("run_config: restored role '%s' to %s", role, model)
+            remaining.append(entry)
+            continue
+        restored += 1
+        logger.debug(
+            "run_config: retried the restore of role '%s' to %s",
+            entry["role"],
+            entry["model"],
+        )
+
+    if restored:
+        _write_pending_restores(remaining)
+    logger.debug(
+        "run_config: retried %d pending restore(s), %d left", restored, len(remaining)
+    )
 
 
 def _role_models(active: Mapping[str, Any]) -> dict[str, str]:
