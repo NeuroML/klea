@@ -46,7 +46,7 @@ Chosen option: "(C) Both paths over one shared lazy body loader", because parity
 
 Sub-decisions:
 
-* A dedicated activation tool is chosen over plain file reads. A file read would need the model to know the absolute path, would bypass name resolution and precedence, and would produce an untagged item that the instruction-file drop set could mistake for project context. The tool carries the name-to-path resolution and the trust check.
+* A dedicated activation tool is chosen over plain file reads. A file read would need the model to know the absolute path, would bypass name resolution and precedence, and would produce an untagged item that the instruction-file drop set could mistake for project context. The tool carries the name-to-path resolution, and it is where the (deferred) trust check will land.
 * The body is held as session state, not re-read per turn, because the body is the loaded instruction and re-reading would change it under a running plan; re-reading also costs a file read per turn and breaks the cache (ADR-0028).
 * The catalog is always on when at least one skill exists, because the model cannot ask for a catalog it does not know exists; the sub-decision that matters is its size, which the metadata tier bounds (see Caps).
 
@@ -76,7 +76,7 @@ Searched in this order; the first match for a name wins, and the source is recor
 
 The convention is project overrides user overrides system: a project skill whose name shadows a user or system skill wins, and the shadowed entries are reported by `/skills list` rather than silently hidden. This reverses the backlog's assumption that skills are "task-scoped, user-level artifacts, not project-specific" (`backlog.md` lines 421-429): project scope is added as the highest-precedence scope, not as a replacement, and the user-level scope the backlog described remains.
 
-Trust gating. The project scope is trusted as ordinary project content, like `AGENTS.md`. System and package scopes are not: a rogue package can drop files under a trusted package's name (agentskills/agentskills#656, section 4). For those scopes activation is read-only inspection first (list the skill's files, report bundled scripts and binaries versus static Markdown), then an explicit user confirmation, and the trust is session-scoped unless persisted. Vendors are encouraged to bundle static documentation only and to rely on host binaries in standard locations.
+Trust gating. **Deferred -- not implemented in this pass.** The project scope is trusted as ordinary project content, like `AGENTS.md`. System and package scopes are not: a rogue package can drop files under a trusted package's name (agentskills/agentskills#656, section 4). For those scopes activation is planned to be read-only inspection first (list the skill's files, report bundled scripts and binaries versus static Markdown), then an explicit user confirmation, with the trust session-scoped unless persisted; until that flow lands every scope is used as-is. Vendors are encouraged to bundle static documentation only and to rely on host binaries in standard locations.
 
 Deferred from issue 656: package-scoped lazy discovery as a distinct flow (the paths and the `AGENT_SKILLS_PATH` override are adopted, the trigger is not), directory-defined namespacing (`<package>.<subcomponent>:<skill>`), and the `discover_package_skills` meta-skill. Issue 656 is an open proposal, so none of these is fixed enough to build against; the search-path set is adopted because it degrades gracefully if the proposal changes.
 
@@ -88,13 +88,13 @@ The answer composer sees the loaded bodies through the existing `discovery` vari
 
 ### Body as session state
 
-An activated body becomes one `DiscoveryItem` whose `source` is the skill name and whose `content` is the body, held in `discovery_persistent` (the session-scoped `Discovery` rendered at `agent_pkg/klea_agent/nodes/planner.py:291` and `agent_pkg/klea_agent/nodes/answer_from_results.py:140`). Skill-sourced items are tagged as such so that:
+An activated body becomes one `DiscoveryItem` whose `source` is the skill name and whose `content` is the body, held in `discovery_persistent` (the session-scoped `Discovery`, rendered into the Planner prompt in `agent_pkg/klea_agent/nodes/planner.py` and into the answer prompt in `agent_pkg/klea_agent/nodes/answer_from_results.py`). Skill-sourced items are tagged as such so that:
 
 * the instruction-file refresh (`refresh_project_files` and the drop set limited to `PROJECT_INSTRUCTION_FILES`) never evicts a skill, matching the backlog's requirement (`backlog.md` lines 418-420);
-* `/cwd` reconciles only the root instruction item and leaves loaded skills in place (the same requirement, lines 430-432), which the existing `/cwd` handler already does when the drop set is limited to the instruction files (`agent_pkg/klea_agent/commands.py:337-342`);
+* `/cwd` reconciles only the root instruction item and leaves loaded skills in place (the same requirement, lines 430-432), which the existing `/cwd` handler already does when the drop set is limited to the instruction files (`agent_pkg/klea_agent/commands.py`, the `/cwd` handler);
 * `/skills unload` and `/skills clear` can remove exactly the skill-sourced items.
 
-No new state field is added: `discovery_persistent` is already preserved across turns by the init graph (`agent_pkg/klea_agent/nodes/init_graph.py:150`), so a loaded skill survives a normal turn without new plumbing.
+No new state field is added: `discovery_persistent` is already preserved across turns by the init graph (`agent_pkg/klea_agent/nodes/init_graph.py`), so a loaded skill survives a normal turn without new plumbing.
 
 ### The /skills command contract
 
@@ -110,8 +110,8 @@ Under ADR-0047 and the catalogue contract in `system/session-commands.md`:
 
 * Activation is a tool call, so it is classified under ADR-0037 from its annotations: `read_only` and not destructive, so it is available in both `read_only` and `full`; a server that does not annotate fails closed, and an operator can pin the classification with `general.tool_access`.
 * Disclosure and dispatch both apply the access filter (`filter_tools_info`, `check_server_enabled`), as described in `system/mcp-permissions.md` (lines 261-287).
-* The skill directory is a path the call touches, so the pre-dispatch path gate applies: a skill under a package path outside the project root produces a path request like any other read, and an unapproved path yields the synthetic error result.
-* `/skills` itself is user-invoked and not model-gated; its own file reads go through the same boundary helpers, and `load` from an untrusted system scope requires the trust confirmation described above.
+* **Deferred -- not implemented in this pass.** The skill directory is a path the call touches, so the pre-dispatch path gate is meant to apply: a skill under a package path outside the project root would produce a path request like any other read, and an unapproved path would yield the synthetic error result. Dispatch does not currently raise that path request for a skill path.
+* `/skills` itself is user-invoked and not model-gated; its own file reads go through the same boundary helpers, and `load` from an untrusted system scope is intended to require the trust confirmation described above (also deferred; see the trust-gating note).
 
 ### Caps
 
@@ -126,7 +126,7 @@ Under ADR-0047 and the catalogue contract in `system/session-commands.md`:
 * Good, because the loaded body reuses `discovery_persistent`, so it survives a turn reset and a `/cwd` change with no new state.
 * Good, because the catalog is omitted when empty and lives in the user prompt, so installations without skills pay nothing and discovery changes do not break the cache.
 * Bad, because an always-on catalog spends prompt tokens proportional to the installed skill count, on every Planner call, even when no skill is relevant.
-* Bad, because the trust confirmation adds friction to every system- or package-scope load until it is persisted.
+* Bad, because the trust confirmation will add friction to every system- or package-scope load until it is persisted, once that (currently deferred) flow lands.
 * Bad, because project-over-user precedence contradicts the backlog's user-level framing and needs the backlog note amended.
 * Neutral, because the specification is young and the search-path set may move; the precedence list is deliberately data-driven (a configured list) rather than hard-coded per path.
 

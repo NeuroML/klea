@@ -412,12 +412,14 @@ Last updated: 2026-11-03.
   command over one shared body loader), the skill format and the
   precedence-ordered discovery paths, the body held as session state in
   `discovery_persistent`, and the permission and access-level gating are all
-  in place.  `utils_pkg/klea_utils/skills/` is framework-agnostic -- it does
+  in place for the tool-access classification, while trust gating for the
+  env, user and system scopes and the pre-dispatch path gate are deferred
+  follow-ups (ADR-0063).  `utils_pkg/klea_utils/skills/` is framework-agnostic -- it does
   not import the agent package -- so the same discovery, loading and state
   primitives are reusable by any other klea-utils-based agent.  Tracked in
   https://github.com/NeuroML/klea/issues/51.  The notes below stay open
-  (concurrent-load cap, canonical location, package format, UI surface, a
-  non-interactive `--skill` preload flag, package namespaces).
+  (canonical location, package format, UI surface, a non-interactive
+  `--skill` preload flag, unvalidated `allowed-tools`, package namespaces).
   - `/skills` lists available skills from their metadata only (the
     `name`/`description` frontmatter of each skill), without loading bodies.
   - The user loads a skill; its body is read on demand at activation rather
@@ -445,14 +447,17 @@ Last updated: 2026-11-03.
   - `/cwd`: loaded skills are user session state and survive a working-
     directory change.  `/cwd` reconciles only the root instruction item
     (`AGENTS.md`/`CLAUDE.md`); it must not drop loaded skill items.
-  - Open question -- one skill at a time or several at once?  Neither
+  - One skill at a time or several at once?  Neither
     https://agentskills.io/home nor
-    https://github.com/agentskills/agentskills/issues/589 settles it.
-    Current lean: allow several loaded skills, stacked as separate
-    `DiscoveryItem`s, with `/skills unload <name>` / `/skills clear`; cap
-    the concurrent number and bound each body, since resident bodies enter
-    the Planner and answer prompts and `Discovery` has no size budget.
-    Revisit as the standard settles.
+    https://github.com/agentskills/agentskills/issues/589 settles it, but
+    several loaded skills, stacked as separate `DiscoveryItems`, is the
+    settled shape (`/skills unload <name>` / `/skills clear`).  The
+    concurrent-load cap is enforced (`DEFAULT_MAX_LOADED` = 3,
+    `agent_pkg/klea_agent/klea_agent.py:229-272`,
+    `agent_pkg/klea_agent/skill_tool.py:248-253`) and each body is bounded,
+    since resident bodies enter the Planner and answer prompts and
+    `Discovery` has no size budget.  Only the possibility that the standard
+    changes stays open.
   - Non-interactive `--skill` flag: deferred during the extraction of the
     primitives into `klea_utils.skills`, so a headless or scripted run can
     preload skills without the interactive `/skills` command.
@@ -462,6 +467,10 @@ Last updated: 2026-11-03.
   - Skill package namespaces: deferred with the package-format note, so
     skills can be shipped and named by package without colliding with the
     user-level and system-level ones.
+  - `allowed-tools`: the frontmatter field is parsed and validated
+    (`utils_pkg/klea_utils/skills/frontmatter.py:159-166`, carried on
+    `SkillMetadata.allowed_tools`) but never consumed by dispatch or the tool
+    filter -- deferred work.
 
 ## Streaming / tool UX
 
