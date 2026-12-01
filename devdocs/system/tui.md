@@ -376,6 +376,12 @@ The review, input and permission asks share one visual grammar, so a long ask
 stays readable while the transcript keeps scrolling beneath it and the panel
 does not change height under the reader (ADR-0046, ADR-0007).
 
+Inside a panel only the prompt text scrolls.  The permission and state-editor
+asks put it in a `VerticalScroll(classes="hitl-text")` that takes the bounded
+height, and pin their Submit/Cancel or Save/Cancel row in a
+`Vertical(classes="hitl-footer")` beneath it, so a long ask never pushes its
+answer controls out of view.
+
 The permission ask groups its paths by plan step.  `_step_static(line,
 coverage)` renders one bold `Step N: summary` heading on the same markup-free
 Rich `Text` as the muted notes below it, and `_wrap_heading` collapses the

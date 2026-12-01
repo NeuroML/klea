@@ -69,14 +69,15 @@ class HitlDecision:
     cancel: bool = False
 
 
-class HitlDecisionPanel(VerticalScroll):
+class HitlDecisionPanel(Vertical):
     """Base for the inline HITL panels.
 
     A panel owns its form and posts :class:`Decided` when the user answers; the
     app removes it and resumes the run.  It is a sibling of the transcript (not
     a modal), so the chat stays scrollable while the ask is open.  It is
-    bounded (``max-height``) and scrolls internally so a long plan/digest does
-    not push the transcript off screen.
+    bounded (``max-height``); only the prompt text scrolls, inside the inner
+    ``.hitl-text`` region, while the answer controls stay pinned in the
+    ``.hitl-footer`` row so a long plan/digest cannot hide them.
     """
 
     BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "cancel", "Cancel")]
@@ -155,6 +156,13 @@ class HitlDecisionPanel(VerticalScroll):
         height: auto;
         margin-top: 1;
     }
+    HitlDecisionPanel .hitl-text {
+        height: auto;
+        max-height: 1fr;
+    }
+    HitlDecisionPanel .hitl-footer {
+        height: auto;
+    }
     """
 
     class Decided(Message):
@@ -191,15 +199,26 @@ class HitlPanel(HitlDecisionPanel):
         self._questions: list[dict[str, Any]] = []
 
     def compose(self) -> ComposeResult:
-        """Compose the review or input form."""
+        """Compose the review or input form.
+
+        Only the prompt text lives in the scrolling ``.hitl-text`` region; the
+        answer fields and the action buttons are composed into the pinned
+        ``.hitl-footer`` row so a long plan/digest cannot push them off screen.
+        """
         kind = self.ask.get("kind", "input")
-        yield SelectableStatic(
-            "Plan review" if kind == "review" else "User input", id="hitl-title"
-        )
-        if kind == "review":
-            yield from self._compose_review()
-        else:
-            yield from self._compose_input()
+        with VerticalScroll(id="hitl-text", classes="hitl-text"):
+            yield SelectableStatic(
+                "Plan review" if kind == "review" else "User input", id="hitl-title"
+            )
+            if kind == "review":
+                yield from self._compose_review_text()
+            else:
+                yield from self._compose_input_text()
+        with Vertical(classes="hitl-footer"):
+            if kind == "review":
+                yield from self._compose_review_controls()
+            else:
+                yield from self._compose_input_controls()
 
     def _compose_sections(self) -> ComposeResult:
         """Compose optional ask sections (a review's plan/progress content).
@@ -246,8 +265,8 @@ class HitlPanel(HitlDecisionPanel):
                     markup=False,
                 )
 
-    def _compose_review(self) -> ComposeResult:
-        """Compose the review form (headline, sections, feedback, buttons).
+    def _compose_review_text(self) -> ComposeResult:
+        """Compose the review's prompt text (headline, question, sections).
 
         The payload's ``headline`` and ``sections`` adapt to the review's
         position (a plan approval or a progress checkpoint; ADR-0051); both
@@ -260,6 +279,9 @@ class HitlPanel(HitlDecisionPanel):
         if question:
             yield SelectableStatic(str(question), id="hitl-question", markup=False)
         yield from self._compose_sections()
+
+    def _compose_review_controls(self) -> ComposeResult:
+        """Compose the review's feedback field and action buttons."""
         yield QueryTextArea(
             id="hitl-feedback",
             submit_on_enter=False,
@@ -275,8 +297,8 @@ class HitlPanel(HitlDecisionPanel):
                 "Cancel", id="hitl-cancel", variant="default", compact=True
             )
 
-    def _compose_input(self) -> ComposeResult:
-        """Compose the input form (plan history, questions, buttons)."""
+    def _compose_input_text(self) -> ComposeResult:
+        """Compose the input ask's prompt text (sections and questions)."""
         yield from self._compose_sections()
         questions = self.ask.get("questions")
         if not isinstance(questions, list) or not questions:
@@ -284,11 +306,15 @@ class HitlPanel(HitlDecisionPanel):
             questions = [{"question": fallback}]
         self._questions = [q for q in questions if isinstance(q, dict)]
         for index, question in enumerate(self._questions):
-            # Separate consecutive question + input sets with a rule, mirroring
-            # the permission panel; the first set needs no divider above it.
+            # Separate consecutive question sets with a rule, mirroring the
+            # permission panel; the first set needs no divider above it.
             if index:
                 yield Rule(classes="hitl-question-divider")
             yield SelectableStatic(str(question.get("question", "")))
+
+    def _compose_input_controls(self) -> ComposeResult:
+        """Compose the input ask's answer fields and action buttons."""
+        for index in range(len(self._questions)):
             yield Input(id=f"hitl-answer-{index}")
         with Horizontal(classes="actions"):
             yield action_button(
@@ -780,60 +806,65 @@ class PermissionPanel(HitlDecisionPanel):
 
     def compose(self) -> ComposeResult:
         """Compose one heading per plan step, then that step's requests."""
-        yield SelectableStatic("Permission required", id="perm-title")
-        question = self.ask.get("question")
-        if question:
-            yield SelectableStatic(str(question), id="perm-question")
-        requests = self._requests()
-        # Display-only plan-step context: the work each requested path serves.
-        # ``markup=False`` so the model-authored summary is never parsed as Rich
-        # markup; absent context renders nothing.  Per-request step context is
-        # grouped into the blocks below, so these heading lines are kept only
-        # for a legacy payload whose step context sits on the ask alone.
-        if not any(
-            self._request_steps(request)
-            for request in requests
-            if isinstance(request, Mapping)
-        ):
-            for step_line in self._step_lines(self.ask):
-                yield self._step_static(step_line)
-        shown = False
-        for heading, group in self._groups(requests):
-            if heading:
-                yield self._step_static(heading, self._group_coverage(group))
-                also_serves = self._group_also(group)
-                if also_serves:
-                    yield SelectableStatic(
-                        also_serves, classes="hitl-hint", markup=False
-                    )
-            for index, request, _ in group:
-                if shown:
-                    yield Rule()
-                shown = True
-                with Vertical(classes="perm-request"):
-                    yield SelectableStatic(
-                        f"{index}. {self._title(request)}", markup=False
-                    )
-                    scope = _permission_scope(request)
-                    if scope:
-                        yield SelectableStatic(scope, classes="hitl-hint", markup=False)
-                    hint = self._hint_renderable(request)
-                    if hint:
-                        yield SelectableStatic(hint, classes="hitl-hint", markup=False)
-                    coverage = self._coverage(request)
-                    if coverage:
+        with VerticalScroll(id="perm-text", classes="hitl-text"):
+            yield SelectableStatic("Permission required", id="perm-title")
+            question = self.ask.get("question")
+            if question:
+                yield SelectableStatic(str(question), id="perm-question")
+            requests = self._requests()
+            # Display-only plan-step context: the work each requested path serves.
+            # ``markup=False`` so the model-authored summary is never parsed as Rich
+            # markup; absent context renders nothing.  Per-request step context is
+            # grouped into the blocks below, so these heading lines are kept only
+            # for a legacy payload whose step context sits on the ask alone.
+            if not any(
+                self._request_steps(request)
+                for request in requests
+                if isinstance(request, Mapping)
+            ):
+                for step_line in self._step_lines(self.ask):
+                    yield self._step_static(step_line)
+            shown = False
+            for heading, group in self._groups(requests):
+                if heading:
+                    yield self._step_static(heading, self._group_coverage(group))
+                    also_serves = self._group_also(group)
+                    if also_serves:
                         yield SelectableStatic(
-                            coverage, classes="hitl-hint", markup=False
+                            also_serves, classes="hitl-hint", markup=False
                         )
-                    radio_index = index - 1
-                    with RadioSet(id=f"perm-{radio_index}"):
-                        for option in self._options(request):
-                            yield RadioButton(
-                                _PERMISSION_OPTION_LABELS[option],
-                                id=f"perm-{radio_index}-{option}",
-                                value=option == "deny",
+                for index, request, _ in group:
+                    if shown:
+                        yield Rule()
+                    shown = True
+                    with Vertical(classes="perm-request"):
+                        yield SelectableStatic(
+                            f"{index}. {self._title(request)}", markup=False
+                        )
+                        scope = _permission_scope(request)
+                        if scope:
+                            yield SelectableStatic(
+                                scope, classes="hitl-hint", markup=False
                             )
-        with Horizontal(classes="actions"):
+                        hint = self._hint_renderable(request)
+                        if hint:
+                            yield SelectableStatic(
+                                hint, classes="hitl-hint", markup=False
+                            )
+                        coverage = self._coverage(request)
+                        if coverage:
+                            yield SelectableStatic(
+                                coverage, classes="hitl-hint", markup=False
+                            )
+                        radio_index = index - 1
+                        with RadioSet(id=f"perm-{radio_index}"):
+                            for option in self._options(request):
+                                yield RadioButton(
+                                    _PERMISSION_OPTION_LABELS[option],
+                                    id=f"perm-{radio_index}-{option}",
+                                    value=option == "deny",
+                                )
+        with Vertical(classes="hitl-footer"), Horizontal(classes="actions"):
             yield action_button("Submit", id="perm-submit", variant="primary")
             yield action_button("Cancel", id="perm-cancel", variant="default")
 
