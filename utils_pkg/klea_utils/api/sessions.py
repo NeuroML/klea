@@ -119,7 +119,7 @@ def create_sessions_router() -> APIRouter:
     ):
         store: SessionStore = request.app.state.chat_sessions
         graph: BaseLangGraph = request.app.state.graph
-        if not store.get_chat(user_id, chat_id):
+        if not await store.aget_chat(user_id, chat_id):
             logger.warning("delete_chat(%s, %s): chat not found", user_id, chat_id)
             raise HTTPException(status_code=404, detail="Chat not found")
         # Stop any active run for this thread before purging, so a finishing
@@ -142,7 +142,7 @@ def create_sessions_router() -> APIRouter:
                 chat_id,
                 exc_info=True,
             )
-        store.delete_chat(user_id, chat_id)
+        await store.adelete_chat(user_id, chat_id)
         logger.debug("delete_chat(%s, %s): OK", user_id, chat_id)
         return {"status": "ok", "chat_id": chat_id}
 
@@ -155,14 +155,14 @@ def create_sessions_router() -> APIRouter:
 
         # Purge LangGraph checkpoints for every chat thread.
         removed = 0
-        for chat in store.list_chats(user_id):
+        for chat in await store.alist_chats(user_id):
             thread_id = thread_id_for(user_id, chat["chat_id"])
             if graph.checkpointer:
                 await graph.checkpointer.adelete_thread(thread_id)
             removed += 1
 
         # Purge sessions + messages.
-        store.delete_user_chats(user_id)
+        await store.adelete_user_chats(user_id)
         logger.debug("delete_user(%s): removed %d chat(s)", user_id, removed)
         return {"status": "ok", "user_id": user_id, "removed": removed}
 

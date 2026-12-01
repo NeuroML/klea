@@ -23,6 +23,7 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -373,6 +374,45 @@ class SessionStore:
             )
             self._conn.commit()
         logger.debug("touch_chat(%s, %s)", user_id, chat_id)
+
+    # ------------------------------------------------------------------
+    # Async wrappers
+    # ------------------------------------------------------------------
+
+    # The store shares one blocking ``sqlite3`` connection guarded by
+    # ``self._lock``, so the wrappers below offload the *whole* sync method
+    # to a worker thread (never individual statements) and the lock is taken
+    # exactly once per operation.
+
+    async def alist_chats(self, user_id: str) -> list[dict[str, Any]]:
+        """Async wrapper for :meth:`list_chats`."""
+        logger.debug(f"{user_id = }")
+        return await asyncio.to_thread(self.list_chats, user_id)
+
+    async def aget_chat(self, user_id: str, chat_id: str) -> dict[str, Any] | None:
+        """Async wrapper for :meth:`get_chat`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        return await asyncio.to_thread(self.get_chat, user_id, chat_id)
+
+    async def acreate_chat(self, user_id: str, chat_id: str, title: str = "") -> None:
+        """Async wrapper for :meth:`create_chat`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{title = }")
+        await asyncio.to_thread(self.create_chat, user_id, chat_id, title)
+
+    async def arename_chat(self, user_id: str, chat_id: str, title: str) -> bool:
+        """Async wrapper for :meth:`rename_chat`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{title = }")
+        return await asyncio.to_thread(self.rename_chat, user_id, chat_id, title)
+
+    async def adelete_chat(self, user_id: str, chat_id: str) -> None:
+        """Async wrapper for :meth:`delete_chat`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        await asyncio.to_thread(self.delete_chat, user_id, chat_id)
+
+    async def adelete_user_chats(self, user_id: str) -> None:
+        """Async wrapper for :meth:`delete_user_chats`."""
+        logger.debug(f"{user_id = }")
+        await asyncio.to_thread(self.delete_user_chats, user_id)
 
     # ------------------------------------------------------------------
     # Model overrides (stored in chat_sessions.overrides JSON blob)
