@@ -84,8 +84,8 @@ class HitlDecisionPanel(Vertical):
 
     DEFAULT_CSS = """
     HitlDecisionPanel {
-        height: 1fr;
-        max-height: 60%;
+        height: 2fr;
+        max-height: 90%;
         overflow: hidden;
         border: round $primary;
         padding: 0 2;
@@ -135,7 +135,7 @@ class HitlDecisionPanel(Vertical):
         max-height: 8;
         border: tall $primary 40%;
         background: $primary 15%;
-        margin-top: 1;
+        margin-top: 0;
         /* Keep the buttons below the field from sitting flush against it. */
         margin-bottom: 1;
     }
@@ -158,7 +158,8 @@ class HitlDecisionPanel(Vertical):
         margin-top: 1;
     }
     HitlDecisionPanel .hitl-text {
-        height: 1fr;
+        height: auto;
+        max-height: 70%;
         overflow-y: auto;
     }
     HitlDecisionPanel .hitl-footer {

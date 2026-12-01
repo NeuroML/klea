@@ -389,3 +389,22 @@ normal path with a synthesised query (e.g. `/init` -> `Determining mode`), so a
 workflow command can delegate to the planner/tools.  Routing stays a conditional
 edge (a static topology) rather than LangGraph's `Command(goto=...)`; the
 rationale is in `system/graph-routing.md`.
+
+## Update (2026-10-14): /plan exports the plan as Markdown and Mermaid
+
+Plan export is a separate **server-side** `/plan` command with two verbs,
+`markdown` and `mermaid`, rather than an `/export` subcommand.  `/export` is a
+client command that renders the transcript the frontend already holds; the plan
+lives only in graph state, so it must be rendered where that state is.
+
+The handler writes the rendered document into the session project root (the
+process working directory when the state carries no project root), named
+`<slug>-plan.md` (Markdown) or `<slug>-plan.mmd` (Mermaid), where `<slug>` is
+derived from the session goal.  An optional path argument overrides that
+location, and the handler reports the written path in the inspection pane.
+
+The Mermaid output is deliberately concise: each step summary is capped at 60
+characters, a step's kind is encoded by its shape, and its status by a class
+plus a visible text tag, so the diagram stays readable.  It cross-references the
+authoritative Markdown export, which carries the full step text; the Mermaid
+diagram is a summary view of that document.
