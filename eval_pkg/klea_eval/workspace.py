@@ -213,8 +213,11 @@ def prepare_run(run_id: str, root: Path | None = None, overwrite: bool = False) 
     run and discarded before the skeleton is rebuilt.  ``metrics.jsonl`` and
     ``run.json`` are not created here; the ADR-0059 writer owns them.
     """
-    if _overwrite_marker(run_id, root).is_file():
-        overwrite = True
+    # A leftover ``.overwrite`` sentinel never authorises a clobber here: the
+    # marker only records the intent of the staging attempt that wrote it, so
+    # any sentinel an earlier, crashed attempt left behind is dropped before
+    # staging anew.  Only the explicit ``overwrite`` argument decides.
+    _overwrite_marker(run_id, root).unlink(missing_ok=True)
     final_dir = run_dir(run_id, root)
     if final_dir.exists():
         if is_complete(final_dir) and not overwrite:
@@ -233,7 +236,9 @@ def prepare_run(run_id: str, root: Path | None = None, overwrite: bool = False) 
         discard_run(run_id, root)
 
     if final_dir.exists() and overwrite:
-        _overwrite_marker(run_id, root).write_text("", encoding="utf-8")
+        # Record the intent together with the run id that wrote it, so
+        # :func:`publish_run` can refuse a marker another run left behind.
+        _overwrite_marker(run_id, root).write_text(run_id, encoding="utf-8")
 
     fixtures_dir = tmp_dir / WORKSPACE_DIR_NAME / FIXTURES_DIR_NAME
     outputs_dir = tmp_dir / WORKSPACE_DIR_NAME / OUTPUTS_DIR_NAME
@@ -260,11 +265,12 @@ def run_dir_superseded(run_id: str, root: Path | None = None) -> Path:
 def _overwrite_marker(run_id: str, root: Path | None = None) -> Path:
     """Return ``runs/<run_id>.overwrite``, the pending-overwrite sentinel.
 
-    :func:`prepare_run` writes it when it is told to overwrite, so that
-    :func:`publish_run` knows the staged attempt may replace the published run
-    without any caller having to thread a flag through.  It is removed once the
-    new run is in place (or when the attempt is discarded), so a plain publish
-    still refuses to clobber an existing run.
+    :func:`prepare_run` drops any leftover sentinel and writes this run id when
+    it is told to overwrite, so :func:`publish_run` can tell the intent of the
+    staging attempt that wrote it from a sentinel an earlier, crashed attempt
+    left behind.  A marker that does not name the run being published never
+    authorises a clobber, and the marker is removed on every publish and
+    discard path (success, rename failure, missing staging directory, discard).
     """
     final_dir = run_dir(run_id, root)
     path = final_dir.with_name(f"{final_dir.name}.overwrite")
@@ -293,7 +299,21 @@ def publish_run(run_id: str, root: Path | None = None, overwrite: bool = False) 
         raise WorkspaceError(f"no run under construction at {tmp_dir}")
 
     overwrite_marker = _overwrite_marker(run_id, root)
-    overwrite = overwrite or overwrite_marker.is_file()
+    # The sentinel only carries the intent of the staging attempt that wrote it:
+    # ``prepare_run`` drops any earlier marker and records this run id, so a
+    # leftover marker can never authorise a clobber on its own.
+    if not overwrite and overwrite_marker.is_file():
+        try:
+            recorded_run_id = overwrite_marker.read_text(encoding="utf-8").strip()
+        except OSError:
+            recorded_run_id = ""
+        if recorded_run_id == run_id:
+            overwrite = True
+        else:
+            logger.warning(
+                f"ignoring stale overwrite marker {overwrite_marker} for {run_id = }"
+            )
+            overwrite_marker.unlink(missing_ok=True)
 
     if final_dir.exists() and not overwrite:
         logger.debug(f"{run_id = }, {final_dir = }")

@@ -338,7 +338,54 @@ def _run_one_case(
     applier: Callable[..., dict[str, str]],
     attempt: int = 0,
 ) -> CaseRun:
-    """Schedule, execute and store one case, isolating any failure of it."""
+    """Schedule, execute and store one case, isolating any failure of it.
+
+    An overwrite of one case is a read-increment-write of the revision its
+    published ``run.json`` records plus a rebuild of the same deterministic
+    ``<run_id>.tmp`` staging tree, so the whole path -- the ``complete`` check,
+    the increment, preparation, execution and publication -- runs under the
+    per-run lock of :func:`_overwrite_guard`.  Two overlapping overwrites of one
+    case therefore derive distinct revisions (hence distinct chat ids) and never
+    share a staging directory (ADR-0057, ADR-0060).  A plain run takes no lock
+    and never waits on a concurrent overwrite.
+    """
+    run_id = _run_id(case, harness_seed, overrides, endpoint, base_url)
+    with _overwrite_guard(run_id, root, overwrite):
+        return _run_one_case_locked(
+            case,
+            fixture_base,
+            root,
+            execute_turn,
+            score_turn,
+            harness_seed,
+            max_attempts,
+            sleep,
+            overwrite,
+            base_url,
+            overrides,
+            endpoint,
+            applier,
+            attempt,
+        )
+
+
+def _run_one_case_locked(
+    case: TestCase,
+    fixture_base: Path,
+    root: Path,
+    execute_turn: TurnExecutor,
+    score_turn: TurnScorer | None,
+    harness_seed: str | int | None,
+    max_attempts: int,
+    sleep: Callable[[float], None] | None,
+    overwrite: bool,
+    base_url: str | None,
+    overrides: Mapping[str, str],
+    endpoint: str | None,
+    applier: Callable[..., dict[str, str]],
+    attempt: int = 0,
+) -> CaseRun:
+    """Run one case while the overwrite guard of :func:`_run_one_case` is held."""
     run_id = _run_id(case, harness_seed, overrides, endpoint, base_url)
     # An archived run is still a published run, so it takes the same branch.
     complete = workspace.detect_state(run_id, root) in {
@@ -366,15 +413,55 @@ def _run_one_case(
             expects_grade=_expects_grade(case),
         )
 
+    # Every overwrite must start a fresh backend chat, so its revision is one
+    # more than the revision the published run recorded (ADR-0057, ADR-0060);
+    # a first overwrite starts at 1.  The increment runs under the per-run
+    # guard of :func:`_overwrite_guard`, so it is atomic with respect to
+    # another overwrite of the same case: that overwrite only reads the
+    # published revision after this one has published the increment.
+    revision = _next_revision(run_id, root) if overwrite else 0
+
+    # The role-to-model overrides are applied before the published run of an
+    # overwrite is cleared, so a rejected override leaves the previous run, its
+    # directory and its index line exactly as they were instead of discarding a
+    # good run and leaving a stale index line behind.  The identifiers are the
+    # ones the run manager derives for the same inputs, so the override
+    # addresses the chat the run itself will use.
+    merged = _merged_default_overrides(overrides, case)
+    resolved_models: dict[str, str] = {}
+    if merged:
+        derived = identity.derive_identity(
+            case.case_id,
+            _normalized_seed(case, harness_seed),
+            model_overrides=merged,
+            endpoint=endpoint,
+            base_url=base_url,
+            attempt=attempt,
+            revision=revision,
+        )
+        applied, failure = _apply_model_overrides(
+            applier,
+            base_url or "",
+            case.case_id,
+            derived.user_id,
+            derived.chat_id,
+            merged,
+        )
+        if failure is not None:
+            return CaseRun(
+                case_id=case.case_id,
+                status=run_manager.STATUS_FAILED,
+                run_id=run_id,
+                error=failure,
+            )
+        resolved_models = applied or {}
+
+    stamped: results.RunMetadata | None = None
     try:
         if complete:
             # The workspace layer owns deletion of a published run; clearing it
             # first lets the run manager re-prepare the same deterministic id.
             workspace.prepare_run(run_id, root, overwrite=True)
-        # Every overwrite must start a fresh backend chat, so its revision is one
-        # more than the revision the published run recorded (ADR-0057, ADR-0060);
-        # a first overwrite starts at 1.
-        revision = _next_revision(run_id, root) if overwrite else 0
         context = run_manager.start_run(
             case,
             fixture_base,
@@ -385,6 +472,7 @@ def _run_one_case(
             base_url=base_url,
             attempt=attempt,
             revision=revision,
+            overwrite=overwrite,
         )
     except Exception as exc:
         logger.exception("pipeline: could not prepare case %s", case.case_id)
@@ -413,21 +501,6 @@ def _run_one_case(
 
     logger.debug(f"{run_id = }, {context.run_dir = }, {len(case.turns) = }")
 
-    merged = _merged_model_overrides(overrides, context)
-    resolved_models: dict[str, str] = {}
-    if merged:
-        applied, failure = _apply_model_overrides(
-            applier, context, base_url or "", merged
-        )
-        if failure is not None:
-            return CaseRun(
-                case_id=case.case_id,
-                status=run_manager.STATUS_FAILED,
-                run_id=run_id,
-                error=failure,
-            )
-        resolved_models = applied or {}
-
     def score_before_publish(run_context: RunContext, run_dir: Path) -> None:
         """Record the run's expectation checks and grade before publication.
 
@@ -453,7 +526,7 @@ def _run_one_case(
         _append_run_envelope(run_context, run_dir, resolved_models, checks, grade)
 
     try:
-        _write_run_metadata(context, case, resolved_models)
+        stamped = _write_run_metadata(context, case, resolved_models)
         outcome = run_manager.run_case(
             context,
             case,
@@ -464,6 +537,23 @@ def _run_one_case(
             overwrite=overwrite,
             before_publish=score_before_publish,
         )
+    except KeyboardInterrupt:
+        # An interrupt is a ``BaseException``, so the handler below never sees
+        # it: discard the staging tree here, before the interrupt propagates,
+        # otherwise ``<run_id>.tmp`` survives the interrupted case.  A cleanup
+        # failure must not mask the interrupt.
+        try:
+            workspace.discard_run(run_id, root)
+            logger.info(
+                "pipeline: discarded the staging directory of case %s",
+                case.case_id,
+            )
+        except OSError:
+            logger.warning(
+                "pipeline: could not discard the staging directory of case %s",
+                case.case_id,
+            )
+        raise
     except Exception as exc:
         logger.exception("pipeline: case %s failed to execute", case.case_id)
         return CaseRun(
@@ -499,8 +589,10 @@ def _run_one_case(
         # directory before ``publish_run`` renamed it, so only the published
         # envelope and the index line are stamped here.  A crash between the
         # rename and these writes leaves a complete run without an index line,
-        # which ``check_consistency`` repairs.
-        _store_run(context, case, Path(output_dir), root, resolved_models)
+        # which ``check_consistency`` repairs.  The envelope stamped before the
+        # rename is reused, so ``created_at`` stays the timestamp of that first
+        # write instead of being re-stamped on the published copy.
+        _store_run(context, case, Path(output_dir), root, resolved_models, stamped)
         # The grade is already in the stored run; read it back so the returned
         # CaseRun agrees with it.  Otherwise a case that did record a failing
         # grade would still look grade-missing to the suite's exit-code
@@ -578,17 +670,20 @@ def _write_run_metadata(
     context: RunContext,
     case: TestCase,
     resolved_models: Mapping[str, str] | None = None,
-) -> None:
+) -> results.RunMetadata:
     """Write ``run.json`` into the staged run directory before publication.
 
     ``workspace.publish_run`` marks a run complete by renaming its staging
     directory, so stamping ``run.json`` first means a COMPLETE marker always
-    implies a run whose metadata is already recoverable.
+    implies a run whose metadata is already recoverable.  The stamped envelope
+    is returned so the later write into the published directory reuses it and
+    ``created_at`` stays the timestamp of this first write.
     """
     stamped = results.write_metadata(
         context.run_dir, _run_metadata(context, case, resolved_models)
     )
     logger.debug(f"{stamped.run_id = }, {context.run_dir = }")
+    return stamped
 
 
 def _store_run(
@@ -597,13 +692,23 @@ def _store_run(
     output_dir: Path,
     root: Path,
     resolved_models: Mapping[str, str] | None = None,
+    stamped: results.RunMetadata | None = None,
 ) -> None:
-    """Stamp ``run.json`` and append the single index line of a completed run."""
-    stamped = results.write_metadata(
-        output_dir, _run_metadata(context, case, resolved_models)
+    """Stamp ``run.json`` and append the single index line of a completed run.
+
+    ``stamped`` is the envelope already written into the staging directory
+    before publication.  Reusing it keeps ``created_at`` the timestamp of that
+    first write instead of re-stamping it after the rename, so a run's
+    ``run.json`` names one creation time even though it is written twice.
+    """
+    metadata = (
+        stamped
+        if stamped is not None
+        else _run_metadata(context, case, resolved_models)
     )
-    results.append_index_entry(results.to_index_entry(stamped), root)
-    logger.debug(f"{stamped.run_id = }, {output_dir = }, {root = }")
+    written = results.write_metadata(output_dir, metadata)
+    results.append_index_entry(results.to_index_entry(written), root)
+    logger.debug(f"{written.run_id = }, {output_dir = }, {root = }")
 
 
 def _checked_model_overrides(model_overrides: Any) -> dict[str, str]:
@@ -711,6 +816,13 @@ def _check_override_roles(
     # it -- while the suite-wide role union above is only used for the
     # role-presence check: the exposed role set is app-wide, so one read covers
     # every case's own overrides too.
+    # A suite that declares only role defaults still reaches this pre-flight
+    # check, so the reference case is guarded: an empty suite has no chat to
+    # address, and the read-only check is skipped instead of raising IndexError.
+    if not loaded_cases:
+        logger.debug("pipeline: no cases to pre-check the model overrides against")
+        return
+
     reference = loaded_cases[0]
     seed = _normalized_seed(reference, harness_seed)
     derived = identity.derive_identity(
@@ -769,11 +881,18 @@ def _merged_model_overrides(
 
 def _apply_model_overrides(
     applier: Callable[..., dict[str, str]],
-    context: RunContext,
     base_url: str,
+    case_id: str,
+    user_id: str,
+    chat_id: str,
     merged: Mapping[str, str],
 ) -> tuple[dict[str, str] | None, str | None]:
-    """Apply the merged overrides; return the resolved map or the failure text."""
+    """Apply the merged overrides; return the resolved map or the failure text.
+
+    The call runs before any run directory is prepared, so a rejected override
+    has nothing to discard: the caller keeps the previously published run and
+    its index line instead of half-replacing them.
+    """
     # The error type belongs to the applier module, whose HTTP stack must stay
     # out of the import graph of a caller that never applies an override.
     from klea_eval.run_config import ModelOverrideError
@@ -782,15 +901,12 @@ def _apply_model_overrides(
         resolved = applier(
             None,
             base_url,
-            context.user_id,
-            context.chat_id,
+            user_id,
+            chat_id,
             merged,
         )
     except ModelOverrideError as exc:
-        logger.exception(
-            "pipeline: could not apply the model overrides of %s", context.case_id
-        )
-        workspace.discard_run(context.run_id, context.workspace_root)
+        logger.exception("pipeline: could not apply the model overrides of %s", case_id)
         return None, _error_text(exc)
 
     logger.debug(f"{resolved = }")
@@ -836,12 +952,49 @@ def _append_run_envelope(
 
 
 def _stored_metrics(run_dir: Path) -> metrics.RunMetrics | None:
-    """Read the metrics of an already published run, tolerating absence."""
+    """Read the metrics of an already published run, tolerating absence.
+
+    An absent ``metrics.jsonl`` is normal for a legacy or interrupted run and is
+    only logged at debug level.  A file that exists but cannot be read is a real
+    fault, so it is logged as a warning instead of being counted as absent.
+    """
+    target = Path(workspace.metrics_path(run_dir))
     try:
         return metrics.load_run(run_dir)
     except metrics.MetricsError as exc:
-        logger.debug(f"{run_dir = }, {exc = }")
+        if target.is_file():
+            logger.warning(
+                "pipeline: could not read the metrics of %s: %s", run_dir, exc
+            )
+        else:
+            logger.debug(f"{run_dir = }, {exc = }")
         return None
+
+
+def _overwrite_guard(run_id: str, root: Path, overwrite: bool) -> Any:
+    """Return the context manager that serialises an overwrite of ``run_id``.
+
+    An overwrite is a read-increment-write of the revision the published
+    ``run.json`` records and a rebuild of the same deterministic
+    ``<run_id>.tmp`` staging tree, so it holds a dedicated per-run lock for its
+    whole duration -- the ``complete`` check, the increment, preparation,
+    execution and publication.  Two overlapping overwrites of one case then
+    derive distinct revisions (hence distinct chat ids) and never share a
+    staging directory (ADR-0057, ADR-0060).  The lock lives beside the run
+    directory as ``<run_id>.overwrite.lock``, never inside it, so a published run
+    is not touched and every process agrees on the same path.  A plain run yields
+    a :func:`contextlib.nullcontext` and never waits.
+    """
+    from contextlib import nullcontext
+
+    if not overwrite:
+        return nullcontext()
+
+    from klea_eval import locking
+
+    return locking.index_lock(
+        workspace.run_dir(run_id, root).with_name(f"{run_id}.overwrite")
+    )
 
 
 def _next_revision(run_id: str, root: Path) -> int:
@@ -851,6 +1004,12 @@ def _next_revision(run_id: str, root: Path) -> int:
     overwrite must derive a fresh ``chat_id``, so the counter is incremented
     rather than pinned to ``1`` (ADR-0057, ADR-0060).  A run with no readable
     envelope -- a first overwrite, or a legacy one -- starts at ``1``.
+
+    This is the inner read of that read-increment-write: the caller must hold the
+    per-run lock of :func:`_overwrite_guard` for the whole overwrite path, so the
+    published revision read here cannot be changed by another overwrite of the
+    same case before the publish that records the increment, and two concurrent
+    overwrites can never derive the same revision.
     """
     try:
         metadata = results.read_metadata(workspace.run_dir(run_id, root))
@@ -864,11 +1023,20 @@ def _next_revision(run_id: str, root: Path) -> int:
 
 
 def _is_indexed(run_id: str, root: Path) -> bool:
-    """Whether ``runs/index.jsonl`` already carries the line of ``run_id``."""
+    """Whether ``runs/index.jsonl`` already carries the line of ``run_id``.
+
+    A missing index is normal for a fresh workspace and is only logged at debug
+    level.  An index that exists but cannot be read is a real fault, so it is
+    logged as a warning instead of being reported as 'not indexed'.
+    """
+    target = results.index_path(root)
     try:
         entries = results.read_index(root)
     except results.ResultsError as exc:
-        logger.debug(f"{root = }, {exc = }")
+        if target.is_file():
+            logger.warning("pipeline: could not read the run index %s: %s", target, exc)
+        else:
+            logger.debug(f"{root = }, {exc = }")
         return False
 
     indexed = any(entry.run_id == run_id for entry in entries)
