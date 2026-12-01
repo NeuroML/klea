@@ -98,8 +98,10 @@ def check_gpu() -> None:
     does not support the GPU fails every file with a long traceback.
     The probe runs in a subprocess so the parent never loads torch or
     holds GPU memory.  It is skipped when ``DOCLING_DEVICE`` selects a
-    non-CUDA device or no NVIDIA driver is found.  Problems with the
-    probe itself are logged and ignored.
+    non-CUDA device or no NVIDIA driver is found.
+
+    If the probe itself cannot run, a warning is logged and conversion
+    goes ahead: the GPU state is unknown, not known to be broken.
 
     :raises ImportError: if torch is not installed
     :raises GpuUnusableError: if the GPU cannot run torch, with a hint
@@ -122,7 +124,7 @@ def check_gpu() -> None:
             timeout=PROBE_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired) as e:
-        logger.debug(f"Skipping GPU check: {e}")
+        logger.warning(f"Could not check the GPU ({e}); continuing")
         return
 
     try:
@@ -146,7 +148,11 @@ def check_gpu() -> None:
         return
 
     if result.returncode != _PROBE_FAILED:
-        logger.debug(f"Skipping GPU check: probe exited {result.returncode}")
+        logger.warning(
+            f"Could not check the GPU (probe exited {result.returncode}: "
+            f"{error or 'no output'}); continuing.  See 'PyTorch / CUDA' "
+            f"in the install docs to check the torch build"
+        )
         return
 
     found = f" on {_describe(info)}" if info else ""

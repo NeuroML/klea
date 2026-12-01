@@ -164,20 +164,24 @@ def test_no_cuda_in_torch_passes_quietly(monkeypatch, tmp_path, driver, caplog):
     assert caplog.text == ""
 
 
-def test_probe_problems_are_ignored(monkeypatch, driver):
-    """A crashing or hanging probe never blocks conversion."""
+def test_probe_problems_warn_and_continue(monkeypatch, driver, caplog):
+    """A crashing or hanging probe warns but never blocks conversion."""
 
     def crash(*args, **kwargs):
-        return subprocess.CompletedProcess(args, 1, "", "Traceback ...")
-
-    monkeypatch.setattr(gpu_check.subprocess, "run", crash)
-    check_gpu()
+        return subprocess.CompletedProcess(args, 1, "", "OSError: libcuda broke")
 
     def hang(*args, **kwargs):
         raise subprocess.TimeoutExpired(sys.executable, 1)
 
-    monkeypatch.setattr(gpu_check.subprocess, "run", hang)
-    check_gpu()
+    with caplog.at_level(logging.WARNING, logger=gpu_check.__name__):
+        monkeypatch.setattr(gpu_check.subprocess, "run", crash)
+        check_gpu()
+        assert "Could not check the GPU (probe exited 1: OSError" in caplog.text
+
+        caplog.clear()
+        monkeypatch.setattr(gpu_check.subprocess, "run", hang)
+        check_gpu()
+        assert "Could not check the GPU" in caplog.text
 
 
 def test_chunk_all_stops_before_spawning_workers(monkeypatch, tmp_path):
