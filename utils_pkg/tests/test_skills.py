@@ -405,6 +405,27 @@ def test_discover_skills_records_invalid_skill_without_loading(tmp_path: Path) -
     assert "must start with a YAML frontmatter block" in catalog.errors[0].message
 
 
+def test_discover_skills_records_undecodable_skill_without_aborting(
+    tmp_path: Path,
+) -> None:
+    """A SKILL.md that is not valid UTF-8 is recorded and the scan continues."""
+
+    base = tmp_path / "skills"
+    _write_skill(base, "alpha")
+    broken = base / "broken"
+    broken.mkdir(parents=True, exist_ok=True)
+    (broken / SKILL_FILE).write_bytes(
+        b"---\nname: broken\ndescription: bad\n---\n\xff\xfe"
+    )
+
+    catalog = discover_skills(search_paths=[(base, SkillScope.PROJECT)])
+
+    assert catalog.names() == ["alpha"]
+    assert len(catalog.errors) == 1
+    assert catalog.errors[0].path == base / "broken" / SKILL_FILE
+    assert "cannot read skill file" in catalog.errors[0].message
+
+
 def test_discover_skills_skips_missing_search_path(tmp_path: Path) -> None:
     """A search path that does not exist is skipped silently."""
 

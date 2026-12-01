@@ -43,7 +43,7 @@ def _read_text(path: Path) -> str:
 
     try:
         return path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise SkillValidationError(f"cannot read skill file {path}: {exc}") from exc
 
 
