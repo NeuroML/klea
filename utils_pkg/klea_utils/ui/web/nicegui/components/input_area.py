@@ -89,9 +89,14 @@ def attach_input(ctx: PageContext) -> None:
             if not chat_id:
                 return
             stamp = datetime.now().astimezone().strftime("%X")
-            ensure_chat(ctx.user_id, chat_id)["messages"].append(
+            chat = ensure_chat(ctx.user_id, chat_id)
+            chat["messages"].append(
                 {
-                    "text": interrupt_display(response, cancel=cancel),
+                    "text": interrupt_display(
+                        response,
+                        cancel=cancel,
+                        questions=(chat.get("interrupt") or {}).get("questions"),
+                    ),
                     "stamp": stamp,
                     "role": "user",
                     "header": "",

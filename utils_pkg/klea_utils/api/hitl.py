@@ -86,19 +86,51 @@ def _render_questions(questions: list[Any]) -> str:
     return "\n\n".join(part for part in parts if part)
 
 
+def _render_input_sections(value: Mapping[str, Any]) -> str:
+    """Render the sections of an input ask, such as abandoned plan versions.
+
+    Review asks also carry sections, but they are already represented by the
+    review question/transcript; only input asks need the extra context.
+
+    :param value: The ask's payload mapping.
+    :returns: The rendered sections, joined by blank lines.
+    """
+    if value.get("kind") != "input":
+        return ""
+    sections = value.get("sections")
+    if not isinstance(sections, list):
+        return ""
+    parts: list[str] = []
+    for section in sections:
+        if not isinstance(section, Mapping):
+            continue
+        title = str(section.get("title", "")).strip()
+        body = str(section.get("body", "")).strip()
+        if title and body:
+            parts.append(f"{title}\n{body}")
+        elif title or body:
+            parts.append(title or body)
+    return "\n\n".join(parts)
+
+
 def _interrupt_question(intr: Any) -> str:
     """Render an ``Interrupt`` payload as the question text for the transcript.
 
     :param intr: A ``langgraph.types.Interrupt``.
-    :returns: The blocked steps' questions (each with its step context), or
-        the ask's question, or the payload rendered as JSON.
+    :returns: The ask's sections (for input asks) followed by the blocked
+        steps' questions, joined by blank lines.
     """
     value = getattr(intr, "value", None)
     if isinstance(value, Mapping):
+        sections = _render_input_sections(value)
         questions = value.get("questions")
         if isinstance(questions, list):
-            return _render_questions(questions)
-        return str(value.get("question", "")) or json.dumps(dict(value), default=str)
+            question_text = _render_questions(questions)
+        else:
+            question_text = str(value.get("question", "")) or json.dumps(
+                dict(value), default=str
+            )
+        return "\n\n".join(part for part in (sections, question_text) if part)
     return str(value)
 
 
@@ -107,18 +139,24 @@ def _interrupt_event_question(event: Mapping[str, Any]) -> str:
     data = event.get("data")
     if not isinstance(data, Mapping):
         return ""
+    sections = _render_input_sections(data)
     questions = data.get("questions")
     if isinstance(questions, list):
-        return _render_questions(questions)
-    return str(data.get("question", ""))
+        question_text = _render_questions(questions)
+    else:
+        question_text = str(data.get("question", ""))
+    return "\n\n".join(part for part in (sections, question_text) if part)
 
 
 #: Human-readable labels for the review decision literals (ADR-0046).  The
-#: wire values stay ``approve`` / ``revise``; only the transcript text differs.
+#: wire values stay ``approve`` / ``revise``; the transcript mirrors the
+#: frontends' button captions (``Continue`` / ``Revise with feedback``).
 _REVIEW_DECISION_LABELS = {
-    "approve": "Plan approved",
-    "revise": "Revision requested",
+    "approve": "Continue",
 }
+
+#: Caption for a revision request, mirroring the "Revise with feedback" button.
+_REVISE_LABEL = "Revise with feedback"
 
 #: Human-readable labels for a path-permission decision (ADR-0007).
 _PERMISSION_DECISION_LABELS = {
@@ -129,12 +167,36 @@ _PERMISSION_DECISION_LABELS = {
 }
 
 
-def _render_answers(value: Mapping[str, Any]) -> str | None:
-    """Render an input ``answers`` list, or ``None`` when not applicable."""
+def _render_answers(
+    value: Mapping[str, Any],
+    questions: list[Any] | None = None,
+) -> str | None:
+    """Render an input ``answers`` list, or ``None`` when not applicable.
+
+    Each answer follows the question it answers on the next line, with one
+    blank line between pairs (matching the agent transcript).  The question
+    text comes from the pending interrupt's ``questions`` entries, since the
+    resume mapping itself carries only the answers; a blank answer renders as
+    ``(no answer)`` and no pairs at all renders as ``""``.
+    """
     answers = value.get("answers")
-    if isinstance(answers, list):
-        return "; ".join(str(answer) for answer in answers)
-    return None
+    if not isinstance(answers, list):
+        return None
+    asked = [
+        str(question.get("question", ""))
+        for question in (questions or [])
+        if isinstance(question, Mapping)
+    ]
+    pairs: list[str] = []
+    for index, answer in enumerate(answers):
+        question = asked[index] if index < len(asked) else ""
+        if not question.strip():
+            question = "(question)"
+        text = str(answer)
+        if not text.strip():
+            text = "(no answer)"
+        pairs.append(f"{question}\n{text}")
+    return "\n\n".join(pairs)
 
 
 def _render_decisions(value: Mapping[str, Any]) -> str | None:
@@ -164,35 +226,50 @@ def _render_review_decision(value: Mapping[str, Any]) -> str | None:
     decision = str(value.get("decision", ""))
     if not decision:
         return None
-    label = _REVIEW_DECISION_LABELS.get(decision, decision)
-    feedback = str(value.get("feedback", ""))
-    return f"{label}: {feedback}" if feedback else label
+    if decision == "revise":
+        feedback = str(value.get("feedback", ""))
+        if feedback.strip():
+            return f"{_REVISE_LABEL}:\n{feedback}"
+        return f"{_REVISE_LABEL}:"
+    return _REVIEW_DECISION_LABELS.get(decision, decision)
 
 
 #: Ordered renderers for an interrupt resume mapping; the first that applies
 #: (returns a string) wins.  Add a renderer here for a new interrupt kind.
+#: Input ``answers`` are handled separately in :func:`render_interrupt_response`
+#: so each answer can be paired with its ask's question.
 _RESPONSE_RENDERERS = (
-    _render_answers,
     _render_decisions,
     _render_review_decision,
 )
 
 
-def render_interrupt_response(value: Mapping[str, Any]) -> str:
+def render_interrupt_response(
+    value: Mapping[str, Any],
+    questions: list[Any] | None = None,
+) -> str:
     """Render an interrupt resume mapping as the user turn for the transcript.
 
     Each interrupt kind has a renderer (see :data:`_RESPONSE_RENDERERS`):
-    input ``answers`` are joined; path-permission ``decisions`` are shown as a
-    bold label followed by the backticked key on its own line, e.g.
+    input ``answers`` are paired with their ask's ``questions`` (the question
+    on one line, the answer on the next); path-permission ``decisions`` are
+    shown as a bold label followed by the backticked key on its own line, e.g.
     "**Allowed once**: `/tmp`", "**Allowed for session**: `/proj`",
     "**Denied**: `/proj/.env`" or "**Not a path**: `not/a/real/path`"; a
-    review ``decision`` becomes "Plan approved" /
-    "Revision requested: <feedback>".  An unknown shape falls back to its JSON
-    form.  This is display only: the wire values are unchanged.
+    review ``decision`` becomes "Continue" /
+    "Revise with feedback: <feedback>".  An unknown shape falls back to its
+    JSON form.  This is display only: the wire values are unchanged.
+
+    :param value: The interrupt resume mapping from the request.
+    :param questions: The pending ask's ``questions`` entries, so each answer
+        can be paired with the question it answers.
 
     Shared by ``chat_core`` (the persisted user row) and the web UI (the live
     transcript) so the two cannot drift.
     """
+    rendered = _render_answers(value, questions)
+    if rendered is not None:
+        return rendered
     for renderer in _RESPONSE_RENDERERS:
         rendered = renderer(value)
         if rendered is not None:
@@ -302,4 +379,10 @@ async def _prepare_chat_request(
     if action == "cancel":
         return "cancel", Command(resume={"action": "cancel"}), None
     value = {"action": "answer", **dict(interrupt_response or {})}
-    return "answer", Command(resume=value), render_interrupt_response(value)
+    asked = next(
+        (intr for intr in pending if getattr(intr, "id", None) == interrupt_id),
+        pending[0],
+    )
+    payload = getattr(asked, "value", None)
+    questions = payload.get("questions") if isinstance(payload, Mapping) else None
+    return "answer", Command(resume=value), render_interrupt_response(value, questions)

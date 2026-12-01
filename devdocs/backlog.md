@@ -426,8 +426,11 @@ remaining ordered phases and deferred items.
 - `chat_events` retention/pruning: the per-chat UI-event store grows with
   every run; add a retention/size policy (cf. the checkpoint-growth item).
 - Chat/inspect pagination (later, if needed): the transcript hydrates every
-  persisted message and the inspector replays every stored event, with no
-  display cap yet.  If long chats become slow, add cursor/keyset pagination
+  persisted message of the opened chat and the inspector replays every stored
+  event (the web UI loads only the opened chat since issue 248, and both
+  frontends cap what is mounted).  Measured for issue 248, one 500-turn chat
+  (~16 MB) hydrates in about 0.3 s, so this stays deferred.  If long chats
+  become slow, add cursor/keyset pagination
   (for example the last 100 messages / 20 queries plus a load-earlier action)
   at the API/hydration boundary, keeping the complete history in SQLite.
   Web UIs commonly use load-earlier/infinite scroll; the TUI can use a

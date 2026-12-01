@@ -114,16 +114,18 @@ pre-commit run --all-files
 
 ## CI flow
 
-`.github/workflows/ci.yml` (pushes/PRs to main/development/*test*/**feat*/**fix*):
+`.github/workflows/ci.yml` (pull requests to main/development/*test*/**feat*/**fix*;
+pushes to main/development only):
 `uv pip install -r ./requirements.txt` -> `ollama pull qwen3:0.6b bge-m3` ->
 `bash scripts/run_tests.sh` -> `ruff check . --exit-zero`
 
 `.github/workflows/ruff.yml`: changed-files lint on PRs.
 
-The `ci.yml` matrix runs on `ubuntu-latest`, `macos-latest` and `windows-latest`
-with Python 3.12-3.14; `ruff.yml` lints on `ubuntu-latest` only.  Windows
-installs only `utils_pkg`, `rag_pkg` and `agent_pkg` (no NEURON/nml-mcp) and
-runs a reduced test set.
+The full 3-OS x Python 3.12-3.14 matrix (`ubuntu-latest`, `macos-latest` and
+`windows-latest`) runs on pull requests and on pushes to main/development;
+other pushes do not run `ci.yml`.  `ruff.yml` lints on `ubuntu-latest` only.
+Windows installs only `utils_pkg`, `rag_pkg` and `agent_pkg` (no NEURON/nml-mcp)
+and runs a reduced test set.
 
 ## Config & env loading
 
