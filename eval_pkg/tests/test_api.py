@@ -508,6 +508,62 @@ def test_retention_result_to_dict(tmp_path: Path) -> None:
     }
 
 
+# -- traversal run ids never leave the workspace root ----------------------
+
+
+@pytest.mark.parametrize("run_id", ["../outside", "/abs/path", "a/b", "..\\x", ""])
+def test_run_paths_reject_a_traversal_run_id(tmp_path: Path, run_id: str) -> None:
+    """Neither run directory builder follows an escaping run id."""
+    root = tmp_path / "workspace"
+
+    with pytest.raises(workspace.WorkspaceError):
+        workspace.run_dir(run_id, root)
+
+    with pytest.raises(workspace.WorkspaceError):
+        workspace.run_dir_tmp(run_id, root)
+
+
+def test_get_run_rejects_a_traversal_run_id(tmp_path: Path) -> None:
+    """The read API reports an API error instead of an escaped path."""
+    root = tmp_path / "workspace"
+    _make_run(root, "run-1", "case-a")
+
+    with pytest.raises(api.ApiError):
+        api.get_run("../outside", root)
+
+
+@pytest.mark.parametrize("purge", [False, True])
+def test_apply_retention_never_touches_a_path_outside_the_root(
+    tmp_path: Path, purge: bool
+) -> None:
+    """A raw index line with a traversal id cannot delete outside ``runs/``."""
+    root = tmp_path / "workspace"
+    escaped = root / "outside"
+    escaped.mkdir(parents=True)
+    (escaped / "keep.txt").write_text("keep", encoding="utf-8")
+
+    _make_run(root, "run-1", "case-a")
+    target = results.index_path(root)
+    unsafe = {
+        "run_id": "../outside",
+        "case_id": "case-a",
+        "status": COMPLETED,
+        "timestamp": TIMESTAMP,
+        "metrics_path": results.INDEX_METRICS_PATH,
+        "schema_version": results.SCHEMA_VERSION,
+    }
+    lines = target.read_text(encoding="utf-8").splitlines()
+    lines.append(json.dumps(unsafe, sort_keys=True))
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    result = api.apply_retention(root, keep=1, purge=purge)
+
+    assert result.pruned_runs == ()
+    assert escaped.is_dir()
+    assert (escaped / "keep.txt").is_file()
+    assert _index_ids(root) == ["run-1"]
+
+
 def test_cli_show_a_passing_run(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     _make_run(root, "run-1", "case-a", passed=True)

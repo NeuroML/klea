@@ -517,6 +517,48 @@ def test_read_index_rejects_unknown_schema_version(tmp_path: Path) -> None:
         read_index(root)
 
 
+# -- unsafe run ids in the index are rejected, never followed --------------
+
+
+@pytest.mark.parametrize(
+    "unsafe_run_id",
+    ["../outside", "/abs/path", "a/b", "..\\x", ""],
+)
+def test_from_dict_rejects_an_unsafe_run_id(unsafe_run_id: str) -> None:
+    """A separator, dot-dot, absolute, backslash or empty id is refused."""
+    payload = {**_entry().to_dict(), "run_id": unsafe_run_id}
+
+    with pytest.raises(ResultsError):
+        IndexEntry.from_dict(payload)
+
+
+def test_from_dict_accepts_a_valid_run_id() -> None:
+    """The control case: a well-formed entry still round-trips."""
+    entry = _entry()
+
+    assert IndexEntry.from_dict(entry.to_dict()) == entry
+
+
+def test_read_index_skips_an_unsafe_run_id_with_a_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A traversal line is dropped while the valid line beside it parses."""
+    root = tmp_path / "workspace"
+    unsafe = {**_entry().to_dict(), "run_id": "../outside"}
+    good = json.dumps(_entry().to_dict(), sort_keys=True)
+    _write_lines(
+        index_path(root),
+        json.dumps(unsafe, sort_keys=True),
+        good,
+    )
+
+    with caplog.at_level(logging.WARNING, logger=RESULTS_LOGGER):
+        entries = read_index(root)
+
+    assert [item.run_id for item in entries] == ["run-1"]
+    assert _warnings(caplog)
+
+
 def test_to_index_entry_uses_completed_at() -> None:
     metadata = _metadata(
         run_id="run-7",

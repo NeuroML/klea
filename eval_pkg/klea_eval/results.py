@@ -193,8 +193,15 @@ class IndexEntry:
         source = "index entry"
         version = data.get("schema_version", SCHEMA_VERSION)
         metrics_path = data.get("metrics_path", INDEX_METRICS_PATH)
+        run_id = _checked_text(data.get("run_id"), "run_id", source)
+        try:
+            run_id = workspace.checked_run_id(run_id)
+        except workspace.WorkspaceError as exc:
+            raise ResultsError(
+                f"{source} field 'run_id' is not a valid run id: {run_id!r} ({exc})"
+            ) from exc
         return cls(
-            run_id=_checked_text(data.get("run_id"), "run_id", source),
+            run_id=run_id,
             case_id=_checked_text(data.get("case_id"), "case_id", source),
             status=_checked_text(data.get("status"), "status", source),
             timestamp=_checked_text(data.get("timestamp"), "timestamp", source),

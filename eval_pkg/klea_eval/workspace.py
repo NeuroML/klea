@@ -86,16 +86,43 @@ def runs_dir(root: Path | None = None) -> Path:
     return path
 
 
+def checked_run_id(run_id: str) -> str:
+    logger.debug(f"{run_id = }")
+    if not isinstance(run_id, str):
+        raise WorkspaceError(f"run id must be a string, got {type(run_id).__name__}")
+    value = run_id.strip()
+    if not value:
+        raise WorkspaceError("run id must not be empty")
+    if value in {".", ".."}:
+        raise WorkspaceError(f"invalid run id: {value!r}")
+    if (
+        "/" in value
+        or "\\" in value
+        or os.sep in value
+        or (os.altsep is not None and os.altsep in value)
+    ):
+        raise WorkspaceError(f"run id must not contain path separators: {value!r}")
+    if Path(value).is_absolute():
+        raise WorkspaceError(f"run id must not be an absolute path: {value!r}")
+    if len(value) >= 2 and value[1] == ":" and value[0].isalpha():
+        raise WorkspaceError(f"run id must not contain a drive letter: {value!r}")
+    if value.startswith(("\\\\", "//")):
+        raise WorkspaceError(f"run id must not be a UNC path: {value!r}")
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise WorkspaceError(f"run id must not contain control characters: {value!r}")
+    return value
+
+
 def run_dir(run_id: str, root: Path | None = None) -> Path:
     """Return the published run directory ``runs/<run_id>/``."""
-    path = runs_dir(root) / run_id
+    path = runs_dir(root) / checked_run_id(run_id)
     logger.debug(f"{path = }")
     return path
 
 
 def run_dir_tmp(run_id: str, root: Path | None = None) -> Path:
     """Return the run-under-construction directory ``runs/<run_id>.tmp/``."""
-    path = runs_dir(root) / f"{run_id}{TMP_SUFFIX}"
+    path = runs_dir(root) / f"{checked_run_id(run_id)}{TMP_SUFFIX}"
     logger.debug(f"{path = }")
     return path
 
