@@ -142,6 +142,7 @@ and the menu (`CommandRegistry.available`).
 | `/compact` | workflow | checkpoint | block | summarise and shorten the conversation memory |
 | `/init` | workflow | message | block | generate project guidance (`AGENTS.md`) |
 | `/skills [list\|load <name>\|unload <name>\|clear]` | session-state | checkpoint | block | list, load, unload, or clear session skills |
+| `/plan [markdown\|mermaid] [path]` | session-state | none | block | export the current plan as Markdown or as a Mermaid diagram |
 
 Planned server commands (present in code as `implemented=False`, not
 published yet): `/file`, `/webfetch`, `/run`.
@@ -174,6 +175,23 @@ workflow command that hands off *back into the normal path* with a
 synthesised query, so the ordinary planner/tool loop explores the project and
 writes `AGENTS.md` (a deliberately cheap first cut; see the backlog for a
 dedicated init node).
+`/plan` exports the current plan for reading outside the chat, so a plan can
+be reviewed, diffed or attached to a report.  A bare `/plan` reports whether a
+plan exists and how many steps it holds.  The two verbs write a file into the
+session project root (the process working directory when the state carries no
+project root) by default, named `<slug>-plan.md` (Markdown) and
+`<slug>-plan.mmd` (Mermaid), where `<slug>` is derived from the session goal; an
+explicit `path` argument overrides that location.  This is the same location
+`/export` writes to (the TUI writes `<slug>.md` in the client's working
+directory, while the web `/export` is a browser download); a
+missing or empty plan is reported instead of writing an empty file, an unknown
+verb is rejected with a usage message, and an unwritable path is reported
+rather than raised.  The Markdown export is authoritative: it carries the goal,
+every step's number, status and success criteria, the dependencies and the plan
+history.  The Mermaid export is a concise, cross-referenced overview of the same
+plan -- one node per step, an edge per `depends_on` entry, status `classDef`
+classes and node summaries truncated to 60 characters -- and names the Markdown
+file in a `%%` comment, so the two are read together.
 The attachment trio (`/file`, `/upload`, `/webfetch`) plus the session
 workspace is **deferred pending a use-case decision** -- see the backlog for
 the options (convert-to-workspace vs ingest-and-retrieve vs in-prompt).
