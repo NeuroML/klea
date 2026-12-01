@@ -330,11 +330,13 @@ number, `total` the number of plan steps), the same progress text the plaintext
 `display` shows, so the glyphed and plain renderings report the same position.
 RAG keeps the base behaviour and its payload is unchanged.
 
-The tool-execution status section body renders one markdown bullet per distinct
-tool, `- **<title>**: ok xN, failed xM`, grouped by the raw tool name, in
-first-seen call order, with a zero count omitted (a tool with no failures shows
-only `ok xN`); per-call detail stays in the section's `details` payload behind
-the collapsible.
+The tool-execution status section bodies are grouped the same way before
+dispatch and at the end of a round: one markdown bullet per distinct tool,
+keyed on the raw tool name and in first-seen call order.  The running
+(pre-dispatch) section labels each bullet `running` with no count suffix, while
+the finished section shows `ok xN` and `failed xM`, with a zero count omitted
+(a tool with no failures shows only `ok xN`); per-call detail stays in the
+section's `details` payload behind the collapsible.
 
 ### `usage`
 
