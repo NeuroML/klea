@@ -24,38 +24,48 @@ logger = logging.getLogger(__name__)
 NO_KERNEL = "CUDA error: no kernel image is available for execution on the device"
 
 
-def _fake_torch(root: Path, cuda_works: bool) -> None:
-    """Write a fake ``torch`` package that reports CUDA as available."""
-    pkg = root / "torch"
-    pkg.mkdir()
-    ones = (
-        "    return _Tensor([1] * n)"
-        if cuda_works
-        else f"    raise RuntimeError({NO_KERNEL!r} + '\\nSearch for ...')"
-    )
-    (pkg / "__init__.py").write_text(
+def _fake_torch(
+    root: Path,
+    cuda_available: bool = True,
+    cuda_works: bool = True,
+    capability: tuple[int, int] = (8, 6),
+) -> None:
+    """Write fake ``torch`` and ``torchvision`` packages for the probe."""
+    (root / "torch").mkdir()
+    (root / "torch" / "__init__.py").write_text(
         textwrap.dedent(
-            """
+            f"""
             from types import SimpleNamespace
 
-            class _Tensor(list):
-                def __add__(self, other):
+            __version__ = "2.9.0+cu130"
+            version = SimpleNamespace(cuda="13.0")
+
+            class _Tensor:
+                def __matmul__(self, other):
                     return self
 
                 def cpu(self):
                     return self
 
-            def ones(n, device=None):
-            """
-        )
-        + ones
-        + textwrap.dedent(
-            """
+            def _make(*args, **kwargs):
+                if not {cuda_works}:
+                    raise RuntimeError({NO_KERNEL!r} + "\\nSearch for ...")
+                return _Tensor()
 
-            backends = SimpleNamespace(cuda=SimpleNamespace(is_built=lambda: True))
-            cuda = SimpleNamespace(is_available=lambda: True)
+            rand = tensor = _make
+            float32 = "float32"
+            cuda = SimpleNamespace(
+                is_available=lambda: {cuda_available},
+                get_device_name=lambda i: "Fake GPU",
+                get_device_capability=lambda i: {capability!r},
+            )
             """
         )
+    )
+    (root / "torchvision").mkdir()
+    (root / "torchvision" / "__init__.py").write_text(
+        "from types import SimpleNamespace\n"
+        "ops = SimpleNamespace(nms=lambda boxes, scores, iou: boxes)\n"
     )
 
 
@@ -64,24 +74,44 @@ def driver(monkeypatch):
     """Pretend an NVIDIA driver is installed and no device is forced."""
     monkeypatch.delenv("DOCLING_DEVICE", raising=False)
     monkeypatch.setattr(gpu_check, "_has_nvidia_driver", lambda: True)
+    monkeypatch.setattr(gpu_check, "require_extra", lambda *a, **k: None)
+
+
+def _use_fake_torch(monkeypatch, tmp_path, **kwargs):
+    _fake_torch(tmp_path, **kwargs)
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
 
 
 def _no_probe(*args, **kwargs):
     raise AssertionError("probe should not run")
 
 
+def test_missing_torch_says_it_is_required(monkeypatch):
+    """Without torch the check fails with the install hint."""
+    import importlib.util
+
+    find_spec = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util,
+        "find_spec",
+        lambda name, *a: None if name == "torch" else find_spec(name, *a),
+    )
+    monkeypatch.setattr(gpu_check.subprocess, "run", _no_probe)
+
+    with pytest.raises(ImportError, match=r"torch is required.*klea_utils\[ingest\]"):
+        check_gpu()
+
+
 @pytest.mark.parametrize("device", ["cpu", "mps", "CPU"])
-def test_skipped_when_device_is_not_cuda(monkeypatch, device):
+def test_skipped_when_device_is_not_cuda(monkeypatch, driver, device):
     """A non-CUDA DOCLING_DEVICE skips the probe."""
     monkeypatch.setenv("DOCLING_DEVICE", device)
-    monkeypatch.setattr(gpu_check, "_has_nvidia_driver", lambda: True)
     monkeypatch.setattr(gpu_check.subprocess, "run", _no_probe)
     check_gpu()
 
 
-def test_skipped_without_nvidia_driver(monkeypatch):
+def test_skipped_without_nvidia_driver(monkeypatch, driver):
     """No NVIDIA driver means no CUDA, so the probe is not run."""
-    monkeypatch.delenv("DOCLING_DEVICE", raising=False)
     monkeypatch.setattr(gpu_check, "_has_nvidia_driver", lambda: False)
     monkeypatch.setattr(gpu_check.subprocess, "run", _no_probe)
     check_gpu()
@@ -92,8 +122,7 @@ def test_broken_gpu_raises_with_cpu_hint(monkeypatch, tmp_path, driver, device):
     """A GPU torch cannot run on stops with the CPU flags in the message."""
     if device:
         monkeypatch.setenv("DOCLING_DEVICE", device)
-    _fake_torch(tmp_path, cuda_works=False)
-    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    _use_fake_torch(monkeypatch, tmp_path, cuda_works=False, capability=(6, 1))
 
     with pytest.raises(GpuUnusableError) as exc:
         check_gpu()
@@ -102,15 +131,37 @@ def test_broken_gpu_raises_with_cpu_hint(monkeypatch, tmp_path, driver, device):
     logger.info(message)
     assert NO_KERNEL in message
     assert CPU_FLAGS in message
+    # The environment from the probe, like scripts/test_torch.py prints.
+    assert "Fake GPU, compute capability 6.1" in message
+    assert "torch 2.9.0+cu130, CUDA build 13.0" in message
     # One short line, not the traceback.
     assert "\n" not in message
 
 
-def test_working_gpu_passes(monkeypatch, tmp_path, driver):
-    """A GPU that runs the probe op does not raise."""
-    _fake_torch(tmp_path, cuda_works=True)
-    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
-    check_gpu()
+def test_working_gpu_passes(monkeypatch, tmp_path, driver, caplog):
+    """A GPU that runs the probe ops passes and logs what it found."""
+    _use_fake_torch(monkeypatch, tmp_path)
+    with caplog.at_level(logging.INFO, logger=gpu_check.__name__):
+        check_gpu()
+    assert "GPU check passed: Fake GPU, compute capability 8.6" in caplog.text
+    assert "may still fail" not in caplog.text
+
+
+def test_old_gpu_that_works_gets_a_warning(monkeypatch, tmp_path, driver, caplog):
+    """Below compute capability 7.0 the layout model may still fail."""
+    _use_fake_torch(monkeypatch, tmp_path, capability=(6, 1))
+    with caplog.at_level(logging.WARNING, logger=gpu_check.__name__):
+        check_gpu()
+    assert "may still fail" in caplog.text
+    assert CPU_FLAGS in caplog.text
+
+
+def test_no_cuda_in_torch_passes_quietly(monkeypatch, tmp_path, driver, caplog):
+    """A driver but a CPU-only torch: Docling uses the CPU, nothing to say."""
+    _use_fake_torch(monkeypatch, tmp_path, cuda_available=False)
+    with caplog.at_level(logging.INFO, logger=gpu_check.__name__):
+        check_gpu()
+    assert caplog.text == ""
 
 
 def test_probe_problems_are_ignored(monkeypatch, driver):
