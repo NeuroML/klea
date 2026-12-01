@@ -34,7 +34,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from klea_utils.graph.base import _apply_sqlite_pragmas
+from klea_utils.graph.base import (
+    _apply_sqlite_pragmas,
+    resolve_vacuum_min_free_pages,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +186,10 @@ class SessionStore:
         )
         # Timestamp of the last opportunistic purge (0 forces one on first use).
         self._last_credential_purge = 0.0
+        # Minimum number of free pages before a delete-triggered VACUUM runs
+        # (see ``vacuum``); ``<= 0`` disables it.  Resolved from the
+        # environment like the credential TTL above.
+        self._vacuum_min_free_pages = resolve_vacuum_min_free_pages()
         # Improve concurrency and durability for threaded access.  The
         # PRAGMAs are shared with the checkpoint store (see
         # ``klea_utils.graph.base.SQLITE_PRAGMAS``) so both databases use the
@@ -329,6 +336,7 @@ class SessionStore:
                 (user_id, chat_id),
             )
             self._conn.commit()
+            self._vacuum_locked()
         logger.debug("delete_chat(%s, %s)", user_id, chat_id)
 
     def delete_user_chats(self, user_id: str) -> None:
@@ -346,7 +354,90 @@ class SessionStore:
                 "DELETE FROM user_credentials WHERE user_id = ?", (user_id,)
             )
             self._conn.commit()
+            self._vacuum_locked()
         logger.debug("delete_user_chats(%s)", user_id)
+
+    # ------------------------------------------------------------------
+    # Space reclamation (VACUUM)
+    # ------------------------------------------------------------------
+
+    def _vacuum_locked(self, min_free_pages: int | None = None) -> bool:
+        """Reclaim free pages with ``VACUUM`` (caller holds the lock).
+
+        A full ``VACUUM`` rewrites the whole database file, so it only runs
+        when the database actually holds reclaimable pages: the freelist and
+        page counts are read first and the rewrite is skipped below the
+        threshold.  ``VACUUM`` cannot run inside a transaction, so the
+        connection is committed first.  A ``sqlite3.Error`` is logged and
+        swallowed -- space reclamation must never fail the delete that
+        triggered it.
+
+        :param min_free_pages: Override the configured threshold; ``<= 0``
+            disables the vacuum.
+        :returns: ``True`` when a ``VACUUM`` actually ran, else ``False``.
+        """
+        threshold = (
+            self._vacuum_min_free_pages
+            if min_free_pages is None
+            else int(min_free_pages)
+        )
+        if threshold <= 0:
+            return False
+        try:
+            free_row = self._conn.execute("PRAGMA freelist_count").fetchone()
+            free_pages = int(free_row[0]) if free_row else 0
+            if free_pages < threshold:
+                return False
+            page_row = self._conn.execute("PRAGMA page_count").fetchone()
+            page_count = int(page_row[0]) if page_row else 0
+            size_row = self._conn.execute("PRAGMA page_size").fetchone()
+            page_size = int(size_row[0]) if size_row else 0
+            # ``VACUUM`` fails inside an implicit transaction, so make sure
+            # the statements that freed the pages are committed first.
+            self._conn.commit()
+            self._conn.execute("VACUUM")
+            self._conn.commit()
+        except sqlite3.Error as exc:
+            logger.warning(f"VACUUM on {self._path} failed: {exc}")
+            return False
+        logger.info(
+            "Vacuumed %s: reclaimed %d free page(s) of %d (%d bytes)",
+            self._path,
+            free_pages,
+            page_count,
+            free_pages * page_size,
+        )
+        return True
+
+    def vacuum(self, *, min_free_pages: int | None = None) -> bool:
+        """Reclaim the space freed by deleted rows.
+
+        Runs a full ``VACUUM`` only when the database holds at least
+        *min_free_pages* free pages (default: the configured threshold, see
+        :func:`klea_utils.graph.base.resolve_vacuum_min_free_pages`), because
+        a full rewrite per delete would cost O(database size).
+
+        :param min_free_pages: Override the configured threshold; ``<= 0``
+            disables the vacuum.
+        :returns: ``True`` when a ``VACUUM`` actually ran, else ``False``.
+        """
+        with self._lock:
+            return self._vacuum_locked(min_free_pages)
+
+    async def avacuum(self, *, min_free_pages: int | None = None) -> bool:
+        """Async wrapper around :meth:`vacuum`, run in a worker thread.
+
+        ``VACUUM`` rewrites the file and can take a while on a large
+        database, so callers on the event loop should await this rather than
+        calling :meth:`vacuum` directly.
+
+        :param min_free_pages: Override the configured threshold; ``<= 0``
+            disables the vacuum.
+        :returns: ``True`` when a ``VACUUM`` actually ran, else ``False``.
+        """
+        import asyncio
+
+        return await asyncio.to_thread(self.vacuum, min_free_pages=min_free_pages)
 
     def rename_chat(self, user_id: str, chat_id: str, title: str) -> bool:
         """Update the display title of a chat.
