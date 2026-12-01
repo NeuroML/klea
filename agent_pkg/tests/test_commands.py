@@ -35,6 +35,205 @@ from langchain_core.messages import HumanMessage
 logger = logging.getLogger(__name__)
 
 
+def _skills_state(
+    query: str, items: list[DiscoveryItem] | None = None
+) -> KleaAgentState:
+    """Return an agent state carrying *items* as its session discovery."""
+    state = _state(query)
+    if items is not None:
+        state.discovery_persistent = Discovery(items=items)
+    return state
+
+
+def _skill_item(name: str = "my-skill") -> DiscoveryItem:
+    """Return a loaded-skill discovery item (source is the skill name)."""
+    return DiscoveryItem(source=name, content=f"body of {name}", origin="skill")
+
+
+class TestSkillsHandler:
+    """``/skills`` lists, loads, unloads and clears session skills (ADR-0063)."""
+
+    def test_skills_is_a_registered_server_command(self):
+        registry, handlers = build_agent_commands(source_available=False)
+        skills = registry.get("skills")
+        assert skills is not None
+        assert skills.side == "server"
+        assert skills.implemented is True
+        assert "skills" in handlers
+        verbs = {sub.name for sub in skills.subcommands}
+        assert {"list", "load", "unload", "clear"} <= verbs
+
+    async def test_bare_lists_loaded_skill_names(self):
+        node = _agent_node([])
+        updates = await node.execute(_skills_state("/skills", [_skill_item()]))
+        assert "my-skill" in updates["message_for_user"]
+
+    async def test_list_verb_reports_loaded_skill_names(self):
+        node = _agent_node([])
+        updates = await node.execute(_skills_state("/skills list", [_skill_item()]))
+        assert "my-skill" in updates["message_for_user"]
+
+    async def test_skills_list_is_ephemeral(self):
+        node = _agent_node([])
+        updates = await node.execute(_skills_state("/skills", [_skill_item()]))
+        assert updates["messages"] == []
+
+    async def test_unknown_name_reports_the_name(self):
+        node = _agent_node([])
+        updates = await node.execute(_skills_state("/skills load nope"))
+        assert "nope" in updates["message_for_user"]
+
+    async def test_unload_not_loaded_is_a_message_not_an_error(self):
+        node = _agent_node([])
+        updates = await node.execute(
+            _skills_state("/skills unload nope", [_skill_item()])
+        )
+        assert "nope" in updates["message_for_user"]
+
+    async def test_clear_drops_skill_items_and_keeps_instructions(self):
+        node = _agent_node([])
+        state = _skills_state(
+            "/skills clear",
+            [
+                DiscoveryItem(source="AGENTS.md", content="rules"),
+                _skill_item(),
+            ],
+        )
+        updates = await node.execute(state)
+        sources = [item.source for item in updates["discovery_persistent"].items]
+        assert "my-skill" not in sources
+        assert "AGENTS.md" in sources
+
+    async def test_cwd_keeps_a_loaded_skill_item(self, tmp_path):
+        target = tmp_path / "proj"
+        target.mkdir()
+        node = _agent_node([])
+        state = _skills_state(f"/cwd {target}", [_skill_item()])
+        updates = await node.execute(state)
+        assert updates["project_root"] == str(target)
+        sources = [item.source for item in updates["discovery_persistent"].items]
+        assert "my-skill" in sources
+
+    async def test_skills_load_success(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        skills_dir = tmp_path / ".agents" / "skills"
+        skill_dir = skills_dir / "my-skill"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: my-skill\ndescription: A test skill\n---\n\nSkill body text.\n",
+            encoding="utf-8",
+        )
+        for env_var in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "HOME"):
+            env_dir = tmp_path / env_var.lower()
+            env_dir.mkdir()
+            monkeypatch.setenv(env_var, str(env_dir))
+        monkeypatch.setattr(
+            sys.modules[build_agent_commands.__module__],
+            "AGENT_SKILLS_PATH",
+            skills_dir,
+            raising=False,
+        )
+        node = _agent_node([])
+        state = _skills_state("/skills load my-skill", [])
+        state.project_root = str(tmp_path)
+        updates = await node.execute(state)
+        items = updates["discovery_persistent"].items
+        loaded = [
+            item
+            for item in items
+            if item.origin == "skill" and item.source == "my-skill"
+        ]
+        assert len(loaded) == 1
+        assert "Skill body text." in loaded[0].content
+
+    async def test_skills_load_already_loaded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        skills_dir = tmp_path / ".agents" / "skills"
+        skill_dir = skills_dir / "my-skill"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: my-skill\ndescription: A test skill\n---\n\nSkill body text.\n",
+            encoding="utf-8",
+        )
+        for env_var in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "HOME"):
+            env_dir = tmp_path / env_var.lower()
+            env_dir.mkdir()
+            monkeypatch.setenv(env_var, str(env_dir))
+        monkeypatch.setattr(
+            sys.modules[build_agent_commands.__module__],
+            "AGENT_SKILLS_PATH",
+            skills_dir,
+            raising=False,
+        )
+        node = _agent_node([])
+        state = _skills_state("/skills load my-skill", [_skill_item()])
+        state.project_root = str(tmp_path)
+        updates = await node.execute(state)
+        assert "is already loaded." in updates["message_for_user"]
+
+    async def test_skills_load_cap_reached(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        skills_dir = tmp_path / ".agents" / "skills"
+        skill_dir = skills_dir / "second-skill"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\n"
+            "name: second-skill\n"
+            "description: Another skill\n"
+            "---\n"
+            "\n"
+            "Second skill body.\n",
+            encoding="utf-8",
+        )
+        for env_var in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "HOME"):
+            env_dir = tmp_path / env_var.lower()
+            env_dir.mkdir()
+            monkeypatch.setenv(env_var, str(env_dir))
+        monkeypatch.setattr(
+            sys.modules[build_agent_commands.__module__],
+            "AGENT_SKILLS_PATH",
+            skills_dir,
+            raising=False,
+        )
+        registry, handlers = build_agent_commands(
+            source_available=False, skills_max_loaded=1
+        )
+        cap_node = CommandNode(
+            logging.getLogger(__name__),
+            "Running command",
+            registry=registry,
+            handlers=handlers,
+        )
+        cast(Any, cap_node).write_custom_stream = lambda _event: None
+        state = _skills_state("/skills load second-skill", [_skill_item()])
+        state.project_root = str(tmp_path)
+        updates = await cap_node.execute(state)
+        assert "of at most" in updates["message_for_user"]
+
+    async def test_skills_unload_success(self) -> None:
+        node = _agent_node([])
+        state = _skills_state("/skills unload my-skill", [_skill_item()])
+        updates = await node.execute(state)
+        sources = [item.source for item in updates["discovery_persistent"].items]
+        assert "my-skill" not in sources
+        assert updates["message_for_user"].startswith("Unloaded skill '")
+
+    async def test_skills_clear_reports_count(self) -> None:
+        node = _agent_node([])
+        state = _skills_state("/skills clear", [_skill_item(), _skill_item()])
+        updates = await node.execute(state)
+        assert updates["message_for_user"] == "Removed 2 loaded skills."
+
+    async def test_skills_load_usage_without_name(self) -> None:
+        node = _agent_node([])
+        state = _skills_state("/skills load", [])
+        updates = await node.execute(state)
+        assert updates["message_for_user"].startswith("Usage: /skills load")
+
+
 def _state(query: str) -> KleaAgentState:
     """Return a minimal agent state with *query* as the only history entry."""
     return KleaAgentState(query=query, messages=[HumanMessage(content=query)])

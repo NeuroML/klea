@@ -102,3 +102,68 @@ def test_refresh_skips_when_mtime_unchanged(tmp_path):
 
     assert again is discovery
     assert again.items[0].content == "sentinel"
+
+
+def test_refresh_keeps_a_loaded_skill_item(tmp_path):
+    """A loaded skill is session state: instruction replay must not drop it."""
+    (tmp_path / "AGENTS.md").write_text("project rules")
+    discovery = Discovery(
+        items=[DiscoveryItem(source="my-skill", content="body", origin="skill")]
+    )
+
+    refreshed = refresh_project_files(discovery, tmp_path)
+
+    sources = [item.source for item in refreshed.items]
+    assert "my-skill" in sources
+    assert "AGENTS.md" in sources
+
+
+def test_refresh_without_instruction_file_keeps_a_skill_item(tmp_path):
+    """Clearing instruction items leaves skill items alone."""
+    discovery = Discovery(
+        items=[DiscoveryItem(source="my-skill", content="body", origin="skill")]
+    )
+
+    refreshed = refresh_project_files(discovery, tmp_path)
+
+    assert [item.source for item in refreshed.items] == ["my-skill"]
+
+
+def test_refresh_switching_root_keeps_a_skill_item(tmp_path):
+    """A /cwd-style root change reconciles instructions, not skills."""
+    first = tmp_path / "first"
+    first.mkdir()
+    (first / "AGENTS.md").write_text("first rules")
+    discovery = refresh_project_files(
+        Discovery(
+            items=[DiscoveryItem(source="my-skill", content="body", origin="skill")]
+        ),
+        first,
+    )
+    assert "AGENTS.md" in [item.source for item in discovery.items]
+
+    second = tmp_path / "second"
+    second.mkdir()
+    cleared = refresh_project_files(discovery, second)
+
+    assert [item.source for item in cleared.items] == ["my-skill"]
+
+
+def test_refresh_reconciles_instructions_and_keeps_a_skill_item(tmp_path):
+    """A root change reconciles instruction items and leaves a skill item alone."""
+    (tmp_path / "CLAUDE.md").write_text("claude rules")
+    discovery = Discovery(
+        items=[
+            DiscoveryItem(source="AGENTS.md", content="old rules"),
+            DiscoveryItem(source="my-skill", content="body", origin="skill"),
+        ]
+    )
+
+    refreshed = refresh_project_files(discovery, tmp_path)
+
+    sources = {item.source: item.content for item in refreshed.items}
+    assert sources == {"my-skill": "body", "CLAUDE.md": "claude rules"}
+    assert "AGENTS.md" not in sources
+    skill = next(item for item in refreshed.items if item.source == "my-skill")
+    assert skill.origin == "skill"
+    assert skill.content == "body"

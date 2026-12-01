@@ -245,6 +245,20 @@ come from server-side configuration the model cannot choose.  It is annotated
 root.  Marking it `checkpaths` would only produce spurious path requests for
 strings that are domains or store URIs.
 
+### Agent-local tools: `activate_skill`
+
+`activate_skill` is the agent's skill-activation tool (ADR-0063).  It is
+built into the agent rather than served over MCP, so its `ToolInfo` carries
+`server=None`; `/mcp disable` names a configured server, so it cannot hide
+this tool.  The tool is classified `read_only=True` / `destructive=False`, so
+it is disclosed and permitted at **both** access levels, `read_only`
+included, and it fails closed at dispatch like any other tool when it has
+been filtered out (for example by a deployment `tool_access` override or a
+narrowed suggested-tool set).  It reads only the skill files that discovery
+has already validated and resolved, so it declares no `checkpaths`: its
+boundary is the resolved skill set, not the project root, and its argument
+is a skill name rather than a path.
+
 ## The invocation axis: tool access levels
 
 Permission has two axes (ADR-0007): *may this tool be invoked?* and *may

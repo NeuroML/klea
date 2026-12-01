@@ -82,6 +82,18 @@ variables["outcome_details"] = self._optional_section(
 `_optional_section` is part of the `BaseLLMNode` contract; do not hand-roll
 the heading/empty check in a node.
 
+### The Planner skill catalog block
+
+The Planner's skill catalog is a worked example of Rule 2's conditional
+input.  `_get_skill_catalog` builds the block from the metadata of the
+skills discovery resolved -- `name` and `description` only, never a body --
+and the node renders it through `_optional_section`.  When no skill is
+available the heading and its body are omitted **together**; otherwise the
+block lists one entry per skill.  The block is placed in the user prompt as
+`skills_block`, not in the cacheable system prefix, because it changes per
+invocation (Rule 1, Rule 5).  ASCII only: no Unicode dashes, arrows, or
+ellipses.
+
 ## Rule 4 - Sentinels
 
 * Missing scalar: `(none)`.

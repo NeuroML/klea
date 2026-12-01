@@ -141,6 +141,7 @@ and the menu (`CommandRegistry.available`).
 | `/mcp [list\|enable <server>\|disable <server>]` | session-state | checkpoint | block | list configured MCP servers and their tools, or switch a server on/off for this chat |
 | `/compact` | workflow | checkpoint | block | summarise and shorten the conversation memory |
 | `/init` | workflow | message | block | generate project guidance (`AGENTS.md`) |
+| `/skills [list\|load <name>\|unload <name>\|clear]` | session-state | checkpoint | block | list, load, unload, or clear session skills |
 
 Planned server commands (present in code as `implemented=False`, not
 published yet): `/file`, `/webfetch`, `/run`.
@@ -222,9 +223,17 @@ Notes:
   tab; the TUI stops the worker and cancels server-side, then quits).  The web
   header's exit button runs the same action but confirms first.
 * Custom `/prompt` commands (opencode-style templates) expand to a normal
-  query and persist normally.  `/skills` is **designed, not implemented**: the
-  design is recorded in `adr/0063-skills-loading-and-discovery.md`, and the
-  skills code is not written yet (see backlog).
+  query and persist normally.  `/skills` is implemented per
+  `adr/0063-skills-loading-and-discovery.md`: it is a server-side
+  `session-state` command (`persists: checkpoint`, `while_streaming: block`)
+  that makes no model call.  `list` reports the available skills from their
+  `name`/`description` metadata only, without reading a body; `load` reads
+  one body on demand; `unload` drops one and `clear` drops them all.  The
+  loaded bodies are session `discovery_persistent` items, discovered over
+  precedence-ordered scopes (project over user over system), with a cap on
+  how many may be loaded and a bound on each body.  Because a user- or
+  system-scope skill is outside the project root and not version-controlled
+  with it, treat a loaded body as less trusted than the project's own files.
 * A leading `//` is not a command (the frontend and backend both treat it as
   ordinary text and send it as-is); a true single-slash escape is deferred
   since both sides must agree on it.
