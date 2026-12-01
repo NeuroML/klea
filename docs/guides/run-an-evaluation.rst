@@ -287,16 +287,17 @@ Reading the results
     klea-eval runs --case-id smoke-001 --status completed
     klea-eval show <run_id>              # <run_id>: <case_id> <status> pass|fail
     klea-eval summary --k 1              # suite_score, pass_at_k, input_output_ratio
-    klea-eval report results.json -o report.md
+    klea-eval report <workspace> -o report.md
 
 ``runs`` prints ``<run_id> <case_id> <status> <timestamp>`` per stored run and
 accepts ``--case-id`` and ``--status`` filters.  ``show`` reads one run back
 through the API.  ``summary`` prints ``suite_score``, ``pass_at_k`` and the output-to-input
 ``input_output_ratio``
 for ``--k`` attempts per case (default ``1``), plus the usage and retry lines
-described in :ref:`Reading the run metrics <eval-run-metrics>` below.  ``report`` renders a report from
-already collected results to ``--output`` / ``-o``, where ``-`` means standard
-output.
+described in :ref:`Reading the run metrics <eval-run-metrics>` below.  ``report``
+takes the run workspace root (the value passed to ``run --workspace``), reads
+``<workspace>/runs/index.jsonl`` and renders a report to ``--output`` / ``-o``,
+where ``-`` means standard output; it never takes a results JSON file.
 
 Artefacts are written under ``--workspace``.  Each case runs in its own
 directory, removed on success and on failure; what survives a successful run

@@ -300,11 +300,14 @@ klea-eval summary --k 3              # suite_score and pass_at_k
 klea-eval prune --keep 20            # archive beyond the window (ADR-0059)
 klea-eval prune --keep 20 --purge    # delete instead of archiving
 klea-eval prune --keep 20 --dry-run  # report the plan, touch nothing
-klea-eval report results.json -o report.md
+klea-eval report <workspace> -o report.md
 ```
 
 `show`, `runs`, `prune` and `summary` accept `--workspace` / `-w` and fall
 back to `$KLEA_EVAL_WORKSPACE`.
+
+`report` takes the run workspace root, not a results file, and reads
+`<workspace>/runs/index.jsonl`.
 
 `prune` archives by default: a run beyond the per-case window first gets an
 `ARCHIVED` marker written and fsynced beside its surviving `run.json`,

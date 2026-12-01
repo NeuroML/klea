@@ -209,7 +209,13 @@ def run(
 
 @app.command()
 def report(
-    results: str = typer.Argument(..., help="Path to the collected results."),
+    workspace: str = typer.Argument(
+        ...,
+        help=(
+            "Workspace root holding runs/index.jsonl "
+            "(the same path passed to run --workspace)."
+        ),
+    ),
     output: str = typer.Option(
         "-",
         "--output",
@@ -217,13 +223,13 @@ def report(
         help="Where to write the report; '-' means standard output.",
     ),
 ) -> None:
-    """Render a report from already collected evaluation results."""
+    """Render a report from the runs of an evaluation workspace root."""
     # Deferred import: the reporting stack pulls in the renderers and is only
     # needed once a command actually renders something.
     from klea_eval.reporting import write_report
 
-    logger.debug("klea-eval: rendering report for %s", results)
-    write_report(results, output)
+    logger.debug("klea-eval: rendering report for workspace %s", workspace)
+    write_report(workspace, output)
 
 
 @app.command()
