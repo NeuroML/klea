@@ -26,6 +26,8 @@
 - `klea-eval summary` now prints `input_output_ratio`, the suite's output tokens per input token over the aggregate totals, reported as `n/a` when no input tokens were recorded.
 - Eval metrics now report per-call LLM token usage and the peak context size of a single call, carried per turn, per run and per suite, and `klea-eval summary` prints the call count and the peak, reported as `n/a` when no per-call usage was recorded.
 - Eval metrics now report the evaluator retries a run needed and whether a case passed on its first attempt, and `klea-eval summary` prints the retry total and the first-try pass rate, reported as `n/a` when no case carried an evaluator verdict.
+- `klea-eval run` now defaults `--harness-seed` to the case's own `run_config.harness_seed`, so a case that pins a seed runs under it unless the flag overrides it.
+- A failed eval case now leaves its reason in `<run_id>.failure.jsonl` beside its run directory, so the cause survives the cleanup of the interrupted staging tree.
 
 - The user-facing `klea-eval` quickstart and CLI reference are now documented.
 - The `klea-eval` run guide now carries a complete, canonical reference for every measurement the harness records, aggregates and prints.
@@ -53,6 +55,9 @@
 - `klea headless` is now a client of the backend like `klea tui` and `klea web`: it accepts `-s/--server` to use an existing server, spawning a local one when nothing is listening and stopping it again on exit, so a headless run sees the same sessions, configuration and safety settings as the interactive clients.
 - Status panes: every status-section item is prefixed with its role marker wrapped in brackets (the Unicode glyph in `[...]`, and the already-bracketed ASCII fallback) so the marker is not mistaken for the item's own text, and consecutive items are separated by one blank line in the TUI and a spacing margin in the web pane, so each step stands apart.
 - `klea-eval run` now exits 4 when a completed case declared rubrics but recorded no grade, distinct from exit 1 for a failed case.
+- An eval run whose recorded checks are all unverifiable is now counted as ungraded rather than failed, so it is reported apart from a real failure and excluded from the suite's score and pass rates.
+- A read or schema error while reporting now exits 2, like the other run-configuration faults, instead of being reported as a run failure; `klea-eval check` reads the index strictly, so a damaged index line is named rather than silently skipped.
+- An unknown `--log-level` (or `$KLEA_LOG_LEVEL`) is now rejected with exit code 2 instead of silently falling back to `INFO`.
 - The hello-world sample suite's case fixtures now live under the run's `workspace/`, so the sample runs out of the box.
 - The `klea-eval` quickstart now documents the prerequisites for running an eval case.
 - Eval scoring is deterministic only (ADR-0061): a run's pass/fail, exit codes and metrics now derive solely from deterministic checks, with no judged verdict, and exit 4 means a rubric-declaring suite whose deterministic checks produced no grade.
@@ -83,11 +88,14 @@
 - Failed chat renames are now reported instead of being silently ignored.
 - Eval cases that completed without a grade now show as `ungraded` and are counted apart from `completed`, while the recorded case status and `run.json` stay `completed` and the exit code stays 0.
 - A completed eval case without rubrics no longer deflates the suite score and pass@k: ungraded and grade-missing cases are excluded from the case count and rate denominators, and the report's ungraded counter is no longer always zero.
-- `klea-eval run` uses `KLEA_EVAL_WORKSPACE` when `--workspace` is not given, and only then the current directory.
+- Every `klea-eval` command now resolves the workspace root the same way -- `--workspace`, then `$KLEA_EVAL_WORKSPACE`, then `~/.local/share/klea-eval` -- so `klea-eval run` no longer falls back to the current directory and all commands share one root.
 - Eval requests now send the staged per-case workspace as `client_context.cwd`, so tool and file cases no longer run in the eval process's directory.
 - An execution-check eval case now grades the files the agent actually produced, because the agent works in the run's `workspace/`.
 - A recorded failing eval grade now exits 1, while exit 4 stays reserved for a declared expectation that recorded no grade.
 - An eval run whose overwrite fails keeps its previous run directory and index entry, so a failed publish no longer loses the old results.
+- A rejected model override during an overwrite now keeps the previous run directory and its index line, instead of clearing the run before the override is validated.
+- Two overlapping overwrites of the same case no longer collide: each derives its own revision (and chat id) and never shares a staging directory.
+- An interrupted retention pass is now completed by the next one: an archived run whose workspace tree survived has it removed, and a purge whose index line survived has the line dropped.
 - A malformed or truncated `complete` payload now fails that eval turn instead of yielding a bogus case result.
 - Eval attempts and overwrites each allocate a fresh chat id, so retried cases no longer share conversation state.
 - An eval run's `run.json` is written before the COMPLETE marker, so an interrupted publish cannot leave a COMPLETE run without a manifest.
