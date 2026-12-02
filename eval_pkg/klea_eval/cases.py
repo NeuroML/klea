@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from klea_utils.paths import is_absolute_path
+
 from klea_eval.errors import CaseValidationError
 
 logger = logging.getLogger(__name__)
@@ -783,7 +785,7 @@ def _check_fixture_paths(
 
     for raw in _iter_fixture_strings(fixtures):
         candidate = Path(raw)
-        if _is_absolute_fixture_path(raw):
+        if is_absolute_path(raw):
             raise _fail(
                 f"absolute fixture path not allowed: '{raw}'",
                 source,
@@ -801,23 +803,6 @@ def _check_fixture_paths(
                 line_number,
                 case_id,
             ) from None
-
-
-def _is_absolute_fixture_path(raw: str) -> bool:
-    """Report whether a fixture path is absolute under POSIX or Windows rules.
-
-    The host's own path flavour is not enough: a POSIX-rooted path such as
-    ``/tmp/x`` has no drive, so it is not absolute on Windows, and the join in
-    :func:`_check_fixture_paths` would then fail the containment check and
-    report the wrong reason.  A leading separator (a POSIX root, or a rooted or
-    UNC Windows path) and a Windows drive prefix are therefore both rejected as
-    absolute on every host, before the containment check runs.
-    """
-    if Path(raw).is_absolute():
-        return True
-    if raw[:1] in ("/", "\\"):
-        return True
-    return len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha()
 
 
 def _iter_fixture_strings(value: Any) -> Iterator[str]:

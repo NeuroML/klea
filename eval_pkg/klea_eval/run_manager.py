@@ -44,6 +44,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from klea_utils.paths import is_absolute_path
+
 from klea_eval import workspace
 from klea_eval.cases import TestCase, Turn
 from klea_eval.identity import Identity, derive_identity
@@ -731,24 +733,6 @@ def _resolve_fixture_value(value: Any, base: Path, case_id: str, name: str) -> A
     return value
 
 
-def _is_absolute_fixture_path(raw: str) -> bool:
-    """Report whether a fixture path is absolute under POSIX or Windows rules.
-
-    The host's own path flavour is not enough: a POSIX-rooted path such as
-    ``/tmp/x`` has no drive, so it is not absolute on Windows, and the join in
-    :func:`_resolve_fixture_path` would then either accept a path that leaves
-    the fixture base or fail the containment check and report the wrong reason.
-    A leading separator (a POSIX root, or a rooted or UNC Windows path) and a
-    Windows drive prefix are therefore both rejected as absolute on every host,
-    before the containment check runs.
-    """
-    if Path(raw).is_absolute():
-        return True
-    if raw[:1] in ("/", "\\"):
-        return True
-    return len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha()
-
-
 def _resolve_fixture_path(raw: str, base: Path, case_id: str, name: str) -> Path:
     """Resolve one fixture path and reject absolute or escaping ones."""
     text = raw.strip()
@@ -758,7 +742,7 @@ def _resolve_fixture_path(raw: str, base: Path, case_id: str, name: str) -> Path
         )
 
     candidate = Path(text)
-    if _is_absolute_fixture_path(text):
+    if is_absolute_path(text):
         raise RunPreparationError(
             f"case '{case_id}' fixture '{name}' uses an absolute path: '{raw}'"
         )

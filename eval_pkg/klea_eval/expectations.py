@@ -54,6 +54,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from klea_utils.paths import is_absolute_path
+
 if TYPE_CHECKING:
     from klea_eval import cases, metrics
 
@@ -440,26 +442,6 @@ def _check_expected_output(
     return checks
 
 
-def _is_cross_flavour_absolute(file_path: str) -> bool:
-    """Return whether ``file_path`` is absolute under POSIX or Windows rules.
-
-    ``Path.is_absolute`` only knows the host flavour, so a POSIX run would
-    treat ``C:/runs/out.txt`` as a relative name.  A leading separator (POSIX
-    root or rooted/UNC Windows path) and a drive prefix are refused as well,
-    so the verdict does not depend on where the harness happens to run.
-    """
-    if Path(file_path).is_absolute():
-        logger.debug(f"{file_path = } is absolute for the host flavour")
-        return True
-    if file_path[:1] in ("/", "\\"):
-        logger.debug(f"{file_path = } starts with a path separator")
-        return True
-    if len(file_path) >= 2 and file_path[0].isalpha() and file_path[1] == ":":
-        logger.debug(f"{file_path = } carries a drive prefix")
-        return True
-    return False
-
-
 def _resolve_output(file_path: str, root: Path) -> tuple[Path | None, str | None]:
     """Resolve an expected output path inside ``root``, or explain why not.
 
@@ -469,7 +451,7 @@ def _resolve_output(file_path: str, root: Path) -> tuple[Path | None, str | None
     is a failed check too.
     """
     candidate = Path(file_path)
-    if _is_cross_flavour_absolute(file_path):
+    if is_absolute_path(file_path):
         return None, "the expected output path is absolute"
 
     try:
