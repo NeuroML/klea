@@ -115,6 +115,15 @@ belongs to, or `docs` for planning-only commits.
 
 Points discovered while delivering P1-P7; later phases must respect them.
 
+- Plain runs now take the per-run lock (`<run_id>.run.lock` beside the run
+  directory), so a plain run can neither observe nor discard a concurrent
+  attempt's staging tree; only an overwrite still increments the revision
+  inside that lock.
+- Retention revalidates each planned action against the on-disk run record
+  under the same per-run lock and skips a stale plan entry, and every run lock
+  is released before the index lines are dropped (per-run lock outer, index
+  lock inner).
+
 - `ty check` must be scoped to `eval_pkg` (`ty check eval_pkg`). Running it over
   the whole repository reports pre-existing errors in other packages, so only
   the eval package is checked before a phase commit.

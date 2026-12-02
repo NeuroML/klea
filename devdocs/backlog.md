@@ -210,6 +210,10 @@ remaining ordered phases and deferred items.
   `eval_pkg/klea_eval/runners/http.py`), so relaxing the permission root has
   to follow that cwd -- the harness keeps pinning the run workspace while the
   agent stops gating paths.
+- `klea-eval summary` / `api.suite_summary` cannot know the scheduled case
+  set when `case_ids` is not supplied, so a scheduled case that published no
+  run cannot be scored there (unlike `scoring.aggregate_suite`, which scores
+  it as 0.0).
 
 ## Infrastructure / correctness
 

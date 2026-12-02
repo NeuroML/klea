@@ -13,7 +13,7 @@
 - Skills: discover SKILL.md skills from the project, user and system directories, list/load/unload them with /skills, and let the agent activate them with the activate_skill tool.
 - The plan pane now marks the steps dispatched in the current parallel round, so a fan-out round no longer looks idle.
 - Chat-renderable tool results and status sections can now carry structured content blocks (plain text, ordered item lists, labelled field lists) whose items are tagged with a status role (`ok`, `error`, `current`, `pending`, `plain`), so the frontends mark the step that is currently in progress instead of re-parsing free text; a reader that does not know a block's contract version falls back to the plain display text.
-- Eval run identity now includes the per-role model overrides, the resolved models and the endpoint URL, so runs using different models no longer collide in the results index.
+- Eval run identity now includes the per-role model overrides and the endpoint URL, so runs using different models no longer collide in the results index.
 - A completed eval run that is missing from the results index is re-indexed from its stored artefacts instead of being re-run.
 - `klea-eval report` renders a per-case summary and the run counters from a results index (new `klea_eval.reporting` writer).
 - `klea-eval report` now also lists the run directories that carry no results-index line, marking each `index=missing` and counting it in a new `unindexed` counter, so a failed run from an earlier invocation stays visible in the report.
@@ -81,6 +81,8 @@
 
 - Stopping a run while a tool is running now leaves a block in the chat for each running call, saying it may still be running and should be terminated manually, and the block is still there after a reload.
 - The tool-execution status section no longer renders a dispatching round's raw tool-call records: it shows only the grouped per-tool lines, so no JSON blob appears in the pane.
+- Initial eval runs now take the per-run lock as well, so a plain run can no longer observe or discard a concurrent attempt's staging tree.
+- Eval retention now revalidates each planned purge or archive against the stored run record under that run's lock, so a stale plan entry is skipped instead of deleting a run.
 
 - TUI status pane: no longer draws two horizontal separators above the plan section.
 - Web UI: opening the same local server via `localhost`, a LAN IP, or a docker bridge IP now shares one `user_id` (and therefore the same chat sessions) instead of minting a new cookie identity per hostname; secondary LAN NICs are found via `ifaddr` (same approach as NiceGUI's welcome URLs) so multi-homed hosts no longer fall back to a cookie for one of their own IPs.
