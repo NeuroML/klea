@@ -537,6 +537,17 @@ def _decode_output(
     return decoded, _check(turn_number, KIND_FORMAT_DECODE, target, OUTCOME_PASS, None)
 
 
+def _normalise_newlines(text: str) -> str:
+    """Collapse CRLF and lone CR line endings to LF before comparing content.
+
+    A file produced on Windows legitimately holds ``\r\n`` line endings, so a
+    literal comparison would reject content that differs only in its line-ending
+    convention.  Normalising both sides keeps ``exact_match`` exact while making
+    the rule platform independent.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def _check_validation_rule(
     turn_number: int, target: str, rule: str, decoded: Any, expected: Any
 ) -> ExpectationCheck:
@@ -560,8 +571,8 @@ def _check_validation_rule(
             f"validation_rule '{rule}' has no expected value in the case schema",
         )
 
-    actual = _as_text(decoded)
-    wanted = _as_text(operand)
+    actual = _normalise_newlines(_as_text(decoded))
+    wanted = _normalise_newlines(_as_text(operand))
     if rule == RULE_EXACT_MATCH:
         matched = actual == wanted
     else:
