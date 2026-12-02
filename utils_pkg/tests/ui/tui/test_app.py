@@ -512,7 +512,11 @@ async def test_review_panel_with_long_section_scrolls(fake_backend, make_app):
         await _settle(pilot, app)
         assert app.screen.query_one(HitlPanel)
         panel = app.screen.query_one(HitlPanel)
-        assert panel.max_scroll_y > 0
+        # The plan overflows the payload region, which scrolls on its own, while
+        # the footer (with Approve/Decline) stays pinned inside the panel.
+        assert panel.query_one(".hitl-text").max_scroll_y > 0
+        footer = panel.query_one(".hitl-footer")
+        assert footer.region.bottom <= panel.content_region.bottom
         app.screen.query_one("#hitl-approve", Button).press()
         await _settle(pilot, app)
 

@@ -22,7 +22,7 @@ Run every command below from the repository root.
 ## Headless measurement
 
 ```
-timeout 180 uv run python utils_pkg/tests/ui/tui/preview_permission_panel.py --measure
+timeout 180 uv run python utils_pkg/tests/ui/tui/preview_permission_panel.py --measure [--panel permission|review|input|state-edit]  # default: permission; --help lists panels
 ```
 
 Exit status 0 is expected.  It prints, for 80x24 and then 120x40: the panel
