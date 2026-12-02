@@ -139,8 +139,8 @@ These are sent to the graph and run there.
        argument it reports the current stance.
    * - ``/hitl``
      - ``/hitl [on|off]``
-      - Show or turn human-in-the-loop approvals on or off; with no argument it
-        reports the current setting.
+     - Show or turn human-in-the-loop approvals on or off; with no argument it
+       reports the current setting.
    * - ``/plan``
      - ``/plan [markdown|mermaid] [path]``
      - Export the current plan; with no argument it reports whether a plan

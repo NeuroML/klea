@@ -382,13 +382,20 @@ The review, input and permission asks share one visual grammar, so a long ask
 stays readable while the transcript keeps scrolling beneath it and the panel
 does not change height under the reader (ADR-0046, ADR-0007).
 
-Inside a panel only the prompt text scrolls.  The permission and state-editor
-asks put it in a `VerticalScroll(classes="hitl-text")` that takes the space
-left in the bounded panel and is the only region that scrolls; the panel
-itself no longer scrolls, so the reader's place is kept while the text region
-scrolls internally.  Their Submit/Cancel or Save/Cancel row sits in a
-`Vertical(classes="hitl-footer")` beneath it, which is auto-height and never
-shrinks, so a long ask never pushes its answer controls out of view.
+Inside a panel only the prompt text scrolls.  Every ask puts its payload in a
+`VerticalScroll(classes="hitl-text")`, and the shared base rule
+`HitlDecisionPanel .hitl-text` gives it `height: 1fr; max-height: 100%` with
+`overflow-y: auto`.  It therefore takes exactly the rows the auto-height
+`Vertical(classes="hitl-footer")` beneath it leaves, and is the only region
+that scrolls; the panel itself does not scroll, so the reader's place is kept
+while the payload scrolls internally.  The footer -- the Submit/Cancel or
+Save/Cancel row, with the review feedback box and the input answer boxes
+composed inside it -- stays pinned to the panel bottom, so a long ask never
+pushes its answer controls out of view.  `PermissionPanel` previously
+overrode the text rule in its `DEFAULT_CSS` to the same `1fr` / `100%`; that
+override was removed because the base rule now covers it.  `StateEditPanel`
+is the exception: only its Save/Cancel row is pinned, while its per-field
+editors scroll inside the payload region above it.
 
 The permission ask groups its paths by plan step.  `_step_static(line,
 coverage)` renders one bold `Step N: summary` heading on the same markup-free

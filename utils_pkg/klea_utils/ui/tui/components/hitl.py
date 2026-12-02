@@ -158,16 +158,12 @@ class HitlDecisionPanel(Vertical):
         margin-top: 1;
     }
     HitlDecisionPanel .hitl-text {
-        height: auto;
-        max-height: 70%;
+        height: 1fr;
+        max-height: 100%;
         overflow-y: auto;
     }
     HitlDecisionPanel .hitl-footer {
         height: auto;
-    }
-    PermissionPanel .hitl-text {
-        height: 1fr;
-        max-height: 100%;
     }
     """
 
