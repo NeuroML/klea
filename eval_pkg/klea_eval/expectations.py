@@ -440,15 +440,36 @@ def _check_expected_output(
     return checks
 
 
+def _is_cross_flavour_absolute(file_path: str) -> bool:
+    """Return whether ``file_path`` is absolute under POSIX or Windows rules.
+
+    ``Path.is_absolute`` only knows the host flavour, so a POSIX run would
+    treat ``C:/runs/out.txt`` as a relative name.  A leading separator (POSIX
+    root or rooted/UNC Windows path) and a drive prefix are refused as well,
+    so the verdict does not depend on where the harness happens to run.
+    """
+    if Path(file_path).is_absolute():
+        logger.debug(f"{file_path = } is absolute for the host flavour")
+        return True
+    if file_path[:1] in ("/", "\\"):
+        logger.debug(f"{file_path = } starts with a path separator")
+        return True
+    if len(file_path) >= 2 and file_path[0].isalpha() and file_path[1] == ":":
+        logger.debug(f"{file_path = } carries a drive prefix")
+        return True
+    return False
+
+
 def _resolve_output(file_path: str, root: Path) -> tuple[Path | None, str | None]:
     """Resolve an expected output path inside ``root``, or explain why not.
 
-    An absolute path is rejected outright, as is any path whose resolved form
-    leaves the run workspace (``..`` components, symlinks); a path that stays
-    inside but names no regular file is a failed check too.
+    An absolute path -- POSIX, Windows drive or UNC -- is rejected outright, as
+    is any path whose resolved form leaves the run workspace (``..``
+    components, symlinks); a path that stays inside but names no regular file
+    is a failed check too.
     """
     candidate = Path(file_path)
-    if candidate.is_absolute():
+    if _is_cross_flavour_absolute(file_path):
         return None, "the expected output path is absolute"
 
     try:
