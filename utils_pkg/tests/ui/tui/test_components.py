@@ -315,6 +315,17 @@ class TestCommandSuggestions:
             "model",
         ]
 
+    def test_alias_prefix_matches_the_command(self):
+        metadata = _mode_metadata()
+        metadata["aliases"] = ["md"]
+        catalogue = build_catalogue([metadata])
+        # ``mode`` does not start with ``md``, so the match is the alias.
+        assert [c.name for c in CommandSuggestions.matches("/md", catalogue)] == [
+            "mode"
+        ]
+        # A space still ends the completion, alias or not.
+        assert CommandSuggestions.matches("/md ", catalogue) == []
+
     def test_space_ends_completion(self):
         catalogue = build_catalogue([_mode_metadata()])
         assert CommandSuggestions.matches("/mode ", catalogue) == []

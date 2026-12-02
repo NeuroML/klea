@@ -11,6 +11,7 @@
 ### Added
 
 - Skills: discover SKILL.md skills from the project, user and system directories, list/load/unload them with /skills, and let the agent activate them with the activate_skill tool.
+- TUI: pressing Tab in the composer completes a `/command` prefix to the full command name.
 - The plan pane now marks the steps dispatched in the current parallel round, so a fan-out round no longer looks idle.
 - Chat-renderable tool results and status sections can now carry structured content blocks (plain text, ordered item lists, labelled field lists) whose items are tagged with a status role (`ok`, `error`, `current`, `pending`, `plain`), so the frontends mark the step that is currently in progress instead of re-parsing free text; a reader that does not know a block's contract version falls back to the plain display text.
 - Eval run identity now includes the per-role model overrides and the endpoint URL, so runs using different models no longer collide in the results index.

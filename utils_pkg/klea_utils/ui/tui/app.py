@@ -184,14 +184,6 @@ def _view_toggle_text(view: str) -> Text:
 class KleaTuiScreen(Screen):
     """The single screen: a chat panel and a status panel side by side."""
 
-    #: A terminal sends Ctrl+I as a Tab character, and ``Screen``'s default
-    #: Tab binding (``focus_next``) would otherwise swallow it.  Bind Tab here
-    #: (priority) to always toggle the transcript/inspector view, so Ctrl+I /
-    #: Tab works from anywhere on the screen rather than cycling focus.
-    BINDINGS: ClassVar[list[Binding]] = [
-        Binding("tab", "toggle_view", "Inspector", priority=True),
-    ]
-
     def __init__(self, ctx: TuiContext) -> None:
         """Build the screen for *ctx*.
 
@@ -383,8 +375,8 @@ class KleaTuiScreen(Screen):
     async def action_toggle_view(self) -> None:
         """Toggle the transcript/inspector view.
 
-        Backs the priority ``tab`` binding (see :attr:`BINDINGS`): a terminal
-        sends Ctrl+I as Tab, so Tab toggles the view from anywhere on the
+        Backs the app-level ``ctrl+i`` binding (see :attr:`BINDINGS`): a terminal
+        sends Ctrl+I, so Ctrl+I toggles the view from anywhere on the
         screen (rather than cycling focus).
         """
         await self.toggle_view()

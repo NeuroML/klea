@@ -191,6 +191,14 @@ to the graph, which runs it.  The path-check and HITL toggles arrive this way --
 `/hitl` (`on|off`) -- so the TUI only dispatches them, with no local state of
 its own.
 
+Typing `/` in the composer lists the matching commands, and a command's aliases
+match as well.  `Tab` completes a bare `/prefix` to the first matching
+command's name plus a trailing space, so the next keystroke starts its
+arguments.  Completion covers command names and aliases only: verbs and
+argument values are out of scope, and an input that is not a matching
+`/prefix` (plain text, a value containing a space, a non-matching prefix)
+leaves `Tab` to focus navigation.
+
 ## Event consumption
 
 The event catalogue and payload shapes are fixed by `system/streams.md`; the

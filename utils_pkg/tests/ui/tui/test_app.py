@@ -87,6 +87,40 @@ async def _settle(pilot, app) -> None:
     await pilot.pause()
 
 
+async def test_tab_completes_a_slash_command(fake_backend, make_app):
+    """Tab expands a bare ``/prefix`` to the full command plus a space."""
+    app = make_app()
+    async with app.run_test() as pilot:
+        await _settle(pilot, app)
+        field = app.screen.query_one("#query-input", TextArea)
+        field.focus()
+        field.text = "/hel"
+        await pilot.press("tab")
+        await pilot.pause()
+
+        assert field.text == "/help "
+
+
+async def test_tab_leaves_unmatched_input_unchanged(fake_backend, make_app):
+    """Tab does not rewrite plain text or a ``/prefix`` that matches nothing."""
+    app = make_app()
+    async with app.run_test() as pilot:
+        await _settle(pilot, app)
+        field = app.screen.query_one("#query-input", TextArea)
+
+        field.focus()
+        field.text = "hi"
+        await pilot.press("tab")
+        await pilot.pause()
+        assert field.text == "hi"
+
+        field.focus()
+        field.text = "/zzz"
+        await pilot.press("tab")
+        await pilot.pause()
+        assert field.text == "/zzz"
+
+
 async def test_streaming_renders_progress_and_complete(fake_backend, make_app):
     """A query streams progress then renders the final message."""
     fake_backend.scripts = [
@@ -1522,7 +1556,7 @@ async def test_exit_command_stops_run_then_quits(fake_backend, make_app, monkeyp
 
 
 async def test_toggle_inspector_view(fake_backend, make_app):
-    """Tab (what a terminal sends for Ctrl+I) toggles the inspector view."""
+    """Ctrl+I toggles the inspector view."""
     fake_backend.scripts = [
         [
             {
@@ -1538,25 +1572,25 @@ async def test_toggle_inspector_view(fake_backend, make_app):
         await _submit(pilot, app, "hi")
         await _settle(pilot, app)
         app.screen.query_one("#query-input", TextArea).focus()
-        await pilot.press("tab")
+        await pilot.press("ctrl+i")
         await pilot.pause()
         inspector = app.screen.query_one("#inspector")
         assert inspector.display is True
         assert list(inspector.query(Collapsible))
         # Toggling back returns to the transcript.
-        await pilot.press("tab")
+        await pilot.press("ctrl+i")
         await pilot.pause()
         assert inspector.display is False
 
 
-async def test_tab_toggles_view_from_anywhere(fake_backend, make_app):
-    """Tab (Ctrl+I) toggles the view even when the query input is not focused."""
+async def test_ctrl_i_toggles_view_from_anywhere(fake_backend, make_app):
+    """Ctrl+I toggles the view even when the query input is not focused."""
     app = make_app()
     async with app.run_test() as pilot:
         await _settle(pilot, app)
         app.screen.query_one("#query-input", TextArea).blur()
         await pilot.pause()
-        await pilot.press("tab")
+        await pilot.press("ctrl+i")
         await pilot.pause()
         assert app.screen.query_one("#inspector").display is True
 
@@ -2251,7 +2285,7 @@ async def test_inspector_details_with_brackets_render(fake_backend, make_app):
         await _submit(pilot, app, "hi")
         await _settle(pilot, app)
         app.screen.query_one("#query-input", TextArea).focus()
-        await pilot.press("tab")
+        await pilot.press("ctrl+i")
         await pilot.pause()
         inspector = app.screen.query_one("#inspector")
         for collapsible in inspector.query(Collapsible):
