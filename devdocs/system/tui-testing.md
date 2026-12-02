@@ -97,6 +97,10 @@ checked with `isinstance(app.screen, SessionPicker)`.
   `agent_pkg/klea_agent/ui/tui/`, `rag_pkg/klea_rag/ui/tui/`.
 * Harness: `utils_pkg/tests/ui/tui/conftest.py`; the web counterpart is
   `system/web-ui-testing.md`.
+* Preview harness (manual, not pytest-collected):
+  `utils_pkg/tests/ui/tui/preview_permission_panel.py` and its `README.md` --
+  `--measure` prints panel geometry headlessly; `textual run --dev` with
+  `textual console` hot-reloads `preview_permission_panel.tcss`.
 * Contract: `system/tui.md` (ADR-0050 invariants); event payloads:
   `system/streams.md`.
 * Textual testing API: `textual.app.App.run_test`, `textual.pilot.Pilot`.

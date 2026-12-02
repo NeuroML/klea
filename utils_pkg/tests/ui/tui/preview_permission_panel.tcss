@@ -1,0 +1,35 @@
+/*
+ * Layout context for the PermissionPanel preview harness.
+ *
+ * Textual resolves CSS_PATH relative to the module file, so this stylesheet
+ * lives next to preview_permission_panel.py.
+ *
+ * THIS FILE IS THE TWEAK POINT: paste candidate values here and let
+ * `textual run --dev utils_pkg/tests/ui/tui/preview_permission_panel.py`
+ * hot reload them on save.
+ *
+ * It currently reproduces only the app-level rules the panel relies on and
+ * deliberately does NOT override HitlDecisionPanel, so the first measurement
+ * reflects production CSS:
+ *
+ *   HitlDecisionPanel          height: 2fr            (hitl.py)
+ *   HitlDecisionPanel .hitl-text   height: auto; max-height: 70%; overflow-y: auto
+ *   HitlDecisionPanel .hitl-footer height: auto
+ *   HitlDecisionPanel .perm-request height: auto; margin-top: 1
+ *   PermissionPanel .hitl-text  height: 1fr; max-height: 100%
+ *
+ * The real app also has a #chat-panel sibling (width: 3fr; height: 100%) and
+ * a hidden #query-input-frame; both are omitted here, so absolute row counts
+ * can differ from the app.  The internal split -- text region vs footer vs
+ * slack -- is what this harness measures and is parent independent at a
+ * given panel height.
+ */
+
+.actions {
+    height: auto;
+    margin-top: 1;
+}
+
+.actions Button {
+    margin-right: 2;
+}
