@@ -12,7 +12,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from klea_utils.mcp.path_detect import resolve_path_arguments
+from klea_utils.mcp.path_detect import (
+    _resolve_against,
+    _resolve_relative_value,
+    resolve_path_arguments,
+)
 from klea_utils.mcp.schemas import ToolInfo
 
 
@@ -144,3 +148,50 @@ def test_default_root_is_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     out = resolve_path_arguments({"path": "a.txt"}, None)
     assert out == {"path": str(Path(tmp_path).resolve() / "a.txt")}
+
+
+def test_resolve_against_posix_absolute_token_not_anchored_under_root(tmp_path):
+    """A POSIX-absolute token is not joined onto the project root.
+
+    Regression: the host-flavour ``Path.is_absolute`` check treated ``/etc/x``
+    as relative on Windows and rewrote it to ``<root>/etc/x``.
+    """
+    root = tmp_path / "root"
+    root.mkdir()
+
+    resolved = _resolve_against("/etc/x", root)
+
+    assert resolved is not None
+    assert resolved.name == "x"
+    assert resolved != (root / "etc" / "x").resolve()
+    assert not resolved.is_relative_to(root.resolve())
+
+
+def test_resolve_against_relative_token_is_anchored_under_root(tmp_path):
+    """A genuinely relative token still resolves against the project root."""
+    root = tmp_path / "root"
+    root.mkdir()
+
+    assert _resolve_against("sub/a.txt", root) == (root / "sub" / "a.txt").resolve()
+
+
+def test_resolve_relative_value_drive_rooted_token_left_as_is(tmp_path):
+    """A drive-rooted token counts as absolute and is not rewritten.
+
+    Regression: on a POSIX host the host-flavour ``Path.is_absolute`` check
+    reported ``C:/outside/x`` as relative and returned a root-joined path.
+    """
+    root = tmp_path / "root"
+    root.mkdir()
+
+    assert _resolve_relative_value("C:/outside/x", root) is None
+
+
+def test_resolve_relative_value_relative_token_is_absolute(tmp_path):
+    """A genuinely relative token is still made absolute against the root."""
+    root = tmp_path / "root"
+    root.mkdir()
+
+    assert _resolve_relative_value("sub/a.txt", root) == str(
+        (root / "sub" / "a.txt").resolve()
+    )

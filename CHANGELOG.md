@@ -14,7 +14,27 @@
 - TUI: pressing Tab in the composer completes a `/command` prefix to the full command name.
 - The plan pane now marks the steps dispatched in the current parallel round, so a fan-out round no longer looks idle.
 - Chat-renderable tool results and status sections can now carry structured content blocks (plain text, ordered item lists, labelled field lists) whose items are tagged with a status role (`ok`, `error`, `current`, `pending`, `plain`), so the frontends mark the step that is currently in progress instead of re-parsing free text; a reader that does not know a block's contract version falls back to the plain display text.
+- Eval run identity now includes the per-role model overrides and the endpoint URL, so runs using different models no longer collide in the results index.
+- A completed eval run that is missing from the results index is re-indexed from its stored artefacts instead of being re-run.
+- `klea-eval report` renders a per-case summary and the run counters from a results index (new `klea_eval.reporting` writer).
+- `klea-eval report` now also lists the run directories that carry no results-index line, marking each `index=missing` and counting it in a new `unindexed` counter, so a failed run from an earlier invocation stays visible in the report.
+- `klea-eval check` verifies the eval run index against the run directories and, with `--repair`, re-indexes a completed run the index omits and drops duplicate or orphaned index lines, naming every dropped run id.
+- Eval runs record in `run.json` whether a case declares rubrics, and the report and CLI distinguish ungraded cases (no rubrics, no grade) from grade-missing cases (rubrics declared but no grade recorded).
+- Eval runs now persist a reduced per-turn ``transcript.jsonl`` record (turn number, role, input, output, status, error) so a stored run can be reconstructed or a failed one explained; it is a diagnostics record, not a grading input.
 - The plan status now opens with a truncated `Goal: ...` line followed by a blank line, so concurrent sessions can be told apart at a glance.
+- Eval runs now grade `expected_outputs` and `tool_expectations` against each run, resolving referenced files under the run's workspace and comparing against `expected_content` where a case supplies it.
+- Per-tool call details (name, arguments, error) are retained in the run metrics, so tool expectations can be graded.
+- Eval metrics now report a provider-independent normalised token unit -- fresh input tokens at weight 1, cached input tokens at weight 0.1 in place of the input tokens they substitute for, and output tokens on their own tunable weight -- so cost stays comparable across providers without a pinned price table.
+- `klea-eval summary` now prints `input_output_ratio`, the suite's output tokens per input token over the aggregate totals, reported as `n/a` when no input tokens were recorded.
+- Eval metrics now report per-call LLM token usage and the peak context size of a single call, carried per turn, per run and per suite, and `klea-eval summary` prints the call count and the peak, reported as `n/a` when no per-call usage was recorded.
+- Eval metrics now report the evaluator retries a run needed and whether a case passed on its first attempt, and `klea-eval summary` prints the retry total and the first-try pass rate, reported as `n/a` when no case carried an evaluator verdict.
+- `klea-eval run` now defaults `--harness-seed` to the case's own `run_config.harness_seed`, so a case that pins a seed runs under it unless the flag overrides it.
+- A failed eval case now leaves its reason in `<run_id>.failure.jsonl` beside its run directory, so the cause survives the cleanup of the interrupted staging tree.
+
+- The user-facing `klea-eval` quickstart and CLI reference are now documented.
+- The `klea-eval` run guide now carries a complete, canonical reference for every measurement the harness records, aggregates and prints.
+- Eval cases can declare their own `command` and a per-case `command_timeout`; the harness runs it once in the run workspace and grades it on its exit status only, recording the command and the exit code.
+- The harness now ships a hello-world sample suite whose case-authored command grades on exit status, exercising execution-based verification end to end.
 - Streamed events now carry node/run identity, a per-node LLM-call count and a 0-based tool-call retry count (add one for an attempt number), so an evaluation harness can attribute and trace them.
 - Path-check modes and a non-interactive permission stance for file access.
 - An on/off toggle for human-in-the-loop (HITL) approvals.
@@ -32,9 +52,20 @@
 
 ### Changed
 
+- Eval case files now reject an undefined `validation_rule` and the reserved `binary` output format, and may declare `expected_content` as the text a produced file is compared against.
+- An unknown model-override role now aborts `klea-eval run` before any case runs with exit code 2, instead of failing each case.
+- `klea-eval prune` now archives runs that fall outside the retention window instead of deleting them: an older run keeps its `run.json`, `metrics.jsonl` and index line, and only its workspace tree is removed; pass `--purge` to delete the whole run directory and drop its index line as before.
 - `klea-stores-create chunk` and `build` now check the GPU before converting and, when torch cannot run on it, stop with a one-line hint to use `DOCLING_DEVICE=cpu` instead of failing every file with a CUDA traceback.
 - `klea headless` is now a client of the backend like `klea tui` and `klea web`: it accepts `-s/--server` to use an existing server, spawning a local one when nothing is listening and stopping it again on exit, so a headless run sees the same sessions, configuration and safety settings as the interactive clients.
 - Status panes: every status-section item is prefixed with its role marker wrapped in brackets (the Unicode glyph in `[...]`, and the already-bracketed ASCII fallback) so the marker is not mistaken for the item's own text, and consecutive items are separated by one blank line in the TUI and a spacing margin in the web pane, so each step stands apart.
+- `klea-eval run` now exits 4 when a completed case declared rubrics but recorded no grade, distinct from exit 1 for a failed case.
+- An eval run whose recorded checks are all unverifiable is now counted as ungraded rather than failed, so it is reported apart from a real failure and excluded from the suite's score and pass rates.
+- A read or schema error while reporting now exits 2, like the other run-configuration faults, instead of being reported as a run failure; `klea-eval check` reads the index strictly, so a damaged index line is named rather than silently skipped.
+- An unknown `--log-level` (or `$KLEA_LOG_LEVEL`) is now rejected with exit code 2 instead of silently falling back to `INFO`.
+- The hello-world sample suite's case fixtures now live under the run's `workspace/`, so the sample runs out of the box.
+- The `klea-eval` quickstart now documents the prerequisites for running an eval case.
+- Eval scoring is deterministic only (ADR-0061): a run's pass/fail, exit codes and metrics now derive solely from deterministic checks, with no judged verdict, and exit 4 means a rubric-declaring suite whose deterministic checks produced no grade.
+- Permission dialogs now group the requested paths under the plan step they belong to.
 - Permission dialogs now group the requested paths under the plan step they belong to, with the plan-step heading set apart and emphasised so the prompt is easier to read, a long step summary capped at two lines with `...`, one muted coverage line per step group (`N paths: X outside the project, Y sensitive`), a request's further steps shown once as `Also serves step N` beneath its heading, and a divider between adjacent step groups in the web form.
 - Status panes in both the terminal and web clients now cap each long state section, such as the plan, at a content-derived height and scroll it inside the pane, so the rest of the overview stays visible.
 - HITL ask sections now render their payload title verbatim, once per section, falling back to `Details` when the title is empty, so the synthetic `Option N` label no longer appears in either frontend.
@@ -52,6 +83,8 @@
 - HITL dialogs in the terminal now keep their answer controls at the bottom of the panel with the prompt scrolling above them, so a long ask no longer hides or clips its buttons.
 - Stopping a run while a tool is running now leaves a block in the chat for each running call, saying it may still be running and should be terminated manually, and the block is still there after a reload.
 - The tool-execution status section no longer renders a dispatching round's raw tool-call records: it shows only the grouped per-tool lines, so no JSON blob appears in the pane.
+- Initial eval runs now take the per-run lock as well, so a plain run can no longer observe or discard a concurrent attempt's staging tree.
+- Eval retention now revalidates each planned purge or archive against the stored run record under that run's lock, so a stale plan entry is skipped instead of deleting a run.
 
 - TUI status pane: no longer draws two horizontal separators above the plan section.
 - Web UI: opening the same local server via `localhost`, a LAN IP, or a docker bridge IP now shares one `user_id` (and therefore the same chat sessions) instead of minting a new cookie identity per hostname; secondary LAN NICs are found via `ifaddr` (same approach as NiceGUI's welcome URLs) so multi-homed hosts no longer fall back to a cookie for one of their own IPs.
@@ -62,6 +95,19 @@
 - Chat titles are no longer derived from the generated chat id at creation: a chat stores its own title (empty until set) and only falls back to a derived display name while that stored title is empty.
 - A chat created without an explicit title now shows a derived display name (for example "Olivine Caracal" for `olivine-caracal`) in the web chat list instead of a blank label.
 - Failed chat renames are now reported instead of being silently ignored.
+- Eval cases that completed without a grade now show as `ungraded` and are counted apart from `completed`, while the recorded case status and `run.json` stay `completed` and the exit code stays 0.
+- A completed eval case without rubrics no longer deflates the suite score and pass@k: ungraded and grade-missing cases are excluded from the case count and rate denominators, and the report's ungraded counter is no longer always zero.
+- Every `klea-eval` command now resolves the workspace root the same way -- `--workspace`, then `$KLEA_EVAL_WORKSPACE`, then `~/.local/share/klea-eval` -- so `klea-eval run` no longer falls back to the current directory and all commands share one root.
+- Eval requests now send the staged per-case workspace as `client_context.cwd`, so tool and file cases no longer run in the eval process's directory.
+- An execution-check eval case now grades the files the agent actually produced, because the agent works in the run's `workspace/`.
+- A recorded failing eval grade now exits 1, while exit 4 stays reserved for a declared expectation that recorded no grade.
+- An eval run whose overwrite fails keeps its previous run directory and index entry, so a failed publish no longer loses the old results.
+- A rejected model override during an overwrite now keeps the previous run directory and its index line, instead of clearing the run before the override is validated.
+- Two overlapping overwrites of the same case no longer collide: each derives its own revision (and chat id) and never shares a staging directory.
+- An interrupted retention pass is now completed by the next one: an archived run whose workspace tree survived has it removed, and a purge whose index line survived has the line dropped.
+- A malformed or truncated `complete` payload now fails that eval turn instead of yielding a bogus case result.
+- Eval attempts and overwrites each allocate a fresh chat id, so retried cases no longer share conversation state.
+- An eval run's `run.json` is written before the COMPLETE marker, so an interrupted publish cannot leave a COMPLETE run without a manifest.
 - Bundled `grep`, `read_file` and `run_command` output is now capped per line with a visible truncation marker, so one over-long line no longer fails the whole call.
 - A tool result too large for the transport now returns guidance on how to narrow the call instead of a terse stream-limit error.
 - The structured plan status no longer omits the step position: its step items now show the same `Step N/total` progress text as the plaintext plan.
@@ -87,6 +133,7 @@
 
 ### Added
 
+- Per-run model selection: `klea-eval run -m ROLE=MODEL` chooses the model for a role, provider API keys are read from the environment, and the resolved models are recorded in the run envelope.
 - Every tool result is now shown in the web chat, not only `run_command` output: each call appears as its own collapsible block with a bounded preview of its output, including calls that failed.
 - TUI project context: the terminal client sends its working directory, full environment and Python interpreter with each query (loopback only), so one backend can run different chats in different projects or virtual environments. `--cwd`, repeatable `--env KEY=VALUE`, `--interpreter` and `--no-client-context` control it; the client cwd is also the default project root when `/cwd` is unset. A changed context respawns that session's bundled MCP tools (ADR-0055).
 - `/stores` session command (TUI): sets the chat's stores config from an absolute JSON path, or `clear` to drop it; the value lives in the per-chat `ChatData.stores_config` slot and is validated locally (absolute, existing regular file) before it is recorded.
@@ -157,6 +204,7 @@
 
 ### Changed
 
+- Eval harness case validation now rejects a turn without a non-empty `content` field and any turn carrying an unknown key such as `input`, so a misplaced message is caught by `validate` instead of failing at run time.
 - The final answer now summarises tool output instead of reprinting it, since every tool call is shown in the chat.
 - Agent budgets: the tool-error re-pick budget is now 6 (was 3), the per-step non-advancing attempt budget is 6 (was 3), and the automated-replan budget is 8 (was 4), so reading a large file can span more tool rounds before the agent escalates or replans.
 - Terminal UI: Ctrl+C now copies selected text instead of stopping the run; Ctrl+Shift+C stops a run, with F12 as the fallback for terminals that intercept Ctrl+Shift+C.

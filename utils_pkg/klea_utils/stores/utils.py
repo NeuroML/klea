@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from langchain_core.documents import Document
 
+from klea_utils.paths import is_absolute_path
 from klea_utils.stores.config import RetrieverConfig
 from klea_utils.stores.metadata import (
     PERSON_NAME_FILTER_FIELDS,
@@ -730,7 +731,7 @@ def instantiate_vector_store(
                 ) from None
 
             store_dir = Path(location)
-            if not store_dir.is_absolute():
+            if not is_absolute_path(store_dir):
                 store_dir = Path.cwd() / store_dir
                 logger.debug(f"Store path made absolute relative to cwd: {store_dir}")
 

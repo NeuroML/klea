@@ -10,9 +10,11 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 
 from pathlib import Path
 
+import pytest
 from klea_utils.paths import (
     checkpoint_db_path,
     endpoint_file_path,
+    is_absolute_path,
     lockfile_path,
     log_dir_path,
     resolve_storage_root,
@@ -107,3 +109,30 @@ def test_log_dir_path(tmp_path):
     root.mkdir()
     result = Path(log_dir_path(root))
     assert root in result.parents or result == root
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/tmp/fixtures/x",
+        r"\tmp\fixtures\x",
+        r"C:\tmp\x",
+        "C:/tmp/x",
+        r"\\server\share\x",
+        "//server/share/x",
+    ],
+)
+def test_is_absolute_path_recognises_every_flavour(value):
+    """POSIX roots, rooted Windows paths, drives and UNC names are absolute."""
+    assert is_absolute_path(value) is True
+
+
+@pytest.mark.parametrize("value", ["fixtures/x", "x.txt", "./x.txt", ""])
+def test_is_absolute_path_rejects_relative_names(value):
+    """Ordinary relative names are relative under both flavours."""
+    assert is_absolute_path(value) is False
+
+
+def test_is_absolute_path_accepts_a_path_object(tmp_path):
+    """A ``Path`` argument is accepted as well as a string."""
+    assert is_absolute_path(tmp_path) is True

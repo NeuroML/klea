@@ -10,6 +10,7 @@ the recipes for specific tasks.
    create-and-use-rag
    skills
    huggingface
+   run-an-evaluation
 
 Using the agent *(coming soon)*
 -------------------------------

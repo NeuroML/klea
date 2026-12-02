@@ -44,6 +44,34 @@ def test_resolve_user_path_relative_and_absolute(tmp_path):
     assert resolve_user_path(str(tmp_path / "other"), base) == tmp_path / "other"
 
 
+def test_resolve_user_path_keeps_posix_absolute_value(tmp_path):
+    """A POSIX-absolute value is returned unchanged, not joined onto *base*."""
+    base = tmp_path / "base"
+    base.mkdir()
+    value = str(tmp_path / "elsewhere" / "dir")
+    resolved = resolve_user_path(value, base)
+    assert resolved == Path(value)
+
+
+def test_resolve_user_path_keeps_windows_drive_rooted_value(tmp_path):
+    """A drive-rooted value counts as absolute and is not re-anchored."""
+    base = tmp_path / "base"
+    base.mkdir()
+    value = "C:/outside/dir"
+    resolved = resolve_user_path(value, base)
+    assert resolved != (Path(base) / value).resolve()
+
+
+def test_normalise_directory_cross_flavour_absolute_is_not_inside_root(tmp_path):
+    """A cross-flavour-absolute external dir is not treated as inside the root."""
+    root = tmp_path / "root"
+    root.mkdir()
+    resolved, error = normalise_directory(root, "C:/outside/dir")
+    assert resolved is None
+    assert error
+    assert "inside" not in error.lower()
+
+
 def test_is_relative_to():
     assert is_relative_to(Path("/a/b/c"), Path("/a/b"))
     assert not is_relative_to(Path("/a/b"), Path("/a/b/c"))

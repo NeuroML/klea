@@ -46,6 +46,7 @@ from klea_utils.mcp.path_approval import (
     resolve_project_root,
     resolve_user_path,
 )
+from klea_utils.paths import is_absolute_path
 from klea_utils.skills.discovery import discover_skills, resolve_skill
 from klea_utils.skills.errors import SkillValidationError
 from klea_utils.skills.loading import load_skill
@@ -396,7 +397,7 @@ def _handle_cwd(state: BaseModel, parsed: ParsedCommand) -> GraphCommandResult:
         return GraphCommandResult(message=f"Project root: {current}.")
     base = Path(getattr(state, "project_root", "") or Path.cwd())
     candidate = Path(arg).expanduser()
-    if not candidate.is_absolute():
+    if not is_absolute_path(candidate):
         candidate = base / candidate
     try:
         resolved = candidate.resolve()
@@ -707,7 +708,7 @@ def _plan_target(state: BaseModel, verb: str, arg: str) -> Path:
     if not arg:
         return _plan_output_dir(state) / filename
     candidate = Path(arg).expanduser()
-    if not candidate.is_absolute():
+    if not is_absolute_path(candidate):
         base = getattr(state, "project_root", "") or Path.cwd()
         candidate = Path(base).expanduser() / candidate
     if arg.rstrip().endswith(("/", "\\")) or candidate.is_dir():
