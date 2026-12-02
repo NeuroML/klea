@@ -129,4 +129,38 @@ class QueryTextArea(TextArea):
             event.prevent_default()
             self.insert("\n")
             return
+        if event.key == "tab" and self._complete_command():
+            # The completion was consumed, so Tab must not also move focus.
+            event.stop()
+            event.prevent_default()
+            return
         await super()._on_key(event)
+
+    def _complete_command(self) -> bool:
+        """Complete a bare ``/prefix`` in the composer to its full command.
+
+        Only the main query composer completes: the HITL feedback field (and
+        any other text area) keeps Tab for focus navigation, as do plain text
+        and an input that already holds a space.
+
+        :returns: ``True`` when the text was completed, so Tab is consumed.
+        """
+        if not self.submit_on_enter or self.id != "query-input":
+            return False
+        value = self.text.strip()
+        if not value.startswith("/") or " " in value:
+            return False
+        # Lazy import: keeps the components' import graph acyclic.
+        from klea_utils.ui.tui.components.commands import (
+            TUI_CAPABILITIES,
+            CommandSuggestions,
+        )
+
+        matches = CommandSuggestions.matches(
+            value, getattr(self.app, "catalogue", None), TUI_CAPABILITIES
+        )
+        if not matches:
+            return False
+        self.text = f"/{matches[0].name} "
+        logger.debug("Completed %r to /%s", value, matches[0].name)
+        return True

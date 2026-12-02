@@ -69,10 +69,13 @@ capabilities?: {local_fs, local_shell, file_picker, ...}
   session's first input (a chat is the transcript host, so the output is not
   a transient notification).  A suggestion list over the merged catalogue
   (filtered by `capabilities`) autocompletes as the user types `/prefix` and
-  inserts a command when an item is clicked.  Keyboard navigation (Up/Down,
-  Tab, Escape) is deliberately omitted: typing the command and pressing Enter
-  is sufficient, and an unconditional Vue key modifier would break Tab focus
-  order out of the chat box.
+   inserts a command when an item is clicked.  The list itself has no keyboard
+   navigation (Up/Down, Escape): typing the command and pressing Enter is
+   sufficient, and an unconditional Vue key modifier would break Tab focus
+   order out of the chat box.  In the terminal client, Tab completes a bare
+   `/prefix` to the first matching command's name (aliases match too) plus a
+   trailing space; that is the composer's completion, not the list's, and it
+   covers command names only (verbs and argument values are out of scope).
 * Backend: `chat_core` recognises a known leading-`/` graph command; the
   graph command node (a conditional edge right after `Initializing`) resolves,
   dispatches to the app registry, mutates state, sets `message_for_user`, and

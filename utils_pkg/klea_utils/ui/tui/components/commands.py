@@ -392,6 +392,7 @@ class CommandSuggestions(OptionList):
             command
             for command in catalogue.available(capabilities)
             if command.name.startswith(prefix)
+            or any(alias.startswith(prefix) for alias in command.aliases)
         ]
 
     @staticmethod

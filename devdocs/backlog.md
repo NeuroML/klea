@@ -473,6 +473,14 @@ Last updated: 2026-11-03.
   prompt-assembly window kept aligned.  The RAG's summarise node still
   hardcodes the window; expose the same config for `klea_rag` when needed.
 
+- Slash-command verb/argument-value completion (deferred): the TUI completes
+  command names only -- `CommandSuggestions.matches()` bails once the input
+  contains a space, and `Command` carries only a free-text `arg_hint` (for
+  example `strict|declared|off`), so subcommand verbs and argument values are
+  not completed.  Structured argument metadata (typed verb/value lists) is
+  needed first.  `devdocs/system/tui.md` records the current out-of-scope
+  boundary and must be updated when this is implemented.
+
 - `/run` (P4 of ADR-0047): **deferred -- design under consideration.**  The
   command runs a shell command server-side as a user-invoked action (the
   model does not choose it), but the open question is whether (and how) its

@@ -103,8 +103,7 @@ are spaced apart, and the state sections sit on the pane's own background.
 Inspection pane
 ---------------
 
-Press :kbd:`Ctrl+I` (or :kbd:`Tab`, which is the byte a terminal sends for
-it) to switch the same pane to the **inspection** view: the per-step trace
+Press :kbd:`Ctrl+I` to switch the same pane to the **inspection** view: the per-step trace
 behind the latest answer (each pipeline step's heading, timing, summary and
 raw structured details), grouped per query.
 
@@ -129,6 +128,8 @@ Keys
      - Insert a newline (the input grows, then scrolls, for a long entry)
    * - :kbd:`Shift+Enter`
      - Insert a newline too, on terminals that report the shifted key
+   * - :kbd:`Tab`
+     - Complete a typed ``/command`` name or alias; otherwise move focus
    * - :kbd:`Ctrl+C`
      - Copy selected text
    * - :kbd:`Ctrl+Shift+C`
@@ -137,7 +138,7 @@ Keys
    * - :kbd:`Ctrl+R`
      - Retry the last failed run (when recoverable)
    * - :kbd:`Ctrl+I`
-     - Toggle the transcript / inspector view (:kbd:`Tab` is equivalent, as a terminal sends Ctrl+I as Tab)
+     - Toggle the transcript / inspector view
    * - :kbd:`Ctrl+S`
      - Open the session picker
    * - :kbd:`Ctrl+M`
@@ -166,7 +167,10 @@ updated chat and ``--resume <chat_id>`` opens a specific one.
 Commands
 --------
 
-Type ``/`` in the input for a command menu.  ``/help`` lists the available
+Type ``/`` in the input for a command menu, and press :kbd:`Tab` to complete a
+partly typed command name (or one of its aliases) to the full name plus a
+space, ready for its arguments; a text that is not a matching ``/command``
+keeps :kbd:`Tab` for moving focus.  ``/help`` lists the available
 commands: the TUI merges the server's command catalogue with the commands it
 handles itself.  A client-side command (``/help``, ``/new``, ``/sessions``,
 ``/model``, ``/exit``) runs locally; a server-side command (such as ``/mode``
