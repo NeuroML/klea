@@ -298,6 +298,28 @@ Last updated: 2026-11-03.
     server (whose invocation the client context does not change) or a remote
     server that does not share the client's filesystem remains out of scope;
     only OS sandboxing is a hard boundary (advisory gate, ADR-0007).
+- Chat ordering tie-breaker in `SessionStore.list_chats`
+  (`utils_pkg/klea_utils/api/sessions_db.py:251`): the query ends in
+  `ORDER BY cs.updated_at DESC` with no secondary sort key, so two chats whose
+  `updated_at` land in the same clock tick come back in arbitrary (rowid)
+  order and `--continue` can resume the wrong chat.  Trigger: a coarse wall
+  clock -- on Windows CPython 3.12 `datetime.now()` (via `_now`,
+  `sessions_db.py:209`) resolves to 15.6 ms, so back-to-back writes tie;
+  Python 3.13 switched that clock to 1 us precision, which is why the same
+  sequence does not tie on Linux/macOS.  No existing column can break the
+  tie: `created_at` and `rowid` follow *creation* order, so on a tie they put
+  the newer-but-unused chat first, which is the wrong answer for
+  `--continue`.  Proposed fix: a monotonically bumped sequence column (e.g.
+  `touch_seq`) written wherever `updated_at` is written -- `create_chat`
+  (INSERT, `sessions_db.py:315-318`), `add_message` (:981-983),
+  `add_messages` (:1021-1023), `rename_chat` (:449-451), `touch_chat`
+  (:462-464) and the per-chat override helpers (:642-644, :659-661,
+  :676-678) -- plus `ORDER BY cs.updated_at DESC, cs.touch_seq DESC`.  That
+  is a schema migration plus those call sites.  Deferred: the committed test
+  fix
+  (`utils_pkg/tests/test_sessions_db.py::test_add_message_bumps_updated_at_so_continue_picks_the_last_used_chat`)
+  freezes `SessionStore._now`, so CI is green on all platforms and the
+  same-tick tie is a latent ambiguity, not the failure that was observed.
 
 ## Frontends / TUI
 
