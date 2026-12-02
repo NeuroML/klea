@@ -465,6 +465,24 @@ def test_apply_retention_ignores_incomplete_runs_and_tmp(tmp_path: Path) -> None
     assert _index_ids(root) == run_ids + ["run-failed"]
 
 
+def test_apply_retention_skips_a_stale_plan_entry(tmp_path: Path) -> None:
+    """A plan entry whose run record changed is neither purged nor archived."""
+    root = tmp_path / "root"
+    _populate_case(root, "case-a", 3, "run")
+    plan = api._retention_plan(results.read_index(root), root, keep=1, purge=False)
+    assert plan.to_purge or plan.to_archive
+    stale = (plan.to_purge or plan.to_archive)[0]
+    stale_dir = workspace.run_dir(stale.run_id, root)
+    results.run_metadata_path(stale_dir).write_text("{", encoding="utf-8")
+
+    result = api._apply_retention(plan, root, keep=1)
+
+    assert stale_dir.is_dir()
+    assert stale.run_id in _index_ids(root)
+    assert stale.run_id not in result.pruned_runs
+    assert stale.run_id not in result.archived_runs
+
+
 def test_apply_retention_without_an_index_is_a_noop(tmp_path: Path) -> None:
     root = tmp_path / "empty"
 

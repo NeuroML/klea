@@ -249,9 +249,10 @@ def apply_retention(
     run directory is never edited in place; an index line whose directory an
     interrupted pass already removed is dropped by the next pass, so the index
     never keeps naming a deleted run.  ``dry_run`` reports what would be
-    archived or purged without touching the filesystem.  The removals of a real
-    pass run with no index lock held, so a slow ``rmtree`` or marker write never
-    blocks an index append.  An absent or empty index is a no-op.  A run that
+    archived or purged without touching the filesystem.  A real pass revalidates
+    each planned removal against the on-disk run record and carries it out under
+    that run's per-run lock, then drops the index lines of the purged runs once
+    every run lock is released.  An absent or empty index is a no-op.  A run that
     lacks the ``COMPLETE`` marker is an interrupted run,
     not a result, so it is never pruned: neither a purge nor an archive removes
     anything from it, and its index line is kept.
@@ -402,19 +403,38 @@ def _reported_retention(plan: _RetentionPlan, *, keep: int) -> RetentionResult:
     return result
 
 
+def _matches_plan(entry: results.IndexEntry, run_dir: Path) -> bool:
+    """Return whether ``run_dir`` still matches the planned ``entry``.
+
+    The plan is computed under the index lock but carried out later, so the
+    run directory may have been rewritten or replaced in between.  Re-read the
+    on-disk record under the per-run lock and refuse a stale plan entry.
+    """
+    try:
+        metadata = results.read_metadata(run_dir)
+    except (results.ResultsError, OSError):
+        return False
+    return (
+        metadata.run_id == entry.run_id
+        and metadata.case_id == entry.case_id
+        and metadata.status == entry.status
+    )
+
+
 def _apply_retention(
     plan: _RetentionPlan,
     root: Path | None,
     *,
     keep: int,
 ) -> RetentionResult:
-    """Carry out ``plan`` with no index lock held.
+    """Carry out ``plan`` under each run's per-run lock, with no index lock held.
 
     The marker writes, the workspace removals and their fsyncs run here, so a
-    slow removal never blocks an index append.  A purge rewrites the index only
-    after its directories are gone, and that rewrite re-reads the index under the
-    lock, so a line appended in the meantime survives and only the runs whose
-    directory was actually removed lose their lines.
+    slow removal never blocks an index append and the index lock is only taken
+    after every run lock is released.  A purge rewrites the index only after its
+    directories are gone, and that rewrite re-reads the index under the lock, so
+    a line appended in the meantime survives and only the runs whose directory
+    was actually removed lose their lines.
     """
     pruned: list[str] = []
     purged: set[str] = set()
@@ -422,48 +442,58 @@ def _apply_retention(
 
     for entry in plan.to_purge:
         directory = workspace.run_dir(entry.run_id, root)
-        if directory.is_dir():
-            try:
-                shutil.rmtree(directory)
-            except OSError as exc:
-                logger.warning(
-                    "api: could not purge the run directory %s (%s)", directory, exc
-                )
+        with locking.run_lock(directory):
+            if not _matches_plan(entry, directory):
+                logger.debug(f"skipping stale purge plan entry {entry.run_id = }")
                 continue
-            logger.debug(f"api: purged run {entry.run_id} at {directory}")
-        else:
-            # The directory is already gone: an earlier pass removed it and was
-            # interrupted before it dropped the index line, so only the line is
-            # dropped here.  The run counts as pruned either way, which keeps
-            # ``pruned_runs`` and ``removed_entries`` derived from one set.
-            logger.debug(
-                f"api: run {entry.run_id} has no directory at {directory}; "
-                "completing its purge"
-            )
-        pruned.append(entry.run_id)
-        purged.add(entry.run_id)
+            if directory.is_dir():
+                try:
+                    shutil.rmtree(directory)
+                except OSError as exc:
+                    logger.warning(
+                        "api: could not purge the run directory %s (%s)",
+                        directory,
+                        exc,
+                    )
+                    continue
+                logger.debug(f"api: purged run {entry.run_id} at {directory}")
+            else:
+                # The directory is already gone: an earlier pass removed it and was
+                # interrupted before it dropped the index line, so only the line is
+                # dropped here.  The run counts as pruned either way, which keeps
+                # ``pruned_runs`` and ``removed_entries`` derived from one set.
+                logger.debug(
+                    f"api: run {entry.run_id} has no directory at {directory}; "
+                    "completing its purge"
+                )
+            pruned.append(entry.run_id)
+            purged.add(entry.run_id)
 
     for entry in plan.to_archive:
         directory = workspace.run_dir(entry.run_id, root)
-        workspace_dir = directory / workspace.WORKSPACE_DIR_NAME
-        try:
-            _write_marker(directory, workspace.ARCHIVED_MARKER_NAME)
-        except OSError as exc:
-            logger.warning("api: could not archive run %s (%s)", entry.run_id, exc)
-            continue
-
-        if workspace_dir.is_dir():
+        with locking.run_lock(directory):
+            if not _matches_plan(entry, directory):
+                logger.debug(f"skipping stale archive plan entry {entry.run_id = }")
+                continue
+            workspace_dir = directory / workspace.WORKSPACE_DIR_NAME
             try:
-                shutil.rmtree(workspace_dir)
+                _write_marker(directory, workspace.ARCHIVED_MARKER_NAME)
             except OSError as exc:
-                logger.warning(
-                    "api: could not remove the workspace of archived run %s (%s)",
-                    entry.run_id,
-                    exc,
-                )
+                logger.warning("api: could not archive run %s (%s)", entry.run_id, exc)
+                continue
 
-        archived.append(entry.run_id)
-        logger.debug(f"api: archived run {entry.run_id} at {directory}")
+            if workspace_dir.is_dir():
+                try:
+                    shutil.rmtree(workspace_dir)
+                except OSError as exc:
+                    logger.warning(
+                        "api: could not remove the workspace of archived run %s (%s)",
+                        entry.run_id,
+                        exc,
+                    )
+
+            archived.append(entry.run_id)
+            logger.debug(f"api: archived run {entry.run_id} at {directory}")
 
     if purged:
         _drop_index_lines(root, purged)
