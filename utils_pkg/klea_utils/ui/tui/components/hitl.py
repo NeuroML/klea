@@ -165,6 +165,10 @@ class HitlDecisionPanel(Vertical):
     HitlDecisionPanel .hitl-footer {
         height: auto;
     }
+    PermissionPanel .hitl-text {
+        height: 1fr;
+        max-height: 100%;
+    }
     """
 
     class Decided(Message):
