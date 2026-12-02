@@ -132,6 +132,31 @@ def test_instantiate_chroma_folder_must_exist_when_not_creating(tmp_path):
         )
 
 
+def test_instantiate_chroma_cross_flavour_absolute_location_not_anchored_under_cwd(
+    tmp_path, monkeypatch
+):
+    """A drive-rooted store location is absolute and is not joined onto cwd.
+
+    Regression: the host-flavour ``Path.is_absolute`` check reported
+    ``C:/outside/klea-store`` as relative on POSIX, so the store location was
+    rewritten under the process working directory and the error named a bogus
+    cwd-anchored path instead of the one the caller supplied.
+    """
+    pytest.importorskip("langchain_chroma")
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(FileNotFoundError) as excinfo:
+        instantiate_vector_store(
+            "chroma:C:/outside/klea-store",
+            "test_collection",
+            _FakeEmbeddings(),
+            logger,
+        )
+
+    assert str(tmp_path) not in str(excinfo.value)
+    assert "C:/outside/klea-store" in str(excinfo.value)
+
+
 def _doc(content: str) -> Document:
     """Build a fresh Document to avoid metadata mutation leaking across tests."""
     return Document(page_content=content, metadata={"file_name": "test.md"})
