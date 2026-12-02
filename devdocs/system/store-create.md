@@ -224,7 +224,9 @@ on structural decisions.
   and prints a two-pass `chunk` workflow.  The worker respects the
   per-file `do_ocr` flag (`ChunkWorkerConfig.do_ocr`) and the
   `DOCLING_DEVICE=cpu` / `DOCLING_NUM_THREADS` env tuning for
-  CUDA < 7.0 GPUs.
+  CUDA < 7.0 GPUs.  Before spawning workers, `chunk_all` runs a tiny
+  CUDA op in a subprocess (`stores/gpu_check.py`) and stops with that
+  hint if it fails, instead of every file failing (issue 123).
 
 * **Store/map linters (was 0024).** `klea-stores-create store-lint
   <corpus.pkl>` runs LLM-free, deterministic checks over a written
