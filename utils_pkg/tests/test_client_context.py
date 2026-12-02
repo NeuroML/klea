@@ -56,6 +56,47 @@ def test_validate_returns_none_for_missing_or_empty_context():
     assert validate_client_context({}, peer_host="127.0.0.1") is None
 
 
+def test_validate_stores_config_drive_rooted_value_not_anchored_under_cwd(tmp_path):
+    """A drive-rooted stores_config is absolute and is not joined under *cwd*.
+
+    Regression: the host-flavour ``Path.is_absolute`` check reported
+    ``C:/outside/klea-stores.json`` as relative on POSIX, so the value was
+    rewritten under the run's working directory and the error named a bogus
+    cwd-anchored path.
+    """
+    from klea_utils.client_context import _validate_stores_config
+
+    with pytest.raises(ClientContextError) as excinfo:
+        _validate_stores_config("C:/outside/klea-stores.json", str(tmp_path))
+
+    assert str(tmp_path) not in str(excinfo.value)
+
+
+def test_validate_stores_config_posix_absolute_value_not_anchored_under_cwd(tmp_path):
+    """A POSIX-absolute stores_config is not re-anchored under *cwd*.
+
+    Regression: on Windows the host-flavour ``Path.is_absolute`` check reported
+    ``/outside/klea-stores.json`` as relative and prefixed it with the run's
+    working directory.
+    """
+    from klea_utils.client_context import _validate_stores_config
+
+    with pytest.raises(ClientContextError) as excinfo:
+        _validate_stores_config("/outside/klea-stores.json", str(tmp_path))
+
+    assert str(tmp_path) not in str(excinfo.value)
+
+
+def test_validate_stores_config_relative_value_resolves_against_cwd(tmp_path):
+    """A genuinely relative value still resolves against *cwd*."""
+    from klea_utils.client_context import _validate_stores_config
+
+    config = tmp_path / "klea-stores.json"
+    config.write_text("{}")
+
+    assert _validate_stores_config("klea-stores.json", str(tmp_path)) == str(config)
+
+
 def test_validate_rejects_non_loopback_peer(tmp_path):
     with pytest.raises(ClientContextError, match="loopback") as excinfo:
         validate_client_context({"cwd": str(tmp_path)}, peer_host="192.168.1.10")
