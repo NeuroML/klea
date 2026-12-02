@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from klea_utils.errors import ClientContextError
 from klea_utils.net import is_loopback_host
+from klea_utils.paths import is_absolute_path
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +149,7 @@ def _validate_stores_config(stores_config: str, cwd: str | None) -> str:
     if not value:
         raise ClientContextError("client context stores_config must not be empty")
     path = Path(value).expanduser()
-    if not path.is_absolute():
+    if not is_absolute_path(path):
         base = Path(cwd) if cwd is not None else Path.cwd()
         path = base / path
     try:

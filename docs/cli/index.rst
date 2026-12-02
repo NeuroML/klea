@@ -34,3 +34,20 @@ MCP
    :maxdepth: 1
 
    nml-mcp
+
+Evaluation
+----------
+
+.. toctree::
+   :maxdepth: 1
+
+   klea-eval
+
+Agent  (WIP: coming soon)
+-------------------------
+
+.. toctree::
+   :maxdepth: 1
+
+   klea
+   klea-serve

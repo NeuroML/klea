@@ -18,7 +18,7 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 import logging
 import os
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from platformdirs import PlatformDirs
 
@@ -53,6 +53,31 @@ def get_config_dir(dirs: PlatformDirs) -> Path:
     On Windows: ``C:\\Users\\<user>\\AppData\\Roaming\\{app_name}\\``
     """
     return Path(dirs.user_config_dir)
+
+
+def is_absolute_path(value: str | Path) -> bool:
+    """Report whether *value* is absolute under POSIX or Windows rules.
+
+    :meth:`Path.is_absolute` only knows the host's own path flavour, so a
+    POSIX host would treat ``C:/runs/out.txt`` as a relative name and a Windows
+    host would treat ``/tmp/x`` as relative.  A leading separator (a POSIX
+    root, or a rooted or UNC Windows path) and a drive prefix are therefore
+    recognised as absolute on every host, so a verdict never depends on where
+    the code happens to run.
+
+    :param value: The path to test, as a string or a :class:`Path`
+    :returns: ``True`` when *value* is absolute under either flavour
+    """
+    if Path(value).is_absolute():
+        return True
+
+    text = str(value)
+    posix = PurePosixPath(text)
+    if posix.is_absolute() or posix.root:
+        return True
+
+    windows = PureWindowsPath(text)
+    return bool(windows.drive or windows.root)
 
 
 def resolve_app_config_path(

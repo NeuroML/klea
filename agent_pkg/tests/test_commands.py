@@ -53,6 +53,76 @@ def _skill_item(name: str = "my-skill") -> DiscoveryItem:
     return DiscoveryItem(source=name, content=f"body of {name}", origin="skill")
 
 
+class TestPlanTargetAbsoluteArguments:
+    """``_plan_target`` must not re-anchor an absolute argument (ADR-0047).
+
+    Regression: the host-flavour ``Path.is_absolute`` check reported a
+    drive-rooted argument as relative on POSIX (and a POSIX-absolute one as
+    relative on Windows), so the target was rewritten under the session
+    project root instead of staying where the user asked.
+    """
+
+    def test_drive_rooted_argument_not_joined_under_project_root(self, tmp_path):
+        from klea_agent.commands import _plan_target
+
+        state = _state("/plan save C:/runs/out.md")
+        state.project_root = str(tmp_path)
+
+        target = _plan_target(state=state, arg="C:/runs/out.md", verb="save")
+
+        assert target == Path("C:/runs/out.md")
+        assert str(tmp_path) not in str(target)
+
+    def test_posix_absolute_argument_stays_absolute(self, tmp_path):
+        from klea_agent.commands import _plan_target
+
+        state = _state("/plan save /runs/out.md")
+        state.project_root = str(tmp_path)
+
+        target = _plan_target(state=state, arg="/runs/out.md", verb="save")
+
+        assert target == Path("/runs/out.md")
+        assert str(tmp_path) not in str(target)
+
+
+class TestCwdAbsoluteArguments:
+    """``/cwd`` must not re-anchor an absolute argument (ADR-0047).
+
+    Regression: the host-flavour ``Path.is_absolute`` check joined a
+    drive-rooted argument (on POSIX) or a POSIX-absolute argument (on Windows)
+    onto the session project root, so the reply named a bogus
+    project-root-joined "Not a directory" path.
+    """
+
+    def test_drive_rooted_argument_not_joined_under_project_root(self, tmp_path):
+        from klea_agent.commands import _handle_cwd
+
+        state = _state("/cwd C:/nonexistent-klea-cwd-target")
+        state.project_root = str(tmp_path)
+
+        result = _handle_cwd(
+            parsed=cast(Any, SimpleNamespace(args=["C:/nonexistent-klea-cwd-target"])),
+            state=state,
+        )
+
+        assert str(tmp_path) not in result.message
+        assert "Not a directory" in result.message
+
+    def test_posix_absolute_argument_not_joined_under_project_root(self, tmp_path):
+        from klea_agent.commands import _handle_cwd
+
+        state = _state("/cwd /nonexistent-klea-cwd-target")
+        state.project_root = str(tmp_path)
+
+        result = _handle_cwd(
+            parsed=cast(Any, SimpleNamespace(args=["/nonexistent-klea-cwd-target"])),
+            state=state,
+        )
+
+        assert str(tmp_path) not in result.message
+        assert "Not a directory" in result.message
+
+
 class TestSkillsHandler:
     """``/skills`` lists, loads, unloads and clears session skills (ADR-0063)."""
 

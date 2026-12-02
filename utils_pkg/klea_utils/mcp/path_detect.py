@@ -38,6 +38,7 @@ from klea_utils.mcp.access import DEFAULT_PATH_CHECK_MODE, PathCheckMode
 from klea_utils.mcp.schemas import ToolInfo
 from klea_utils.mcp.sensitive import is_sensitive
 from klea_utils.mcp.tool_impls.permission import path_is_allowed, permitted_roots
+from klea_utils.paths import is_absolute_path
 from klea_utils.tool_args import is_command_argument_name, is_path_argument_name
 
 logger = logging.getLogger(__name__)
@@ -602,7 +603,7 @@ def _resolve_against(text: str, root: Path) -> Path | None:
         candidate = _safe_expanduser(text)
         if candidate is None:
             return None
-        if not candidate.is_absolute():
+        if not is_absolute_path(candidate):
             candidate = root / candidate
         elif not candidate.drive and Path(root.anchor).drive:
             # Windows: a drive-less rooted token (``/``, ``/etc/x``) borrows the
@@ -817,7 +818,7 @@ def _resolve_relative_value(value: str, root: Path) -> str | None:
         candidate = _safe_expanduser(text)
         if candidate is None:
             return None
-        if candidate.is_absolute():
+        if is_absolute_path(candidate):
             return None
         return str((root / candidate).resolve())
     except (OSError, RuntimeError, ValueError) as exc:
