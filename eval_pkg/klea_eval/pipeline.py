@@ -346,8 +346,9 @@ def _run_one_case(
     the increment, preparation, execution and publication -- runs under the
     per-run lock of :func:`_overwrite_guard`.  Two overlapping overwrites of one
     case therefore derive distinct revisions (hence distinct chat ids) and never
-    share a staging directory (ADR-0057, ADR-0060).  A plain run takes no lock
-    and never waits on a concurrent overwrite.
+    share a staging directory (ADR-0057, ADR-0060).  A plain run takes the same
+    per-run lock, so it cannot observe or discard a concurrent attempt's staging
+    tree, but it never increments the revision.
     """
     run_id = _run_id(case, harness_seed, overrides, endpoint, base_url)
     with _overwrite_guard(run_id, root, overwrite):
@@ -980,21 +981,17 @@ def _overwrite_guard(run_id: str, root: Path, overwrite: bool) -> Any:
     whole duration -- the ``complete`` check, the increment, preparation,
     execution and publication.  Two overlapping overwrites of one case then
     derive distinct revisions (hence distinct chat ids) and never share a
-    staging directory (ADR-0057, ADR-0060).  The lock lives beside the run
-    directory as ``<run_id>.overwrite.lock``, never inside it, so a published run
-    is not touched and every process agrees on the same path.  A plain run yields
-    a :func:`contextlib.nullcontext` and never waits.
+    staging directory (ADR-0057, ADR-0060).  Every run of ``run_id`` holds the
+    shared per-run lock ``<run_id>.run.lock`` beside the run directory, never
+    inside it, so a plain run can neither observe nor discard a concurrent
+    attempt's staging tree, while only an overwrite additionally does its
+    read-increment-write of the revision and its rebuild of ``<run_id>.tmp``
+    inside that lock (ADR-0057, ADR-0060).
     """
-    from contextlib import nullcontext
-
-    if not overwrite:
-        return nullcontext()
-
     from klea_eval import locking
 
-    return locking.index_lock(
-        workspace.run_dir(run_id, root).with_name(f"{run_id}.overwrite")
-    )
+    logger.debug(f"{run_id = }, {overwrite = }")
+    return locking.run_lock(workspace.run_dir(run_id, root))
 
 
 def _next_revision(run_id: str, root: Path) -> int:

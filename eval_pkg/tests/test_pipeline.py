@@ -7,6 +7,7 @@ executors that return plain mappings.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -14,7 +15,15 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from klea_eval import expectations, labels, metrics, pipeline, results, workspace
+from klea_eval import (
+    expectations,
+    labels,
+    locking,
+    metrics,
+    pipeline,
+    results,
+    workspace,
+)
 from klea_eval.errors import CaseValidationError
 from klea_eval.pipeline import PipelineConfigError, PipelineError, run_suite
 from klea_eval.results import load_stored_run
@@ -341,6 +350,26 @@ def test_overwrite_reruns_and_replaces_index_line(tmp_path: Path) -> None:
     assert len(lines) == 1
     assert json.loads(lines[0])["run_id"] == first.runs[0].run_id
     assert len(executor.calls) == 2
+
+
+def test_plain_run_takes_the_per_run_lock(tmp_path, monkeypatch):
+    """A run without ``overwrite`` still takes the shared per-run lock."""
+    entered = []
+    real_run_lock = locking.run_lock
+
+    @contextlib.contextmanager
+    def recording_run_lock(run_dir):
+        entered.append(run_dir)
+        with real_run_lock(run_dir):
+            yield
+
+    monkeypatch.setattr(locking, "run_lock", recording_run_lock)
+    root = tmp_path / "root"
+    run_dir = workspace.run_dir("run-1", root)
+    run_dir.parent.mkdir(parents=True, exist_ok=True)
+    with pipeline._overwrite_guard("run-1", root, overwrite=False):
+        pass
+    assert entered == [run_dir]
 
 
 def test_failed_overwrite_keeps_the_previous_run_and_index_line(

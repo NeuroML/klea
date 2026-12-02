@@ -29,7 +29,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Union
 
-__all__ = ["index_lock", "lock_path_for"]
+__all__ = ["index_lock", "lock_path_for", "run_lock", "run_lock_path_for"]
 
 logger = logging.getLogger(__name__)
 
@@ -137,3 +137,29 @@ def index_lock(index_path: PathLike) -> Generator[Path]:
             logger.debug("Lock on %s was not acquired; closing file", lock_path)
         os.close(fd)
         logger.debug("Closed lock file %s", lock_path)
+
+
+def run_lock_path_for(run_dir: PathLike) -> Path:
+    """Return the lock path shared by all writers of a single run.
+
+    Convention: the lock file sits next to the run directory and is named
+    ``<run name>.run.lock`` (for example ``runs/42`` maps to
+    ``runs/42.run.lock``).  Always derive the path through this helper
+    instead of building the name by hand, so every writer agrees on the
+    same lock file.
+    """
+    run = Path(run_dir)
+    lock_path = run.with_name(run.name + ".run.lock")
+    logger.debug(f"{run_dir = }, {lock_path = }")
+    return lock_path
+
+
+@contextmanager
+def run_lock(run_dir: PathLike) -> Generator[Path]:
+    """Acquire the shared per-run lock and yield its lock path.
+
+    Delegates to :func:`index_lock`, so the same degraded fallback applies
+    when the platform cannot provide an advisory lock.
+    """
+    with index_lock(run_lock_path_for(run_dir)) as lock_path:
+        yield lock_path
