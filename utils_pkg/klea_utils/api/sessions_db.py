@@ -23,6 +23,7 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -33,7 +34,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from klea_utils.graph.base import _apply_sqlite_pragmas
+from klea_utils.graph.base import (
+    _apply_sqlite_pragmas,
+    resolve_vacuum_min_free_pages,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +186,10 @@ class SessionStore:
         )
         # Timestamp of the last opportunistic purge (0 forces one on first use).
         self._last_credential_purge = 0.0
+        # Minimum number of free pages before a delete-triggered VACUUM runs
+        # (see ``vacuum``); ``<= 0`` disables it.  Resolved from the
+        # environment like the credential TTL above.
+        self._vacuum_min_free_pages = resolve_vacuum_min_free_pages()
         # Improve concurrency and durability for threaded access.  The
         # PRAGMAs are shared with the checkpoint store (see
         # ``klea_utils.graph.base.SQLITE_PRAGMAS``) so both databases use the
@@ -328,6 +336,7 @@ class SessionStore:
                 (user_id, chat_id),
             )
             self._conn.commit()
+            self._vacuum_locked()
         logger.debug("delete_chat(%s, %s)", user_id, chat_id)
 
     def delete_user_chats(self, user_id: str) -> None:
@@ -345,7 +354,90 @@ class SessionStore:
                 "DELETE FROM user_credentials WHERE user_id = ?", (user_id,)
             )
             self._conn.commit()
+            self._vacuum_locked()
         logger.debug("delete_user_chats(%s)", user_id)
+
+    # ------------------------------------------------------------------
+    # Space reclamation (VACUUM)
+    # ------------------------------------------------------------------
+
+    def _vacuum_locked(self, min_free_pages: int | None = None) -> bool:
+        """Reclaim free pages with ``VACUUM`` (caller holds the lock).
+
+        A full ``VACUUM`` rewrites the whole database file, so it only runs
+        when the database actually holds reclaimable pages: the freelist and
+        page counts are read first and the rewrite is skipped below the
+        threshold.  ``VACUUM`` cannot run inside a transaction, so the
+        connection is committed first.  A ``sqlite3.Error`` is logged and
+        swallowed -- space reclamation must never fail the delete that
+        triggered it.
+
+        :param min_free_pages: Override the configured threshold; ``<= 0``
+            disables the vacuum.
+        :returns: ``True`` when a ``VACUUM`` actually ran, else ``False``.
+        """
+        threshold = (
+            self._vacuum_min_free_pages
+            if min_free_pages is None
+            else int(min_free_pages)
+        )
+        if threshold <= 0:
+            return False
+        try:
+            free_row = self._conn.execute("PRAGMA freelist_count").fetchone()
+            free_pages = int(free_row[0]) if free_row else 0
+            if free_pages < threshold:
+                return False
+            page_row = self._conn.execute("PRAGMA page_count").fetchone()
+            page_count = int(page_row[0]) if page_row else 0
+            size_row = self._conn.execute("PRAGMA page_size").fetchone()
+            page_size = int(size_row[0]) if size_row else 0
+            # ``VACUUM`` fails inside an implicit transaction, so make sure
+            # the statements that freed the pages are committed first.
+            self._conn.commit()
+            self._conn.execute("VACUUM")
+            self._conn.commit()
+        except sqlite3.Error as exc:
+            logger.warning(f"VACUUM on {self._path} failed: {exc}")
+            return False
+        logger.info(
+            "Vacuumed %s: reclaimed %d free page(s) of %d (%d bytes)",
+            self._path,
+            free_pages,
+            page_count,
+            free_pages * page_size,
+        )
+        return True
+
+    def vacuum(self, *, min_free_pages: int | None = None) -> bool:
+        """Reclaim the space freed by deleted rows.
+
+        Runs a full ``VACUUM`` only when the database holds at least
+        *min_free_pages* free pages (default: the configured threshold, see
+        :func:`klea_utils.graph.base.resolve_vacuum_min_free_pages`), because
+        a full rewrite per delete would cost O(database size).
+
+        :param min_free_pages: Override the configured threshold; ``<= 0``
+            disables the vacuum.
+        :returns: ``True`` when a ``VACUUM`` actually ran, else ``False``.
+        """
+        with self._lock:
+            return self._vacuum_locked(min_free_pages)
+
+    async def avacuum(self, *, min_free_pages: int | None = None) -> bool:
+        """Async wrapper around :meth:`vacuum`, run in a worker thread.
+
+        ``VACUUM`` rewrites the file and can take a while on a large
+        database, so callers on the event loop should await this rather than
+        calling :meth:`vacuum` directly.
+
+        :param min_free_pages: Override the configured threshold; ``<= 0``
+            disables the vacuum.
+        :returns: ``True`` when a ``VACUUM`` actually ran, else ``False``.
+        """
+        import asyncio
+
+        return await asyncio.to_thread(self.vacuum, min_free_pages=min_free_pages)
 
     def rename_chat(self, user_id: str, chat_id: str, title: str) -> bool:
         """Update the display title of a chat.
@@ -373,6 +465,145 @@ class SessionStore:
             )
             self._conn.commit()
         logger.debug("touch_chat(%s, %s)", user_id, chat_id)
+
+    # ------------------------------------------------------------------
+    # Async wrappers
+    # ------------------------------------------------------------------
+
+    # The store shares one blocking ``sqlite3`` connection guarded by
+    # ``self._lock``, so the wrappers below offload the *whole* sync method
+    # to a worker thread (never individual statements) and the lock is taken
+    # exactly once per operation.
+
+    async def alist_chats(self, user_id: str) -> list[dict[str, Any]]:
+        """Async wrapper for :meth:`list_chats`."""
+        logger.debug(f"{user_id = }")
+        return await asyncio.to_thread(self.list_chats, user_id)
+
+    async def aget_chat(self, user_id: str, chat_id: str) -> dict[str, Any] | None:
+        """Async wrapper for :meth:`get_chat`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        return await asyncio.to_thread(self.get_chat, user_id, chat_id)
+
+    async def acreate_chat(self, user_id: str, chat_id: str, title: str = "") -> None:
+        """Async wrapper for :meth:`create_chat`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{title = }")
+        await asyncio.to_thread(self.create_chat, user_id, chat_id, title)
+
+    async def arename_chat(self, user_id: str, chat_id: str, title: str) -> bool:
+        """Async wrapper for :meth:`rename_chat`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{title = }")
+        return await asyncio.to_thread(self.rename_chat, user_id, chat_id, title)
+
+    async def adelete_chat(self, user_id: str, chat_id: str) -> None:
+        """Async wrapper for :meth:`delete_chat`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        await asyncio.to_thread(self.delete_chat, user_id, chat_id)
+
+    async def adelete_user_chats(self, user_id: str) -> None:
+        """Async wrapper for :meth:`delete_user_chats`."""
+        logger.debug(f"{user_id = }")
+        await asyncio.to_thread(self.delete_user_chats, user_id)
+
+    async def aget_messages(self, user_id: str, chat_id: str) -> list[dict[str, Any]]:
+        """Async wrapper for :meth:`get_messages`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        return await asyncio.to_thread(self.get_messages, user_id, chat_id)
+
+    async def aget_chat_events(
+        self, user_id: str, chat_id: str
+    ) -> list[dict[str, Any]]:
+        """Async wrapper for :meth:`get_chat_events`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        return await asyncio.to_thread(self.get_chat_events, user_id, chat_id)
+
+    async def aadd_message(
+        self,
+        user_id: str,
+        chat_id: str,
+        role: str,
+        content: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Async wrapper for :meth:`add_message`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{role = }\n{len(content) = }")
+        await asyncio.to_thread(
+            self.add_message, user_id, chat_id, role, content, metadata
+        )
+
+    async def aadd_messages(
+        self, user_id: str, chat_id: str, messages: Sequence[dict[str, Any]]
+    ) -> None:
+        """Async wrapper for :meth:`add_messages`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{len(messages) = }")
+        await asyncio.to_thread(self.add_messages, user_id, chat_id, messages)
+
+    async def aadd_chat_events(
+        self, user_id: str, chat_id: str, events: Sequence[dict[str, Any]]
+    ) -> None:
+        """Async wrapper for :meth:`add_chat_events`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{len(events) = }")
+        await asyncio.to_thread(self.add_chat_events, user_id, chat_id, events)
+
+    async def alist_credentials(self, user_id: str) -> list[dict[str, Any]]:
+        """Async wrapper for :meth:`list_credentials`."""
+        logger.debug(f"{user_id = }")
+        return await asyncio.to_thread(self.list_credentials, user_id)
+
+    async def aset_credential(
+        self, user_id: str, provider: str, endpoint: str, secret: str
+    ) -> None:
+        """Async wrapper for :meth:`set_credential`.
+
+        The secret itself is never logged; only its scope is.
+        """
+        logger.debug(f"{user_id = }\n{provider = }\n{endpoint = }")
+        await asyncio.to_thread(
+            self.set_credential, user_id, provider, endpoint, secret
+        )
+
+    async def aclear_credential(
+        self, user_id: str, provider: str, endpoint: str = ""
+    ) -> None:
+        """Async wrapper for :meth:`clear_credential`."""
+        logger.debug(f"{user_id = }\n{provider = }\n{endpoint = }")
+        await asyncio.to_thread(self.clear_credential, user_id, provider, endpoint)
+
+    async def aget_session_overrides(self, user_id: str) -> dict[str, dict[str, Any]]:
+        """Async wrapper for :meth:`get_session_overrides`."""
+        logger.debug(f"{user_id = }")
+        return await asyncio.to_thread(self.get_session_overrides, user_id)
+
+    async def aset_session_override(
+        self, user_id: str, role: str, config: dict[str, Any]
+    ) -> None:
+        """Async wrapper for :meth:`set_session_override`."""
+        logger.debug(f"{user_id = }\n{role = }")
+        await asyncio.to_thread(self.set_session_override, user_id, role, config)
+
+    async def aclear_session_override(self, user_id: str, role: str) -> None:
+        """Async wrapper for :meth:`clear_session_override`."""
+        logger.debug(f"{user_id = }\n{role = }")
+        await asyncio.to_thread(self.clear_session_override, user_id, role)
+
+    async def aget_overrides(
+        self, user_id: str, chat_id: str
+    ) -> dict[str, dict[str, Any]]:
+        """Async wrapper for :meth:`get_overrides`."""
+        logger.debug(f"{user_id = }\n{chat_id = }")
+        return await asyncio.to_thread(self.get_overrides, user_id, chat_id)
+
+    async def aset_override(
+        self, user_id: str, chat_id: str, role: str, config: dict[str, Any]
+    ) -> None:
+        """Async wrapper for :meth:`set_override`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{role = }")
+        await asyncio.to_thread(self.set_override, user_id, chat_id, role, config)
+
+    async def aclear_override(self, user_id: str, chat_id: str, role: str) -> None:
+        """Async wrapper for :meth:`clear_override`."""
+        logger.debug(f"{user_id = }\n{chat_id = }\n{role = }")
+        await asyncio.to_thread(self.clear_override, user_id, chat_id, role)
 
     # ------------------------------------------------------------------
     # Model overrides (stored in chat_sessions.overrides JSON blob)

@@ -92,9 +92,16 @@ Chosen option: "B. ``AsyncSqliteSaver`` checkpointer + SQLite session store".
   store is a local ``.db`` file in the platform user-data dir.
 * Bad, because SQLite is single-host: true horizontal scaling would
   need an external checkpointer/session store.
+* Good, because deletes now reclaim on-disk space: ``delete_chat``,
+  ``delete_user_chats`` and the checkpoint thread purge on both delete
+  endpoints run a threshold-gated ``VACUUM`` that only rewrites the file
+  once enough free pages have accumulated, tunable with
+  ``KLEA_VACUUM_MIN_FREE_PAGES`` over the ``VACUUM_MIN_FREE_PAGES``
+  default (``<= 0`` disables it).
 * Bad, because ``checkpoints.db`` and ``sessions.db`` add on-disk
-  state that must be pruned externally; there is no automatic
-  retention window today.
+  state that must be pruned externally; there is no automatic row
+  retention window today, so space reclamation is handled while old
+  rows and checkpoints still accumulate.
 
 ### Confirmation
 

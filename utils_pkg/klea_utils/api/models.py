@@ -137,6 +137,10 @@ def _resolve_active(
     :returns: ``{role: config}`` with ``overridden`` (this scope) and,
         for a chat, ``session_overridden``, plus a ``credential`` block.
     """
+    # Sync-only helper: it reads the store directly and is therefore only safe
+    # off the event loop.  Converting it (and its callers) to the awaited
+    # ``aget_session_overrides`` / ``aget_overrides`` wrappers is a tracked
+    # follow-up in #266, together with the native aiosqlite migration.
     session_overrides = store.get_session_overrides(user_id)
     chat_overrides = store.get_overrides(user_id, chat_id) if chat_id else {}
     llm_models = getattr(graph, "llm_models", {})
@@ -243,13 +247,15 @@ def create_models_router() -> APIRouter:
     async def get_session_model_overrides(user_id: str, request: Request):
         """Return the session default model overrides (legacy keys masked)."""
         _, store = _graph_and_store(request)
-        return mask_sensitive(store.get_session_overrides(user_id))
+        return mask_sensitive(await store.aget_session_overrides(user_id))
 
     @router.get("/{user_id}/models/active")
     async def get_session_active_models(user_id: str, request: Request):
         """Return defaults + per-session overrides, plus credential status."""
         graph, store = _graph_and_store(request)
-        data = _resolve_active(graph, store, user_id, chat_id=None)
+        data = await asyncio.to_thread(
+            _resolve_active, graph, store, user_id, chat_id=None
+        )
         logger.debug("get_session_active_models(%s): %d role(s)", user_id, len(data))
         return data
 
@@ -269,7 +275,7 @@ def create_models_router() -> APIRouter:
                 status_code=403,
                 detail=f"The '{role}' model is locked and cannot be modified.",
             )
-        store.set_session_override(user_id, role, {"model": payload.model})
+        await store.aset_session_override(user_id, role, {"model": payload.model})
         logger.debug(
             "set_session_model_override(%s, role=%s, model=%s)",
             user_id,
@@ -283,7 +289,7 @@ def create_models_router() -> APIRouter:
         """Clear the session default model override for a role."""
         logger.debug(f"{user_id = }\n{role = }")
         graph, store = _graph_and_store(request)
-        if role not in store.get_session_overrides(user_id):
+        if role not in await store.aget_session_overrides(user_id):
             _require_known_role(graph, role)
         if not _role_is_modifiable(graph, role):
             logger.warning(
@@ -293,7 +299,7 @@ def create_models_router() -> APIRouter:
                 status_code=403,
                 detail=f"The '{role}' model is locked and cannot be reset.",
             )
-        store.clear_session_override(user_id, role)
+        await store.aclear_session_override(user_id, role)
         logger.debug("clear_session_model_override(%s, role=%s)", user_id, role)
         return {"status": "ok", "role": role}
 
@@ -305,7 +311,7 @@ def create_models_router() -> APIRouter:
     async def get_chat_model_overrides(user_id: str, chat_id: str, request: Request):
         """Return a chat's model overrides (legacy keys masked)."""
         _, store = _graph_and_store(request)
-        overrides = store.get_overrides(user_id, chat_id)
+        overrides = await store.aget_overrides(user_id, chat_id)
         logger.debug(
             "get_chat_model_overrides(%s, %s): %d role(s)",
             user_id,
@@ -318,7 +324,9 @@ def create_models_router() -> APIRouter:
     async def get_chat_active_models(user_id: str, chat_id: str, request: Request):
         """Return defaults + user + chat overrides, plus credential status."""
         graph, store = _graph_and_store(request)
-        data = _resolve_active(graph, store, user_id, chat_id=chat_id)
+        data = await asyncio.to_thread(
+            _resolve_active, graph, store, user_id, chat_id=chat_id
+        )
         logger.debug(
             "get_chat_active_models(%s, %s): %d role(s)",
             user_id,
@@ -353,10 +361,10 @@ def create_models_router() -> APIRouter:
                 status_code=403,
                 detail=f"The '{role}' model is locked and cannot be modified.",
             )
-        store.create_chat(user_id, chat_id)
-        store.set_override(user_id, chat_id, role, {"model": payload.model})
+        await store.acreate_chat(user_id, chat_id)
+        await store.aset_override(user_id, chat_id, role, {"model": payload.model})
         if payload.promote_default:
-            store.set_session_override(user_id, role, {"model": payload.model})
+            await store.aset_session_override(user_id, role, {"model": payload.model})
         logger.debug(
             "set_chat_model_override(%s, %s, role=%s, model=%s, promote=%s)",
             user_id,
@@ -380,7 +388,7 @@ def create_models_router() -> APIRouter:
         """Clear a chat's model override (falls back to the session default)."""
         logger.debug(f"{user_id = }\n{chat_id = }\n{role = }")
         graph, store = _graph_and_store(request)
-        if role not in store.get_overrides(user_id, chat_id):
+        if role not in await store.aget_overrides(user_id, chat_id):
             _require_known_role(graph, role)
         if not _role_is_modifiable(graph, role):
             logger.warning(
@@ -393,7 +401,7 @@ def create_models_router() -> APIRouter:
                 status_code=403,
                 detail=f"The '{role}' model is locked and cannot be reset.",
             )
-        store.clear_override(user_id, chat_id, role)
+        await store.aclear_override(user_id, chat_id, role)
         logger.debug(
             "clear_chat_model_override(%s, %s, role=%s)", user_id, chat_id, role
         )

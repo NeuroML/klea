@@ -133,7 +133,9 @@ Use ``klea-stores-create pre-check <folder>`` to triage: it reports
 the same collection later).  Pass ``--no-ocr`` for text-layer PDFs.
 
 GPUs with CUDA compute capability < 7.0 (e.g. Quadro P1000) lack Triton
-kernels for the Docling layout model.  Force CPU:
+kernels for the Docling layout model.  ``klea-stores-create`` checks the
+GPU before converting and stops with a hint when torch cannot run on it.
+Force CPU:
 
 .. code-block:: bash
 

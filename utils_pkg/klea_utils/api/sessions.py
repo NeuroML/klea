@@ -14,6 +14,7 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
+import asyncio
 import logging
 from typing import Annotated
 
@@ -22,7 +23,7 @@ from pydantic import BaseModel, Field
 
 from klea_utils.api.chat_common import cancel_run, thread_id_for
 from klea_utils.api.sessions_db import SessionStore
-from klea_utils.graph.base import BaseLangGraph
+from klea_utils.graph.base import BaseLangGraph, vacuum_checkpointer
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +120,7 @@ def create_sessions_router() -> APIRouter:
     ):
         store: SessionStore = request.app.state.chat_sessions
         graph: BaseLangGraph = request.app.state.graph
-        if not store.get_chat(user_id, chat_id):
+        if not await store.aget_chat(user_id, chat_id):
             logger.warning("delete_chat(%s, %s): chat not found", user_id, chat_id)
             raise HTTPException(status_code=404, detail="Chat not found")
         # Stop any active run for this thread before purging, so a finishing
@@ -129,6 +130,7 @@ def create_sessions_router() -> APIRouter:
         # append-only checkpoint DB keeps growing with every deleted chat).
         if graph.checkpointer:
             await graph.checkpointer.adelete_thread(thread_id_for(user_id, chat_id))
+            await vacuum_checkpointer(graph.checkpointer)
         # Close any pooled MCP sessions bound to this chat thread so a deleted
         # chat does not leave live client sessions behind.
         try:
@@ -142,7 +144,7 @@ def create_sessions_router() -> APIRouter:
                 chat_id,
                 exc_info=True,
             )
-        store.delete_chat(user_id, chat_id)
+        await store.adelete_chat(user_id, chat_id)
         logger.debug("delete_chat(%s, %s): OK", user_id, chat_id)
         return {"status": "ok", "chat_id": chat_id}
 
@@ -154,15 +156,29 @@ def create_sessions_router() -> APIRouter:
         graph: BaseLangGraph = request.app.state.graph
 
         # Purge LangGraph checkpoints for every chat thread.
-        removed = 0
-        for chat in store.list_chats(user_id):
-            thread_id = thread_id_for(user_id, chat["chat_id"])
-            if graph.checkpointer:
-                await graph.checkpointer.adelete_thread(thread_id)
-            removed += 1
+        chats = await store.alist_chats(user_id)
+        thread_ids = [thread_id_for(user_id, chat["chat_id"]) for chat in chats]
+        if graph.checkpointer and thread_ids:
+            # The checkpointer's aiosqlite connection serialises internally, so
+            # batching these deletes reduces round-trip overhead rather than
+            # adding real parallelism.
+            results = await asyncio.gather(
+                *(graph.checkpointer.adelete_thread(t) for t in thread_ids),
+                return_exceptions=True,
+            )
+            for thread_id, result in zip(thread_ids, results):
+                if isinstance(result, BaseException):
+                    logger.warning(
+                        "delete_user(%s): failed to purge checkpoints for thread %s",
+                        user_id,
+                        thread_id,
+                        exc_info=result,
+                    )
+            await vacuum_checkpointer(graph.checkpointer)
+        removed = len(thread_ids)
 
         # Purge sessions + messages.
-        store.delete_user_chats(user_id)
+        await store.adelete_user_chats(user_id)
         logger.debug("delete_user(%s): removed %d chat(s)", user_id, removed)
         return {"status": "ok", "user_id": user_id, "removed": removed}
 

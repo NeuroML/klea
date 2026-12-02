@@ -229,10 +229,12 @@ remaining ordered phases and deferred items.
   offer a more efficient mechanism (e.g. `DeltaChannel` delta storage, a
   per-thread checkpoint retention/pruning policy, or `checkpoint_during`),
   and is the full per-super-step history needed for resume?  A pragmatic
-  fallback is a retention policy (keep the last N checkpoints per thread) plus
-  SQLite `VACUUM`; confirm it does not break resume (ADR-0043) or HITL
+  fallback is a retention policy (keep the last N checkpoints per thread);
+  confirm it does not break resume (ADR-0043) or HITL
   (`interrupt`/`Command(resume=...)`, ADR-0046).  Measure first (per-checkpoint
-  size, super-step count) before choosing.
+  size, super-step count) before choosing.  On-disk space reclamation is now
+  handled by the threshold-gated `VACUUM` run after deletes (ADR-0023); row
+  retention/compaction remains open.
 
 - Path-containment limits (`check_path_access`, mcp-permissions): containment
   is path-based and taken as a snapshot.  A hard link inside the root to an
@@ -380,6 +382,28 @@ remaining ordered phases and deferred items.
     server (whose invocation the client context does not change) or a remote
     server that does not share the client's filesystem remains out of scope;
     only OS sandboxing is a hard boundary (advisory gate, ADR-0007).
+- Chat ordering tie-breaker in `SessionStore.list_chats`
+  (`utils_pkg/klea_utils/api/sessions_db.py:251`): the query ends in
+  `ORDER BY cs.updated_at DESC` with no secondary sort key, so two chats whose
+  `updated_at` land in the same clock tick come back in arbitrary (rowid)
+  order and `--continue` can resume the wrong chat.  Trigger: a coarse wall
+  clock -- on Windows CPython 3.12 `datetime.now()` (via `_now`,
+  `sessions_db.py:209`) resolves to 15.6 ms, so back-to-back writes tie;
+  Python 3.13 switched that clock to 1 us precision, which is why the same
+  sequence does not tie on Linux/macOS.  No existing column can break the
+  tie: `created_at` and `rowid` follow *creation* order, so on a tie they put
+  the newer-but-unused chat first, which is the wrong answer for
+  `--continue`.  Proposed fix: a monotonically bumped sequence column (e.g.
+  `touch_seq`) written wherever `updated_at` is written -- `create_chat`
+  (INSERT, `sessions_db.py:315-318`), `add_message` (:981-983),
+  `add_messages` (:1021-1023), `rename_chat` (:449-451), `touch_chat`
+  (:462-464) and the per-chat override helpers (:642-644, :659-661,
+  :676-678) -- plus `ORDER BY cs.updated_at DESC, cs.touch_seq DESC`.  That
+  is a schema migration plus those call sites.  Deferred: the committed test
+  fix
+  (`utils_pkg/tests/test_sessions_db.py::test_add_message_bumps_updated_at_so_continue_picks_the_last_used_chat`)
+  freezes `SessionStore._now`, so CI is green on all platforms and the
+  same-tick tie is a latent ambiguity, not the failure that was observed.
 
 ## Frontends / TUI
 
@@ -425,6 +449,8 @@ remaining ordered phases and deferred items.
   persist it.
 - `chat_events` retention/pruning: the per-chat UI-event store grows with
   every run; add a retention/size policy (cf. the checkpoint-growth item).
+  On-disk space reclamation is handled by the threshold-gated `VACUUM` run
+  after deletes (ADR-0023); row retention remains open.
 - Chat/inspect pagination (later, if needed): the transcript hydrates every
   persisted message of the opened chat and the inspector replays every stored
   event (the web UI loads only the opened chat since issue 248, and both

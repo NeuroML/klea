@@ -8,7 +8,9 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
+import itertools
 import logging
+import sqlite3
 
 import pytest
 from klea_utils.api.sessions_db import (
@@ -357,13 +359,17 @@ def test_list_chats_preview_is_truncated(store):
     assert len(preview) == CHAT_PREVIEW_MAX_CHARS
 
 
-def test_add_message_bumps_updated_at_so_continue_picks_the_last_used_chat(store):
+def test_add_message_bumps_updated_at_so_continue_picks_the_last_used_chat(
+    store, monkeypatch
+):
     """Persisting a message advances ``updated_at``, so ``--continue`` picks it.
 
     ``list_chats`` orders by ``updated_at`` (``--continue`` resumes the first
     row), so a chat that just received a message must outrank a later-created
     chat that has stayed unused.
     """
+    ticks = itertools.count(1000.0)
+    monkeypatch.setattr(store, "_now", lambda: next(ticks))
     store.create_chat("u1", "older-used", "Older but used")
     store.create_chat("u1", "newer-unused", "Newer but unused")
 
@@ -382,3 +388,66 @@ def test_updated_at_stays_at_creation_time_until_a_message_is_persisted(store):
     chat = store.get_chat("u1", "c1")
 
     assert chat["updated_at"] == chat["created_at"]
+
+
+def _freelist_count(db_path: str) -> int:
+    """Read ``PRAGMA freelist_count`` from a fresh connection to *db_path*."""
+    conn = sqlite3.connect(db_path)
+    try:
+        return int(conn.execute("PRAGMA freelist_count").fetchone()[0])
+    finally:
+        conn.close()
+
+
+def _row_count(db_path: str, sql: str) -> int:
+    """Run the single-value *sql* on a fresh connection to *db_path*."""
+    conn = sqlite3.connect(db_path)
+    try:
+        return int(conn.execute(sql).fetchone()[0])
+    finally:
+        conn.close()
+
+
+def _fill_chat(store: SessionStore, user_id: str = "u1", chat_id: str = "c1") -> None:
+    """Create *chat_id* and insert enough rows to span several pages."""
+    store.create_chat(user_id, chat_id)
+    for index in range(200):
+        store.add_message(user_id, chat_id, "user", f"row {index} " + "x" * 200)
+
+
+def test_delete_chat_reclaims_space(tmp_path):
+    """Deleting a chat's rows vacuums the freed pages away."""
+    db_path = str(tmp_path / "reclaim.db")
+    store = SessionStore(db_path)
+    try:
+        store._vacuum_min_free_pages = 1
+        _fill_chat(store)
+        assert _freelist_count(db_path) == 0
+
+        store.delete_chat("u1", "c1")
+
+        assert _row_count(db_path, "SELECT COUNT(*) FROM messages") == 0
+        assert _row_count(db_path, "SELECT COUNT(*) FROM chat_sessions") == 0
+        assert _freelist_count(db_path) == 0
+    finally:
+        store.close()
+
+
+def test_vacuum_threshold_gates_reclamation(tmp_path):
+    """A zero threshold skips the vacuum; an explicit call still runs it."""
+    db_path = str(tmp_path / "gated.db")
+    store = SessionStore(db_path)
+    try:
+        store._vacuum_min_free_pages = 0
+        _fill_chat(store)
+
+        store.delete_chat("u1", "c1")
+
+        assert _row_count(db_path, "SELECT COUNT(*) FROM messages") == 0
+        assert _freelist_count(db_path) > 0
+
+        assert store.vacuum(min_free_pages=1) is True
+        assert _freelist_count(db_path) == 0
+        assert store.vacuum(min_free_pages=0) is False
+    finally:
+        store.close()
