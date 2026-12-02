@@ -176,23 +176,15 @@ metadata, and sample windows of contiguous chunks.
 Logging and diagnostics
 -----------------------
 
-Klea logs to a rotating per-app file (1 MB x 5 backups) at
-``~/.local/share/<app>/<app>.log`` (Linux), ``~/Library/Application
-Support/<app>/<app>.log`` (macOS), or ``%LOCALAPPDATA%\<app>\<app>.log``
-(Windows) -- see :ref:`logging` in :doc:`install` for the full per-CLI
-table.  The console shows ``INFO``; the file captures ``DEBUG``.  For the
-agent backend, setting ``KLEA_AGENT_HOME`` relocates its log (and the
-checkpoint/session databases and lockfile) to that directory; the TUI and web
-client logs stay in their own per-app directories.
+Klea logs to a rotating per-app file (1 MB x 5 backups); see
+:ref:`logging` in :doc:`install` for the full per-CLI table.  The console
+shows ``INFO``; the file captures ``DEBUG``.  For the agent backend,
+setting ``KLEA_AGENT_HOME`` relocates its log (and the checkpoint/session
+databases and lockfile) to that directory.
 
-NiceGUI web clients keep ``storage-user-*.json`` small session
-pointers in the per-app user-data ``nicegui/`` directory
-(``~/.local/share/<app>/nicegui/`` on Linux, honouring
-``NICEGUI_STORAGE_PATH`` when set); they are never auto-deleted.  Do not
-remove the ``nicegui/`` directory unless the session has been deleted
-from the frontend first (see ``Web client user storage`` in
-:doc:`install`) -- otherwise chats are orphaned under the old
-``user_id``.
+For where sessions, checkpoints, the web client's ``nicegui/`` pointer
+files and logs are stored -- and the warning about not deleting
+``nicegui/`` before the session is deleted -- see :doc:`storage`.
 
 HuggingFace Spaces
 ------------------
