@@ -375,9 +375,8 @@ The environment variables Klea reads, and what they control:
    * - ``KLEA_LOG_LEVEL``
      - Console log level (level name or number; see `Logging`_).
    * - ``KLEA_AGENT_HOME``
-     - Relocate the agent backend's storage root (checkpoints, session
-       database, lockfile, and logs).  Defaults to the platform user-data
-       directory for ``klea-agent``.  This is an isolation override, not a
+     - Relocate the agent backend's storage root; see :doc:`storage` for
+       what it contains.  This is an isolation override, not a
        concurrency mechanism (ADR-0023).
    * - ``KLEA_TOOL_CALL_TIMEOUT``
      - Per-call wall-clock backstop for tool calls, in seconds (default
@@ -396,7 +395,7 @@ The environment variables Klea reads, and what they control:
        tool, which also sends it to PubMed (NCBI E-utilities).
    * - ``NICEGUI_STORAGE_PATH``
      - Absolute directory for the web client's per-session storage (see
-       `Web client user storage`_).
+       :doc:`storage`).
    * - ``RUNNING_IN_DOCKER``
      - Internal: skip graph-diagram export on startup (set by the container
        image).
@@ -449,10 +448,10 @@ it.  The rotating file always captures DEBUG.  Each CLI uses its own
    * - ``nml-mcp`` (MCP server)
      - ``nml_mcp/nml_mcp.log``
 
-The agent server's storage root (checkpoints, session database, lockfile and
-logs) can be relocated with ``KLEA_AGENT_HOME``; the TUI and web client logs
-stay in their own per-app data directories.  This is an isolation override,
-not a way to run two backends against one home (ADR-0023).
+The agent server's storage root can be relocated with ``KLEA_AGENT_HOME``;
+see :doc:`storage` for what it contains.  The TUI and web client logs stay
+in their own per-app data directories.  This is an isolation override, not
+a way to run two backends against one home (ADR-0023).
 
 The ``tui`` subcommand is the full terminal interface (see
 :doc:`components/tui`); bare ``klea`` / ``klea-rag`` launches it.  The web
@@ -467,50 +466,8 @@ maps, and log locations).
 Web client user storage
 -----------------------
 
-The NiceGUI web clients (``klea-rag web``, ``klea web``) keep a small
-per-browser-session identity file so that a returning browser is linked
-back to the same user.  The files are written to a per-app platform
-user-data directory:
-
-* Linux: ``~/.local/share/<app>/nicegui/``
-* macOS: ``~/Library/Application Support/<app>/nicegui/``
-* Windows: ``%LOCALAPPDATA%\<app>\nicegui\``
-
-(honouring ``XDG_DATA_HOME``), and are named
-``storage-user-<session-id>.json``.  The ``<app>`` is ``klea-rag-web``
-for ``klea-rag web`` and ``klea-agent-web`` for ``klea web``, so the two
-frontends do not overlap.
-
-Each file stores only a pointer to server-side state::
-
-    {"user_id": "...", "dark_mode": false, "chat_id": "..."}
-
-The chat history itself lives in the server's session store
-(``~/.local/share/<app>/sessions.db``), or under ``KLEA_AGENT_HOME`` for the
-agent backend, and is not duplicated here.
-
-These files are **never deleted automatically**.  NiceGUI prunes stale
-sessions from its in-memory store but leaves the JSON files on disk, so
-they accumulate over time and survive server restarts.  **Do not delete
-the per-app ``nicegui/`` directory manually** -- it holds the ``user_id``
-pointer (see ``runner.py:1273``) that links the browser to server rows
-in ``~/.local/share/<app>/sessions.db`` (see ``api/app.py:56`` /
-``sessions_db.py:43``).  Removing it mints a new ``user_id`` and
-**orphans** previous chats (they remain in ``sessions.db`` /
-``checkpoints.db`` at ``graph/base.py:610`` but
-``list_chats(user_id)`` at ``sessions_db.py:116`` no longer finds them).
-Only delete ``nicegui/`` **after** you have deleted the session from the
-frontend -- use the ``Delete user session`` action (see
-``runner.py:692``) which calls ``DELETE /chat/{user_id}`` at
-``sessions.py:124`` -> ``delete_user_chats`` at ``sessions_db.py:167``
-and ``adelete_thread`` at ``sessions.py:136`` -- when there is nothing
-left to orphan.
-
-Deployments that need a custom location (e.g. a persistent volume on
-HuggingFace Spaces) can set the single environment variable
-``NICEGUI_STORAGE_PATH`` (honoured by ``nicegui/storage.py``) to an
-absolute directory, for example ``NICEGUI_STORAGE_PATH=/data/nicegui``.
-When set it takes precedence over the per-app default.  The legacy
-``.nicegui/`` directory next to the working directory is no longer used;
-if it exists from an older install it can be removed after confirming
-files have been recreated in the new location.
+The NiceGUI web clients keep a small per-browser-session identity file so
+that a returning browser is linked back to the same user; see
+:doc:`storage` for the file locations, the ``NICEGUI_STORAGE_PATH``
+override, and the warning about deleting the directory before the session
+is deleted.

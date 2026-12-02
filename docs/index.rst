@@ -144,6 +144,7 @@ from the NeuroML community (see `all-contributors
    :hidden:
 
    install
+   storage
    concepts/index
    components/index
    guides/index
