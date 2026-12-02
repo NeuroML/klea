@@ -8,6 +8,7 @@ the recipes for specific tasks.
    :maxdepth: 1
 
    create-and-use-rag
+   skills
    huggingface
 
 Using the agent *(coming soon)*
