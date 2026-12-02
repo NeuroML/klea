@@ -335,6 +335,11 @@ class StoresBuilder:
         # Phase B (subprocess workers): convert+cache the uncached files.
         if pending:
             from .chunk_worker import ChunkWorkerConfig
+            from .gpu_check import check_gpu
+
+            # Every worker would fail on the same GPU, so stop before
+            # spawning any (issue 123).
+            check_gpu()
 
             config = ChunkWorkerConfig(
                 source_path=str(source_path),
