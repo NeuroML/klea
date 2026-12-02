@@ -240,6 +240,24 @@ def index_path(root: str | Path | None = None) -> Path:
     return path
 
 
+def _is_absolute_path(value: str) -> bool:
+    """Report whether ``value`` is absolute under POSIX or Windows rules.
+
+    The host's own path flavour is not enough: a POSIX-rooted path such as
+    ``/tmp/x`` has no drive, so it is not absolute on Windows, and the join
+    onto the run directory would then name a file outside that directory.  A
+    leading separator (a POSIX root, or a rooted or UNC Windows path) and a
+    Windows drive prefix are therefore both rejected as absolute on every
+    host, before the traversal check runs.
+    """
+    if Path(value).is_absolute() or value[:1] in ("/", "\\"):
+        absolute = True
+    else:
+        absolute = len(value) >= 2 and value[1] == ":" and value[0].isalpha()
+    logger.debug(f"{value = }, {absolute = }")
+    return absolute
+
+
 def _checked_metrics_path(value: str, source: str) -> str:
     """Return ``value`` if it stays inside a run directory, else raise.
 
@@ -247,10 +265,12 @@ def _checked_metrics_path(value: str, source: str) -> str:
     so an absolute path or a ``..`` component would let an index line name a
     file outside that run directory.  Only a relative path with at least one
     ordinary component and no parent traversal is accepted, so the joined path
-    can never escape the run it belongs to (ADR-0059).
+    can never escape the run it belongs to (ADR-0059).  Absoluteness is judged
+    under POSIX and Windows rules alike, so a Windows run cannot be handed a
+    POSIX-rooted path that would otherwise be joined onto the run directory.
     """
     path = Path(value)
-    if path.is_absolute() or not path.parts:
+    if _is_absolute_path(value) or not path.parts:
         raise ResultsError(
             f"{source} field 'metrics_path' must be a relative path inside the "
             f"run directory: {value!r}"
