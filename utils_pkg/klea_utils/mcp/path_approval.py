@@ -21,6 +21,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from klea_utils.paths import is_absolute_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,7 +51,7 @@ def resolve_user_path(value: str | os.PathLike, base: str | os.PathLike) -> Path
     :returns: A resolved path.
     """
     candidate = Path(value).expanduser()
-    if not candidate.is_absolute():
+    if not is_absolute_path(candidate):
         candidate = Path(base).expanduser() / candidate
     return candidate.resolve(strict=False)
 
@@ -77,7 +79,7 @@ def normalise_directory(
     """
     try:
         resolved = Path(value).expanduser()
-        if not resolved.is_absolute():
+        if not is_absolute_path(resolved):
             resolved = resolve_project_root(project_root) / resolved
         resolved = resolved.resolve(strict=True)
     except (OSError, RuntimeError) as exc:
