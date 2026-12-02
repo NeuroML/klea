@@ -590,6 +590,41 @@ class TestSessionsDelete:
         ]
         assert (await sessions_client.get("/chat/u1")).json() == []
 
+    async def test_delete_chat_vacuums_checkpointer(
+        self, sessions_app, sessions_client, monkeypatch
+    ):
+        """Deleting a chat vacuums the checkpoint store after the thread purge."""
+        calls: list[object] = []
+
+        async def _record(checkpointer):
+            calls.append(checkpointer)
+
+        monkeypatch.setattr("klea_utils.api.sessions.vacuum_checkpointer", _record)
+        await sessions_client.post("/chat/u1", json={"chat_id": "c1"})
+
+        response = await sessions_client.delete("/chat/u1/c1")
+
+        assert response.status_code == 200
+        assert calls == [sessions_app.state.graph.checkpointer]
+
+    async def test_delete_user_vacuums_checkpointer(
+        self, sessions_app, sessions_client, monkeypatch
+    ):
+        """Deleting a user vacuums the checkpoint store once after the purges."""
+        calls: list[object] = []
+
+        async def _record(checkpointer):
+            calls.append(checkpointer)
+
+        monkeypatch.setattr("klea_utils.api.sessions.vacuum_checkpointer", _record)
+        await sessions_client.post("/chat/u1", json={"chat_id": "c1"})
+        await sessions_client.post("/chat/u1", json={"chat_id": "c2"})
+
+        response = await sessions_client.delete("/chat/u1")
+
+        assert response.status_code == 200
+        assert calls == [sessions_app.state.graph.checkpointer]
+
 
 class TestSessionsRename:
     """A rename that updates no rows is a 404, not a silent success."""

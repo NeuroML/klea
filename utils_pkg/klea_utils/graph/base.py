@@ -185,6 +185,138 @@ async def _apply_sqlite_pragmas_async(conn) -> None:
     await conn.commit()
 
 
+#: Minimum number of free (reclaimable) pages before a delete-triggered
+#: ``VACUUM`` rewrites a database.  Roughly 4 MiB at the default 4 KiB page
+#: size, so routine small deletes stay cheap while a grown store is still
+#: reclaimed.  Overridable with ``KLEA_VACUUM_MIN_FREE_PAGES``; ``<= 0``
+#: disables the maintenance vacuum.
+VACUUM_MIN_FREE_PAGES: int = 1024
+
+
+def resolve_vacuum_min_free_pages() -> int:
+    """Return the configured ``VACUUM`` threshold, in free pages.
+
+    Reads ``KLEA_VACUUM_MIN_FREE_PAGES`` (default
+    :data:`VACUUM_MIN_FREE_PAGES`).  A non-positive value disables the
+    delete-triggered vacuum; an unparsable value falls back to the default.
+
+    :returns: The minimum free-page count that triggers a ``VACUUM``.
+    """
+    import os
+
+    raw = os.environ.get("KLEA_VACUUM_MIN_FREE_PAGES", "")
+    if not raw.strip():
+        return VACUUM_MIN_FREE_PAGES
+    try:
+        return int(raw)
+    except ValueError:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Ignoring invalid KLEA_VACUUM_MIN_FREE_PAGES=%r; using %d",
+            raw,
+            VACUUM_MIN_FREE_PAGES,
+        )
+        return VACUUM_MIN_FREE_PAGES
+
+
+async def sqlite_free_pages_async(conn) -> tuple[int, int]:
+    """Return ``(freelist_count, page_count)`` for an ``aiosqlite`` connection.
+
+    ``freelist_count`` is the number of free pages the database could return
+    to the filesystem and ``page_count`` its total size in pages, so the pair
+    lets a caller judge whether a ``VACUUM`` would reclaim enough space to be
+    worth rewriting the database.
+
+    :param conn: An open :class:`aiosqlite.Connection`.
+    :returns: ``(freelist_count, page_count)``.
+    """
+    cursor = await conn.execute("PRAGMA freelist_count")
+    row = await cursor.fetchone()
+    await cursor.close()
+    freelist_count = int(row[0]) if row else 0
+    cursor = await conn.execute("PRAGMA page_count")
+    row = await cursor.fetchone()
+    await cursor.close()
+    page_count = int(row[0]) if row else 0
+    return freelist_count, page_count
+
+
+async def vacuum_sqlite_async(
+    conn, *, min_free_pages: int | None = None, label: str = ""
+) -> bool:
+    """``VACUUM`` an ``aiosqlite`` connection when enough free pages exist.
+
+    Any pending work is committed first, because ``VACUUM`` cannot run inside
+    a transaction, then the free and total page counts are read.  A
+    ``VACUUM`` is issued only when ``freelist_count`` reaches
+    *min_free_pages*; a non-positive threshold disables the maintenance
+    vacuum.  Database errors are logged as a warning and swallowed:
+    maintenance must never break the caller.
+
+    :param conn: An open :class:`aiosqlite.Connection`.
+    :param min_free_pages: Free-page threshold; defaults to
+        :func:`resolve_vacuum_min_free_pages`.
+    :param label: Human-readable database name used in log messages.
+    :returns: ``True`` when a ``VACUUM`` ran, ``False`` otherwise.
+    """
+    import sqlite3
+
+    import aiosqlite
+
+    if min_free_pages is None:
+        min_free_pages = resolve_vacuum_min_free_pages()
+    if min_free_pages <= 0:
+        return False
+    name = label or "database"
+    logger = logging.getLogger(__name__)
+    try:
+        await conn.commit()
+        freelist_count, page_count = await sqlite_free_pages_async(conn)
+        if freelist_count < min_free_pages:
+            return False
+        await conn.execute("VACUUM")
+        await conn.commit()
+    except (sqlite3.Error, aiosqlite.Error) as exc:
+        logger.warning("Skipping VACUUM of %s after error: %s", name, exc)
+        return False
+    logger.info(
+        "Vacuumed %s: reclaimed %d free pages (database was %d pages)",
+        name,
+        freelist_count,
+        page_count,
+    )
+    return True
+
+
+async def vacuum_checkpointer(
+    checkpointer, *, min_free_pages: int | None = None
+) -> bool:
+    """``VACUUM`` the SQLite database backing a checkpointer, when possible.
+
+    Only the SQLite checkpointer (:class:`AsyncSqliteSaver`) keeps a database
+    file to reclaim; a missing checkpointer, an ``InMemorySaver`` or any
+    other saver without an ``aiosqlite`` ``conn`` is left alone.  The saver's
+    single worker thread serialises the ``VACUUM`` with its own writes, so no
+    ``asyncio.to_thread`` offload is needed here.
+
+    :param checkpointer: The compiled graph's checkpointer.
+    :param min_free_pages: Free-page threshold; defaults to
+        :func:`resolve_vacuum_min_free_pages`.
+    :returns: ``True`` when a ``VACUUM`` ran, ``False`` otherwise.
+    """
+    if checkpointer is None:
+        return False
+    if isinstance(checkpointer, InMemorySaver):
+        return False
+    conn = getattr(checkpointer, "conn", None)
+    if conn is None:
+        return False
+    return await vacuum_sqlite_async(
+        conn, min_free_pages=min_free_pages, label="checkpointer"
+    )
+
+
 class _CustomChannelEnabler(StreamTransformer):
     """Enables the ``custom`` channel in LangGraph v3 event streams.
 

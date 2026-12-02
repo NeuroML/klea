@@ -31,6 +31,7 @@
 
 ### Changed
 
+- `klea-stores-create chunk` and `build` now check the GPU before converting and, when torch cannot run on it, stop with a one-line hint to use `DOCLING_DEVICE=cpu` instead of failing every file with a CUDA traceback.
 - `klea headless` is now a client of the backend like `klea tui` and `klea web`: it accepts `-s/--server` to use an existing server, spawning a local one when nothing is listening and stopping it again on exit, so a headless run sees the same sessions, configuration and safety settings as the interactive clients.
 - Status panes: every status-section item is prefixed with its role marker wrapped in brackets (the Unicode glyph in `[...]`, and the already-bracketed ASCII fallback) so the marker is not mistaken for the item's own text, and consecutive items are separated by one blank line in the TUI and a spacing margin in the web pane, so each step stands apart.
 - Permission dialogs now group the requested paths under the plan step they belong to, with the plan-step heading set apart and emphasised so the prompt is easier to read, a long step summary capped at two lines with `...`, one muted coverage line per step group (`N paths: X outside the project, Y sensitive`), a request's further steps shown once as `Also serves step N` beneath its heading, and a divider between adjacent step groups in the web form.
@@ -74,6 +75,7 @@
 - `--continue` in the terminal and web clients now resumes the most recently used chat instead of the most recently created one, because persisting a message now advances the chat's last-activity time.
 - New chats now show the per-model token usage breakdown live, without needing a reload.
 - A long HITL prompt no longer pushes its answer controls out of view: in every ask, including the path-approval form, only the prompt text scrolls while the answer box and the action buttons stay visible at the bottom.
+- Listing and deleting chat sessions no longer block in-flight queries and streams, so a large session history cannot stall the other clients.
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 
@@ -256,6 +258,8 @@
 - Terminal UI: streamed `state`/`inspect` details containing `[` or `=` (for example a bracketed model repr) no longer crash the status/inspector panes with a Rich markup error; such text is now rendered literally.
 - Terminal UI: the review/input (HITL) and path-permission dialogs now scroll, so their action buttons stay reachable when the plan/progress or the list of paths is long (previously the dialog was clipped at 80% height and the buttons fell off-screen).
 - Web UI: the inspect pane no longer auto-scrolls to the newest entry while the graph runs, so an entry scrolled into view is not dragged away.
+
+- The SQLite session and checkpoint stores are now vacuumed after deletions, so deleting a chat or a user returns the freed on-disk space to the filesystem.
 
 ### Dependencies
 

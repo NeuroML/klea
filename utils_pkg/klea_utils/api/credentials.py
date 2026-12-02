@@ -104,7 +104,7 @@ def create_credentials_router() -> APIRouter:
     async def list_credentials(user_id: str, request: Request):
         store: SessionStore = request.app.state.chat_sessions
         # Triggers the opportunistic TTL sweep in the store.
-        creds = store.list_credentials(user_id)
+        creds = await store.alist_credentials(user_id)
         result = [
             {
                 "provider": c.get("provider", ""),
@@ -130,7 +130,7 @@ def create_credentials_router() -> APIRouter:
         if not secret:
             raise HTTPException(status_code=422, detail="secret must not be empty")
         store: SessionStore = request.app.state.chat_sessions
-        store.set_credential(user_id, provider, payload.endpoint, secret)
+        await store.aset_credential(user_id, provider, payload.endpoint, secret)
         logger.debug(
             "set_credential(%s, provider=%s, endpoint=%s)",
             user_id,
@@ -149,7 +149,7 @@ def create_credentials_router() -> APIRouter:
         user_id: str, provider: str, request: Request, endpoint: str = ""
     ):
         store: SessionStore = request.app.state.chat_sessions
-        store.clear_credential(user_id, provider.strip().lower(), endpoint)
+        await store.aclear_credential(user_id, provider.strip().lower(), endpoint)
         logger.debug(
             "clear_credential(%s, provider=%s, endpoint=%s)",
             user_id,

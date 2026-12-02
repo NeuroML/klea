@@ -33,10 +33,10 @@ def create_events_router() -> APIRouter:
     @router.get("/{user_id}/{chat_id}/events")
     async def get_events(user_id: str, chat_id: str, request: Request):
         store: SessionStore = request.app.state.chat_sessions
-        if not store.get_chat(user_id, chat_id):
+        if not await store.aget_chat(user_id, chat_id):
             logger.warning("get_events(%s, %s): chat not found", user_id, chat_id)
             raise HTTPException(status_code=404, detail="Chat not found")
-        events = store.get_chat_events(user_id, chat_id)
+        events = await store.aget_chat_events(user_id, chat_id)
         logger.debug("get_events(%s, %s): %d event(s)", user_id, chat_id, len(events))
         return events
 
