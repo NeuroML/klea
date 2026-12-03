@@ -194,10 +194,14 @@ its own.
 Typing `/` in the composer lists the matching commands, and a command's aliases
 match as well.  `Tab` completes a bare `/prefix` to the first matching
 command's name plus a trailing space, so the next keystroke starts its
-arguments.  Completion covers command names and aliases only: verbs and
-argument values are out of scope, and an input that is not a matching
-`/prefix` (plain text, a value containing a space, a non-matching prefix)
-leaves `Tab` to focus navigation.
+arguments, and it leaves the caret at the end of the completed text.  This
+behaviour is shared with the web composer: both frontends complete a bare
+`/prefix` the same way.  Completion covers command names and aliases only:
+verbs and argument values are out of scope, and an input that is not a
+matching `/prefix` (plain text, a value containing a space, a non-matching
+prefix) leaves `Tab` to focus navigation.  A `Tab` pressed with a modifier
+(Shift, Alt, Ctrl or Meta) is never consumed, so modifier+`Tab` keeps the
+native focus navigation it has by default.
 
 ## Event consumption
 

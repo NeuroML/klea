@@ -99,6 +99,7 @@ async def test_tab_completes_a_slash_command(fake_backend, make_app):
         await pilot.pause()
 
         assert field.text == "/help "
+        assert field.cursor_position == len(field.text)
 
 
 async def test_tab_leaves_unmatched_input_unchanged(fake_backend, make_app):
