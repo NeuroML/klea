@@ -157,4 +157,4 @@ This ADR refines, and does not weaken, ADR-0029 and ADR-0030.
   (``devdocs/system/prompt-conventions.md:104-136``, Rule 6); two added
   scientific-mode node labels (``Retrieving evidence``, ``Verifying claims``);
   and a fail-closed ``unplannable`` path with assurance ``unverified``.  Any
-  future scientific-mode ADR must take the number **ADR-0056**.
+  future scientific-mode ADR must take the number **ADR-0065**.
