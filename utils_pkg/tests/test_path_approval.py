@@ -59,7 +59,7 @@ def test_resolve_user_path_keeps_windows_drive_rooted_value(tmp_path):
     base.mkdir()
     value = "C:/outside/dir"
     resolved = resolve_user_path(value, base)
-    assert resolved != (Path(base) / value).resolve()
+    assert not is_relative_to(resolved, Path(base).resolve())
 
 
 def test_normalise_directory_cross_flavour_absolute_is_not_inside_root(tmp_path):
