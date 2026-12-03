@@ -80,9 +80,9 @@ jobs:
         klea --help
         klea-serve --help
         klea-stores-create  --help
-        if [ "$RUNNER_OS" != "Windows" ]; then
-          nml-mcp --help
-        fi
+        klea-eval --help
+        klea-mcp --help
+        #nml-mcp --help
 
     - name: Setup Ollama
       uses: ai-action/setup-ollama@v2
