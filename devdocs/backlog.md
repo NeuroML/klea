@@ -4,7 +4,7 @@ Consolidated open-work backlog, so deferred items are not lost across dated
 session logs (`.agents/`).  Add items here when a session defers something;
 remove them when implemented (git log records the work).
 
-Last updated: 2026-11-18.
+Last updated: 2026-12-03.
 
 ## Cancellation / concurrency
 
@@ -141,10 +141,10 @@ Last updated: 2026-11-18.
 - Scientific-mode correctness layer (ADR-0029): grounding, evidence,
   provenance and independent verification are not enforced; `assurance` is
   always `unverified` (ADR-0030/0036).  The claim-verification design is settled
-  in `devdocs/system/scientific-mode.md` 9.1-9.3 and ADR-0056; this bullet now
-  reads as implementation status.
+  in `devdocs/system/scientific-mode.md` 9.1-9.3 and ADR-0065 (accepted 2026-12-03); what
+  remains is implementation work.
 - Mode monotonicity (settled; `devdocs/system/scientific-mode.md` item 8,
-  ADR-0056): the gate fires at admission of the first user task query while the
+  ADR-0065, accepted 2026-12-03): the gate fires at admission of the first user task query while the
   session is in general mode, and a later upgrade to scientific is refused with
   the stable error code `mode_upgrade_refused` and a fixed message -- the
   session's general-mode turns cannot have their provenance reconstructed, so a
@@ -153,6 +153,12 @@ Last updated: 2026-11-18.
   verdicts and labels.
 - Independent inline-answer verifier for `chat`-route answers (ADR-0029
   phase).
+- Scientific node implementation (not started): build the planned
+  `Retrieving evidence` node (decides necessity, domain and query from the
+  runtime catalogue) and the `Verifying claims` node (the only writer of a
+  verdict), with their mode-gated routers (ADR-0035/0036, ADR-0065).  This
+  is the graph work behind 9.1-9.3, distinct from the `chat`-route verifier
+  above.
 - Scientific-mode design track: the graph topology is decided -- one compiled
   graph whose traversal is gated on the resolved mode, with the
   scientific-only stages inserted as additional nodes reached through
@@ -167,17 +173,17 @@ Last updated: 2026-11-18.
   and scientific HITL approval
   mapping (`devdocs/system/scientific-mode.md`).
 - Claim record (settled; `devdocs/system/scientific-mode.md` 9.1-9.3,
-  ADR-0056): one `ClaimVerification` per claim -- `step_number`, `claim`, a
+  ADR-0065, accepted 2026-12-03): one `ClaimVerification` per claim -- `step_number`, `claim`, a
   nested `ClaimSource` (`domain`, `file_name`, `headings`), `quote`, `verdict`
   and `reason` -- stored under the `claim_verification:
   dict[int, list[ClaimVerification]]` state key, with both models registered in
   `get_allowed_msgpack_modules`.
-- Unverified claims (settled; 9.1-9.3, ADR-0056): a bounded re-query loop capped
+- Unverified claims (settled 9.1-9.3; ADR-0065 accepted 2026-12-03): a bounded re-query loop capped
   at 2 re-retrievals, then an explicit `unverified` verdict -- never a silent
   success.
-- Claim identity (settled; 9.1-9.3, ADR-0056): no `claim_id` and no step-side
+- Claim identity (settled 9.1-9.3; ADR-0065 accepted 2026-12-03): no `claim_id` and no step-side
   claim list; identity is positional and `step_number` is the back-reference.
-- Verdict writer (settled; 9.1-9.3, ADR-0056): only the planned `Verifying
+- Verdict writer (settled 9.1-9.3; ADR-0065 accepted 2026-12-03): only the planned `Verifying
   claims` node writes the verdict, with domain-correctness and claim-validity
   duties; `EvaluationSchema` gains neither `claim_coverage` nor `claim_reason`,
   and nothing sets `verified` in code today (only `unverified` is implemented).
@@ -185,13 +191,23 @@ Last updated: 2026-11-18.
   shape; citation authorship is settled (`Verifying claims` authors claims and
   citations) and UI rendering is under the frontend item.
 - Later design work: evidence-to-execution provenance and no-bypass
-  enforcement.
-- Evidence marking (settled; 9.1-9.3, ADR-0056): routing guarantees every
+  enforcement, including whether anything may block the answer.
+- Evidence marking (settled 9.1-9.3; ADR-0065 accepted 2026-12-03): routing guarantees every
   executable step passes `Retrieving evidence`, which decides necessity, domain
   and query with the domain constrained to the runtime catalogue; there is no
   plan-side marker and `requires_claim` is dropped.  A repeat or unsuccessful
   lookup follows the capped re-query loop above.
-- `eval_pkg` harness (see `devdocs/system/agent-evaluation-harness.md`).
+- Ratify or rewrite ADR-0036: it still describes the correctness layer as
+  unenforced, which no longer matches the settled design in ADR-0065 and
+  `devdocs/system/scientific-mode.md` 9.1-9.3.
+- Frontend scientific UX: render the per-claim verdicts, quotes and
+  citations in both the web UI and the TUI; this is the remaining part of
+  the citation work left open under `Verifying claims` output.
+- Documentation hygiene: resolve the `stated but not enforced` note at
+  `devdocs/adr/0030` lines 127-128 and sync the `devdocs` index with the
+  accepted scientific-mode ADRs (ADR-0065).
+- `eval_pkg` harness (see `devdocs/system/agent-evaluation-harness.md`), including the
+  scientific-mode harness task set named in ADR-0065 row 12.
 
 ## Evaluation harness (`eval_pkg`)
 

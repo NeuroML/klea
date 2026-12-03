@@ -7,7 +7,8 @@ bounded re-query loop and the verdict writer; what actually remains open is
 evidence-to-execution provenance with no-bypass enforcement and claim and
 citation authorship.  This note records where the design actually stands after
 the general (operational) path landed, so the scientific layer is not mistaken
-for an implemented or ratified design.  It is internal material: do not link
+for an implemented design: ADR-0065 is ratified, the mode itself is not
+implemented.  It is internal material: do not link
 it from `docs/`, and update the public documentation and `CHANGELOG.md` only
 when the design is implemented (see `devdocs/README.md` and `AGENTS.md` for
 the ASCII-only and one-file-per-topic conventions).
@@ -18,7 +19,7 @@ Scientific mode is the correctness-centred operating mode of ADR-0030: the
 general base plus the ADR-0029 correctness layer (grounding, evidence
 inspection, plan gating, independent verification, provenance).  Only the
 general base exists today; the correctness layer has no graph nodes, no state
-fields and no ratified decision.  A scientific-mode design therefore spans:
+fields; ADR-0065 now ratifies the mechanism, but none of it is implemented.  A scientific-mode design therefore spans:
 
 - the agent graph: node set, edges, and the state fields the correctness
   layer needs;
@@ -380,15 +381,15 @@ conditions (5, "Verdict writer and assurance conditions") are settled in
 section 9, not open.
 These two still need the ADR of question 11 before implementation.
 
-## 9. Settled agreements from the design passes (not ratified)
+## 9. Settled agreements from the design passes
 
 Added: scientific-mode design passes over the planner contract, the
 pre-planning retrieval query and the evaluator topology.  Each item records an
 agreement reached in those passes, the evidence it rests on, and what stays
-blocked.  This section ratifies nothing: ADR-0029 and ADR-0030 stay `accepted`,
-ADR-0035 and ADR-0036 stay `proposed`, scientific mode stays undesigned as a
+blocked.  The mechanism is ratified by ADR-0065: ADR-0029 and ADR-0030 stay `accepted`,
+ADR-0035 and ADR-0036 stay `proposed`, scientific mode remains unimplemented as a
 whole, and no node, state field or prompt text described here is implemented.
-The settled mechanism and its consequences are written up as ADR-0056 (`devdocs/adr/0056-scientific-evidence-and-claim-verification.md`) and registered in `devdocs/README.md`.
+The settled mechanism and its consequences are written up as ADR-0065 (`devdocs/adr/0065-scientific-evidence-and-claim-verification.md`) and registered in `devdocs/README.md`.
 
 The scientific topology is still the already-agreed two new registered labels,
 `Retrieving evidence` and `Verifying claims`; the Planner adds no label and the

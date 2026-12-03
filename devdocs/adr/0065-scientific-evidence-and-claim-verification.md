@@ -1,6 +1,6 @@
 ---
-status: "proposed"
-date: TBD
+status: "accepted"
+date: 2026-11-30
 decision-makers: klea-scientific maintainers
 consulted: none recorded
 informed: none recorded
@@ -161,9 +161,9 @@ switch to general, cancel). Proceeding without evidence continues to
   pattern at `classify_question.py:129-149`.
 * Negative: the plan no longer states which steps will be grounded, so plan
   review (ADR-0051) cannot show it ahead of execution.
-* Neutral: the mechanism ratifies nothing. ADR-0029, ADR-0030, ADR-0035 and
-  ADR-0036 keep their current status, and the ratify-or-rewrite action on
-  ADR-0036 remains open.
+* Neutral: the mechanism leaves the other ADRs' text unchanged; it does not
+  amend ADR-0029, ADR-0030, ADR-0035 or ADR-0036, and the ratify-or-rewrite
+  action on ADR-0036 remains open.
 
 ### Confirmation
 
@@ -230,6 +230,6 @@ switch to general, cancel). Proceeding without evidence continues to
   mapping (row 10); the evaluation harness (row 12); frontend scientific UX
   (row 13); documentation hygiene (row 14); and the ratify-or-rewrite action
   on ADR-0036 (row 11).
-* Status note: this record proposes a decision of record and ratifies nothing.
-  It does not move ADR-0029, ADR-0030, ADR-0035 or ADR-0036, and the date
-  field is to be recorded when the decision is ratified.
+* Status note: accepted and ratified on 2026-12-03; the decisions above were
+  settled on 2026-11-30.  Ratification does not move ADR-0029, ADR-0030,
+  ADR-0035 or ADR-0036, and the items listed as still open above remain open.
