@@ -65,8 +65,7 @@ jobs:
 
     - name: Install package
       run: |
-        # neuroml-mcp needs NEURON (via pyneuroml[all]), which has no Windows wheels
-        uv pip install "./utils_pkg[dev]" "./rag_pkg[dev]" "./agent_pkg[dev]" "./eval_pkg[dev]"
+        uv pip install "./utils_pkg[dev]" "./rag_pkg[dev]" "./agent_pkg[dev]" "./eval_pkg[dev]" "./mcp_pkg[dev]"
 
     - name: List packages so far
       run: |
@@ -82,7 +81,7 @@ jobs:
         klea-stores-create  --help
         klea-eval --help
         klea-mcp --help
-        #nml-mcp --help
+        nml-mcp --help
 
     - name: Setup Ollama
       uses: ai-action/setup-ollama@v2
@@ -98,18 +97,7 @@ jobs:
 
     - name: Run unit tests
       run: |
-        if [ "$RUNNER_OS" == "Windows" ]; then
-          bash ./scripts/run_tests.sh utils_pkg rag_pkg agent_pkg
-        else
-          bash ./scripts/run_tests.sh
-        fi
-
-    # Note: scripts/run_tests.sh already runs eval_pkg on Linux/macOS
-    - name: Run eval-marked tests
-      if: runner.os == 'Windows'
-      run: |
-        cd eval_pkg
-        pytest -q -m "not localonly"
+        bash ./scripts/run_tests.sh
 
     - name: Lint with ruff
       run: |
