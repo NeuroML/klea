@@ -154,7 +154,7 @@ def test_instantiate_chroma_cross_flavour_absolute_location_not_anchored_under_c
         )
 
     assert str(tmp_path) not in str(excinfo.value)
-    assert "C:/outside/klea-store" in str(excinfo.value)
+    assert "C:/outside/klea-store" in str(excinfo.value).replace("\\", "/")
 
 
 def _doc(content: str) -> Document:
