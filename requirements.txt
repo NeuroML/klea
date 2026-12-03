@@ -1,4 +1,5 @@
-./utils_pkg[dev]
-./rag_pkg[dev]
-./agent_pkg[dev]
-./mcp_pkg[dev]
+./utils_pkg[full]
+./rag_pkg[full]
+./agent_pkg[full]
+./mcp_pkg
+./eval_pkg
