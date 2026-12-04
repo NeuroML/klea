@@ -245,7 +245,7 @@ def attach_status_pane(ctx: PageContext) -> None:
                                                     for effort in efforts:
                                                         model_usage = efforts[effort]
                                                         ui.label(effort).classes(
-                                                            "text-xs pl-9"
+                                                            "text-xs pl-4"
                                                         )
                                                         in_line, out_line = (
                                                             format_token_usage_lines(
@@ -253,10 +253,10 @@ def attach_status_pane(ctx: PageContext) -> None:
                                                             )
                                                         )
                                                         ui.label(in_line).classes(
-                                                            "pl-12"
+                                                            "pl-8"
                                                         )
                                                         ui.label(out_line).classes(
-                                                            "pl-12"
+                                                            "pl-8"
                                                         )
                         # A state key distinct from the models group, so the
                         # two expansions toggle independently.
