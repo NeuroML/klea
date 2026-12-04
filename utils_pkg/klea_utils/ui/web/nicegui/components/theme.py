@@ -378,11 +378,15 @@ def _add_css_overrides() -> None:
         "margin: 0; "
         "padding-inline-start: 1rem; }"
     )
-    # The usage group nests a per-provider model list inside its provider
-    # item; that sub-list keeps the labels' own ``pl-4`` / ``pl-8`` indents
-    # as its only indent, so it carries no marker and no extra padding.
+    # The usage group nests one list per level of the tree -- provider >
+    # model > reasoning effort > usage lines -- and every nested level reuses
+    # the ``models-sublist`` class.  Those sub-lists keep the labels' own
+    # ``pl-4`` (model), ``pl-9`` (effort) and ``pl-12`` (usage lines) indents
+    # as their only indent, so they carry no marker and no extra padding; the
+    # class repeats at each depth, so the rule matches every nested list.
     ui.add_css(
-        ".usage-group .models-sublist { "
+        ".usage-group .models-sublist, "
+        ".usage-group .models-sublist .models-sublist { "
         "list-style: none; "
         "margin: 0; "
         "padding-inline-start: 0; }"

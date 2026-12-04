@@ -55,6 +55,8 @@ def _assert_no_per_model_hydration(fake_backend) -> None:
 
 async def test_live_usage_event_renders_per_model_rows(fake_backend, utils_user):
     """A live usage event alone produces the per-model group (no reload)."""
+    from klea_utils.ui.state import DEFAULT_EFFORT_LABEL
+
     _assert_no_per_model_hydration(fake_backend)
     chat = ensure_chat("u", "")
     try:
@@ -71,6 +73,9 @@ async def test_live_usage_event_renders_per_model_rows(fake_backend, utils_user)
         assert format_token_usage_compact(chat["token_usage"]) in labels
         assert "openai" in labels
         assert "gpt-4o" in labels
+        # The ledger key carries no ``#variant``, so its usage lands in the
+        # ``(default)`` reasoning-effort row beneath the model row.
+        assert DEFAULT_EFFORT_LABEL in labels
         in_line, out_line = format_token_usage_lines(
             chat["token_usage_by_model"]["openai:gpt-4o"]
         )

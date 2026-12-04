@@ -207,10 +207,16 @@ themes:
 - `.models-list` -- the bulleted list shared by `.models-group` and
   `.usage-group` (`status_pane.py`): one unlayered layout rule sets
   `padding-inline-start: 1rem` so both lists indent their markers identically.
-- `.usage-group .models-sublist` -- the nested list inside the usage section
-  (`status_pane.py`): it drops the marker and adds no extra padding, so the
-  nested labels keep their own `pl-4` / `pl-8` indentation instead of being
-  indented twice.  A plain (unlayered) layout rule.
+- `.usage-group .models-sublist` -- the nested lists inside the usage section
+  (`status_pane.py`): the usage tree nests one list per level -- provider >
+  model > reasoning effort > usage lines -- and every nested level reuses the
+  `models-sublist` class, so the rule matches that class at any depth
+  (`.usage-group .models-sublist, .usage-group .models-sublist
+  .models-sublist`).  It drops the marker and adds no extra padding, so the
+  nested labels keep their own `pl-4` (model), `pl-9` (effort) and `pl-12`
+  (usage lines) indentation instead of being indented twice.  A plain
+  (unlayered) layout rule: it sets layout only, so it stays outside
+  `@layer overrides`, which is reserved for colour rules.
 - `.chat-bubble--user` / `.chat-bubble--agent` / `.chat-bubble--tool` /
   `.chat-bubble--system` -- the full-width transcript block surfaces
   (`chat_bubble.py`): user tinted, agent transparent, tool neutral, system (a

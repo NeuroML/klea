@@ -568,6 +568,7 @@ async def test_status_pane_renders_no_empty_details_container(fake_backend, util
 async def test_status_pane_shows_per_model_usage(fake_backend, utils_user):
     """The pane shows the thread total plus one row per model."""
     from klea_utils.ui.state import (
+        DEFAULT_EFFORT_LABEL,
         TokenUsage,
         TokenUsageByModel,
         ensure_chat,
@@ -620,10 +621,7 @@ async def test_status_pane_shows_per_model_usage(fake_backend, utils_user):
     # usage entry nested beneath its provider heading and rendered like the
     # total line.
     usage_group.value = True
-    labels = {
-        getattr(label, "text", ""): label
-        for label in utils_user.find(ui.label).elements
-    }
+    labels = list(utils_user.find(ui.label).elements)
 
     def _css_classes(label) -> str:
         """Return a rendered label's CSS classes (version tolerant)."""
@@ -635,24 +633,39 @@ async def test_status_pane_shows_per_model_usage(fake_backend, utils_user):
             return " ".join(str(name) for name in classes)
         return str(classes)
 
+    def _with_text(text: str) -> list:
+        """Return every rendered label whose text is exactly *text*."""
+        return [label for label in labels if getattr(label, "text", "") == text]
+
+    texts = {getattr(label, "text", "") for label in labels}
+
     for model, usage in by_model.items():
         provider, _, model_name = model.partition(":")
-        assert provider in labels
-        assert model_name in labels
+        assert provider in texts
+        assert model_name in texts
         # The single verbose line is split into separate input and output
         # lines, each rendered on its own and together matching the shared
         # verbose format.
         in_line, out_line = format_token_usage_lines(usage)
-        assert in_line in labels
-        assert out_line in labels
+        assert in_line in texts
+        assert out_line in texts
         assert f"{in_line} / {out_line}" == format_token_usage(usage)
-        # The provider heads its own list item; the model is indented by the
-        # shared ``pl-4`` class and each usage line sits one level deeper.
-        assert "pl-4" not in _css_classes(labels[provider])
-        assert "pl-4" in _css_classes(labels[model_name])
-        assert "pl-8" in _css_classes(labels[in_line])
-        assert "pl-8" in _css_classes(labels[out_line])
-    assert not any("{}" in text for text in labels)
+        # The usage tree nests four levels: the provider heads its own list
+        # item, the model is indented by the shared ``pl-4`` class, the
+        # reasoning-effort row (the ``(default)`` bucket, since these ledger
+        # keys carry no ``#variant``) by ``pl-9``, and each usage line one
+        # level deeper again by ``pl-12``.
+        for label in _with_text(provider):
+            assert "pl-4" not in _css_classes(label)
+        for label in _with_text(model_name):
+            assert "pl-4" in _css_classes(label)
+        effort_rows = _with_text(DEFAULT_EFFORT_LABEL)
+        assert effort_rows, f"no {DEFAULT_EFFORT_LABEL} reasoning-effort row"
+        for label in effort_rows:
+            assert "pl-9" in _css_classes(label)
+        for label in _with_text(in_line) + _with_text(out_line):
+            assert "pl-12" in _css_classes(label)
+    assert not any("{}" in text for text in texts)
 
 
 async def test_status_pane_divider_closes_the_static_usage_area(
