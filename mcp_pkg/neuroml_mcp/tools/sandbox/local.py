@@ -10,9 +10,12 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
 import asyncio
+import sys
 from functools import singledispatchmethod
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+from klea_utils.mcp.tool_impls.run_command import _terminate_process_group
 
 from neuroml_mcp.tools.sandbox.sandbox import (
     AsyncSandbox,
@@ -21,6 +24,24 @@ from neuroml_mcp.tools.sandbox.sandbox import (
     RunCommand,
     RunPythonCode,
 )
+
+
+async def _communicate(process: asyncio.subprocess.Process) -> tuple[bytes, bytes]:
+    """Wait for the process, killing it if the tool call is cancelled.
+
+    The process must be started with ``start_new_session=True`` so that
+    only its own process group is killed.
+
+    :param process: the running subprocess
+    :returns: its stdout and stderr
+    """
+    try:
+        return await process.communicate()
+    except asyncio.CancelledError:
+        # Stopping the run cancels the tool, but the process would keep
+        # running (issue 254).
+        await asyncio.shield(_terminate_process_group(process))
+        raise
 
 
 class LocalSandbox(AsyncSandbox):
@@ -48,16 +69,18 @@ class LocalSandbox(AsyncSandbox):
     @run.register  # type: ignore
     async def _(self, request: RunPythonCode) -> CmdResult:
         with NamedTemporaryFile(prefix="nml_ai", mode="w") as f:
-            print(request.code, file=f)
+            # Flush, or python reads an empty file.
+            print(request.code, file=f, flush=True)
 
             process = await asyncio.create_subprocess_exec(
-                "python",
+                sys.executable,
                 f.name,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
             )
 
-            stdout, stderr = await process.communicate()
+            stdout, stderr = await _communicate(process)
             assert process.returncode is not None
             return CmdResult(
                 stderr=stderr.decode(),
@@ -72,9 +95,10 @@ class LocalSandbox(AsyncSandbox):
             " ".join(request.command),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,
         )
 
-        stdout, stderr = await process.communicate()
+        stdout, stderr = await _communicate(process)
         assert process.returncode is not None
         return CmdResult(
             stderr=stderr.decode(),
