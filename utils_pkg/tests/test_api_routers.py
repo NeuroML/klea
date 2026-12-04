@@ -438,6 +438,69 @@ class TestModels:
         )
         assert response.status_code == 200
 
+    async def test_chat_override_round_trips_effort_variant(
+        self, models_app, models_client
+    ):
+        """A ``#high`` effort variant survives the chat-scope override round-trip."""
+        response = await models_client.post(
+            "/chat/u1/c1/models/overrides/chat",
+            json={"model": "openai:gpt-5.6-sol#high"},
+        )
+        assert response.status_code == 200
+        store: SessionStore = models_app.state.chat_sessions
+        assert store.get_overrides("u1", "c1")["chat"] == {
+            "model": "openai:gpt-5.6-sol#high"
+        }
+        data = (await models_client.get("/chat/u1/c1/models/active")).json()
+        assert data["chat"]["model"] == "openai:gpt-5.6-sol#high"
+
+    async def test_session_override_round_trips_effort_variant(
+        self, models_app, models_client
+    ):
+        """A ``#high`` effort variant survives the session-scope override round-trip."""
+        response = await models_client.post(
+            "/chat/u1/models/overrides/chat",
+            json={"model": "openai:gpt-5.6-sol#high"},
+        )
+        assert response.status_code == 200
+        store: SessionStore = models_app.state.chat_sessions
+        assert store.get_session_overrides("u1")["chat"] == {
+            "model": "openai:gpt-5.6-sol#high"
+        }
+        data = (await models_client.get("/chat/u1/models/active")).json()
+        assert data["chat"]["model"] == "openai:gpt-5.6-sol#high"
+
+    async def test_override_round_trips_without_effort_variant(
+        self, models_app, models_client
+    ):
+        """A model with no effort variant round-trips with no trailing ``#``."""
+        await models_client.post(
+            "/chat/u1/c1/models/overrides/chat",
+            json={"model": "openai:gpt-5.6-sol"},
+        )
+        store: SessionStore = models_app.state.chat_sessions
+        assert store.get_overrides("u1", "c1")["chat"] == {
+            "model": "openai:gpt-5.6-sol"
+        }
+        data = (await models_client.get("/chat/u1/c1/models/active")).json()
+        assert data["chat"]["model"] == "openai:gpt-5.6-sol"
+        assert not data["chat"]["model"].endswith("#")
+
+    async def test_chat_override_promotes_effort_variant_to_default(
+        self, models_app, models_client
+    ):
+        """promote_default writes the full ``#high`` string into the default."""
+        await models_client.post(
+            "/chat/u1/c1/models/overrides/chat",
+            json={"model": "openai:gpt-5.6-sol#high", "promote_default": True},
+        )
+        store: SessionStore = models_app.state.chat_sessions
+        assert store.get_session_overrides("u1")["chat"] == {
+            "model": "openai:gpt-5.6-sol#high"
+        }
+        user = (await models_client.get("/chat/u1/models/active")).json()
+        assert user["chat"]["model"] == "openai:gpt-5.6-sol#high"
+
     async def test_active_omits_stale_stored_role(self, models_app, models_client):
         """A stored override for an undeclared role is not surfaced as active."""
         models_app.state.chat_sessions.set_session_override(
