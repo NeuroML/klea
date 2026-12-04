@@ -99,13 +99,14 @@ window (option A cannot).
   contract, ADR-0019).  The registry is in-process by design (single
   uvicorn worker); multi-worker deployments would need sticky routing or a
   distributed signal.
-  - *Caveat (remote tools):* cancelling the local task stops the node but
-    the MCP server-side tool may keep running.  FastMCP exposes
-    `Client.cancel(request_id)` and the MCP SDK honours
-    `notifications/cancelled`, but Klea does not capture the JSON-RPC
-    request id and relies on per-call timeouts; true server-side tool
-    cancellation is deferred to the FastMCP v4 upgrade
-    (PrefectHQ/fastmcp#1305).
+  - *Remote tools (amended 2026-12-04, issue 254):* cancelling the local
+    task alone leaves the MCP server-side tool running.  Dispatch records
+    each call's JSON-RPC request id (a wrapper on the session's
+    `send_request`) and, when the call is cancelled or times out, sends
+    `Client.cancel(request_id)` (MCP `notifications/cancelled`, honoured
+    by the MCP SDK server).  This is best effort: a sync tool running in
+    a worker thread, or a server that ignores the notification, keeps
+    running, so the "may still be running" notice in the chat stays.
 
 ### Consequences
 
@@ -182,4 +183,4 @@ window (option A cannot).
 * HITL `interrupt`/`Command(resume=...)` reuses this resume path
   (`devdocs/adr/0046-hitl-interrupt-resume.md`).
 * FastMCP server-side tool cancellation: PrefectHQ/fastmcp#1305
-  (deferred to the FastMCP v4 upgrade).
+  (used via `Client.cancel` since issue 254).

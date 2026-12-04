@@ -12,6 +12,8 @@ import asyncio
 import logging
 import os
 
+import pytest
+from fastmcp import Client, FastMCP
 from fastmcp.client.client import CallToolResult
 from klea_utils.client_context import ClientContext
 from klea_utils.mcp.dispatch import (
@@ -841,3 +843,87 @@ async def test_dispatch_allowed_files_skip_resolver(tmp_path):
 
     assert [r.is_error for r in results] == [False]
     assert client.calls == [("read_file", {"path": str(env)})]
+
+
+def _slow_server(started: list[str], cancelled: list[str]) -> FastMCP:
+    """Server whose ``slow`` tool records when it starts and is cancelled."""
+    server = FastMCP("slow-server")
+
+    @server.tool
+    async def slow(tag: str, seconds: float = 30.0) -> str:
+        started.append(tag)
+        try:
+            await asyncio.sleep(seconds)
+        except asyncio.CancelledError:
+            cancelled.append(tag)
+            raise
+        return tag
+
+    return server
+
+
+async def _wait_for(predicate, timeout: float = 5.0) -> None:
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
+async def test_stopping_a_run_cancels_tools_on_the_server():
+    """A stopped run asks the server to stop its running tools (issue 254)."""
+    started: list[str] = []
+    cancelled: list[str] = []
+    client = Client(_slow_server(started, cancelled))
+    async with client:
+        run = asyncio.create_task(
+            dispatch_tool_calls(
+                client, [("slow", {"tag": "a"}), ("slow", {"tag": "b"})]
+            )
+        )
+        await _wait_for(lambda: len(started) == 2)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        await _wait_for(lambda: sorted(cancelled) == ["a", "b"])
+
+        # The session still works after the cancel.
+        results = await dispatch_tool_calls(
+            client, [("slow", {"tag": "c", "seconds": 0})]
+        )
+        assert results[0].is_error is False
+
+
+async def test_timeout_cancels_the_tool_on_the_server():
+    """A timed out call also asks the server to stop the tool."""
+    started: list[str] = []
+    cancelled: list[str] = []
+    client = Client(_slow_server(started, cancelled))
+    async with client:
+        results = await dispatch_tool_calls(
+            client, [("slow", {"tag": "a"})], call_timeout=0.2
+        )
+        assert results[0].is_error is True
+        text = results[0].content[0]
+        assert isinstance(text, TextContent)
+        assert "timed out" in text.text
+        await _wait_for(lambda: cancelled == ["a"])
+
+
+async def test_cancel_only_stops_the_cancelled_call():
+    """Calls in parallel on one client each cancel only their own request."""
+    started: list[str] = []
+    cancelled: list[str] = []
+    client = Client(_slow_server(started, cancelled))
+    async with client:
+        stopped = asyncio.create_task(
+            dispatch_tool_calls(client, [("slow", {"tag": "a"})])
+        )
+        kept = asyncio.create_task(
+            dispatch_tool_calls(client, [("slow", {"tag": "b", "seconds": 0.5})])
+        )
+        await _wait_for(lambda: len(started) == 2)
+        stopped.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await stopped
+        results = await kept
+        assert results[0].is_error is False
+        assert cancelled == ["a"]
