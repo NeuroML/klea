@@ -576,16 +576,20 @@ class StatusPanel(Vertical):
     /* The plan heading is two lines: the completion metrics, then the full
      * (whitespace-collapsed, untruncated) goal.  Textual's CollapsibleTitle is
      * a single-line header by default, so ``height: auto`` lets the second line
-     * show and ``white-space: pre-line`` preserves its embedded newline, while
-     * the wrap rules keep a long goal readable.  Scoped to the plan section
-     * only, so every other section heading keeps its single-line, ellipsised
-     * header. */
+     * show; Textual CSS has no ``white-space`` property, so Textual renders the
+     * embedded newline itself.  ``width: 1fr`` pins the header to the pane's
+     * width: measured at 120 and 80 columns, the unconstrained header grows to
+     * its 206-column content width and the goal is clipped at the pane edge,
+     * while with this rule the title matches the pane width and the wrap rules
+     * below break the goal across the extra lines, keeping all of it visible.
+     * Scoped to the plan section only, so every other section heading keeps its
+     * single-line, ellipsised header. */
     StatusPanel #status-section-plan > CollapsibleTitle {
         height: auto;
+        width: 1fr;
     }
     StatusPanel #status-section-plan > CollapsibleTitle .collapsible--label,
     StatusPanel #status-section-plan > CollapsibleTitle Static {
-        white-space: pre-line;
         text-wrap: wrap;
         text-overflow: clip;
     }

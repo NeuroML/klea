@@ -118,7 +118,11 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   section's own height-budgeted scrolling body, so it stays visible while the
   plan's step list scrolls beneath it.  The heading preserves its newline and
   wraps onto as many lines as it needs, so the whole goal is readable; every
-  other section heading stays a single ellipsised line.
+  other section heading stays a single ellipsised line.  The heading is pinned
+  to the pane width with `width: 1fr`, so the wrap rules break the goal across
+  extra lines and the whole goal stays visible; this was measured at 120 and 80
+  columns.  Textual CSS has no `white-space` property, so it must not be
+  reintroduced (attempting it raises `StylesheetParseError`).
 
 The panes update in place rather than re-rendering wholesale.  The status
 panel reconciles its sections by key and stamps a content signature on each

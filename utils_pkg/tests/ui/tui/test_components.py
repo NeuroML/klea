@@ -675,3 +675,98 @@ def test_inspector_entry_drops_blacklisted_details(monkeypatch) -> None:
         }
     )
     assert captured["details"] == {"route": "task"}
+
+
+class TestStatusPanelStylesheet:
+    """The status panel's CSS is valid and its heading renders on two lines."""
+
+    async def test_mounted_status_panel_parses_its_default_css(self) -> None:
+        """Mounting the real StatusPanel parses DEFAULT_CSS without error."""
+        from klea_utils.ui.tui.components.status_panel import StatusPanel
+        from textual.app import App
+
+        class _Harness(App):
+            def compose(self):
+                yield StatusPanel()
+
+        app = _Harness()
+        async with app.run_test(size=(80, 30)) as pilot:
+            await pilot.pause()
+            assert app.query_one(StatusPanel).is_mounted
+
+    async def test_pre_line_white_space_raises_a_stylesheet_parse_error(self) -> None:
+        """``white-space: pre-line`` is invalid Textual CSS and must be rejected.
+
+        This is the crash the user hit: the property is not part of Textual's
+        CSS vocabulary, so the stylesheet parser refuses it instead of silently
+        collapsing the heading's two lines.
+        """
+        import pytest
+        from textual.app import App
+        from textual.css.stylesheet import StylesheetParseError
+
+        class _BadCssApp(App):
+            CSS = "Static { white-space: pre-line; }"
+
+        # The parse may happen when the app is constructed or when it starts;
+        # cover both so the regression is pinned wherever Textual parses it.
+        with pytest.raises(StylesheetParseError):
+            bad_app = _BadCssApp()
+            async with bad_app.run_test(size=(80, 10)) as pilot:
+                await pilot.pause()
+
+    async def test_heading_puts_the_full_goal_on_its_own_line(self) -> None:
+        """The plan heading renders the metrics line then the whole goal line."""
+        from klea_utils.ui.tui.components.status_panel import StatusPanel
+        from textual.app import App
+
+        goal = "x" * 200
+        state = {
+            "state_sections": {
+                "plan": {
+                    "heading": "Plan (1/2, 50%)\nGoal: " + goal,
+                    "display": "step one\nstep two",
+                    "preformatted": True,
+                }
+            }
+        }
+
+        class _Harness(App):
+            def compose(self):
+                yield StatusPanel()
+
+        app = _Harness()
+        async with app.run_test(size=(80, 30)) as pilot:
+            await pilot.pause()
+            panel = app.query_one(StatusPanel)
+            await panel.set_state(state)
+            panel.refresh(layout=True)
+            await pilot.pause()
+            await pilot.pause()
+
+            titles = [
+                widget
+                for widget in app.query("*")
+                if type(widget).__name__ == "CollapsibleTitle"
+            ]
+            assert titles, "the plan section's CollapsibleTitle should be mounted"
+
+            title = titles[0]
+            lines = [title.render_line(row).text for row in range(title.size.height)]
+            assert len(lines) >= 2, f"expected a two-line heading, got {lines!r}"
+
+            # The metrics share no line with the goal: it is its own first line.
+            assert "Plan (1/2, 50%)" in lines[0]
+            assert "Goal: " not in lines[0]
+
+            # The goal rides on the following lines, in full and untruncated.
+            # The heading wraps a long goal across extra lines, so join the
+            # rendered remainder before checking the whole goal is present.
+            # Textual wraps at the space after "Goal:", so that separator can
+            # drop out of the rendered rows; compare with all whitespace
+            # removed so a clipped goal still fails the assertion.
+            rendered_goal = "".join("".join(lines[1:]).split())
+            expected_goal = "".join(("Goal: " + goal).split())
+            assert expected_goal in rendered_goal, (
+                "the full goal text should render across the wrapped lines"
+            )
