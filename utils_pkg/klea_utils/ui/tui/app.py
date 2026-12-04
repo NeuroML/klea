@@ -99,6 +99,13 @@ Screen > .screen--selection {
     background: $panel;
     padding: 0 1;
 }
+/* One blank row between a collapsible heading and its body, so the heading
+ * never runs straight into its content.  Textual measures padding in whole
+ * terminal rows, so one row is the smallest expressible gap.  This is the
+ * app-wide stylesheet, so every Collapsible in the TUI gets the gap. */
+Collapsible > Contents {
+    padding-top: 1;
+}
 #chat-title {
     height: 1;
     color: $text-muted;
@@ -183,6 +190,16 @@ def _view_toggle_text(view: str) -> Text:
 
 class KleaTuiScreen(Screen):
     """The single screen: a chat panel and a status panel side by side."""
+
+    #: A terminal sends Ctrl+I as the Tab key (0x09), and ``Screen``'s default
+    #: ``tab -> focus_next`` would otherwise swallow it before the app-level
+    #: ``ctrl+i`` binding fires.  Bind Tab here (not priority) to an action that
+    #: toggles the view while the composer is focused and keeps focus traversal
+    #: elsewhere; a non-priority binding still lets the composer consume Tab
+    #: first for its ``/`` command completion.
+    BINDINGS: ClassVar[list[Binding]] = [
+        Binding("tab", "toggle_view_or_focus", "Inspector"),
+    ]
 
     def __init__(self, ctx: TuiContext) -> None:
         """Build the screen for *ctx*.
@@ -380,6 +397,19 @@ class KleaTuiScreen(Screen):
         screen (rather than cycling focus).
         """
         await self.toggle_view()
+
+    async def action_toggle_view_or_focus(self) -> None:
+        """Toggle the view when the composer is focused, else move focus.
+
+        Backs the screen-level ``tab`` binding (see :attr:`BINDINGS`): a
+        terminal sends Ctrl+I as Tab (0x09), so Tab toggles the
+        transcript/inspector view while composing a query, but still traverses
+        focus from any other widget.
+        """
+        if isinstance(self.focused, QueryTextArea):
+            await self.toggle_view()
+        else:
+            self.focus_next()
 
     async def show_view(self, view: str) -> None:
         """Show *view* in the chat panel, hiding the other.

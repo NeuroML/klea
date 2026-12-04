@@ -125,15 +125,18 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   long unbreakable token (a path, a DOI or a URL) folds onto the following
   lines instead of being clipped: an unbroken token of 200 characters renders
   in full, all 200 of them.  A `plan` heading stored or hydrated before the
-  goal was put on its own line -- a resumed `klea tui --continue` session, for
-  instance -- still renders the metrics and then `Goal:`, because the heading
-  is normalised at the status panel's render boundary
-  (`_normalise_plan_heading` in
-  `utils_pkg/klea_utils/ui/tui/components/status_panel.py`, applied in both
-  `_section_widget` and `_update_section`) and again in the stream reducer
-  (`utils_pkg/klea_utils/ui/stream_events.py`).  Textual CSS has no
+  goal was put on its own line is not repaired: the heading comes solely from
+  the live emitter, which formats the metrics and then `Goal:` on its own
+  line, and the agent is unreleased, so no compatibility shim exists for
+  pre-change stored data.  Textual CSS has no
   `white-space` property, so it must not be reintroduced (attempting it raises
-  `StylesheetParseError`).  `docs/components/tui.rst` needed no edit for this.
+  `StylesheetParseError`).  The collapsible gap is app-wide:
+  `utils_pkg/klea_utils/ui/tui/app.py` `_CSS` sets `Collapsible > Contents {
+  padding-top: 1; }`, so every collapsible keeps one blank row between its
+  title and its body.  One row is the smallest expressible gap because
+  Textual padding is measured in whole cells.  The status panel and the model
+  dialog restate that top edge where they override `Contents` padding.
+  `docs/components/tui.rst` needed no edit for this.
 
 The panes update in place rather than re-rendering wholesale.  The status
 panel reconciles its sections by key and stamps a content signature on each

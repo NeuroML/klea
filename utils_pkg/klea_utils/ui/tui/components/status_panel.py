@@ -396,27 +396,6 @@ def _section_scroll(section: Mapping[str, Any], *, collapsed: bool) -> KleaScrol
     return scroll
 
 
-def _normalise_plan_heading(heading: str) -> str:
-    """Return a plan heading with the goal on its own line.
-
-    The live emitters (``PlanSchema.status_heading``) already build the
-    metrics line and the goal line separately, but a heading stored before
-    that change -- or one hydrated straight into ``chat["state_sections"]``
-    -- carries the metrics and the goal on one line.  The panel renders
-    ``heading`` verbatim as the collapsible title, so the two-line contract is
-    restored here: a heading whose ``Goal: `` marker has no preceding newline
-    gains one, while an already two-line heading is returned unchanged.
-
-    :param heading: The stored heading of the ``plan`` section.
-    :returns: The heading with ``Goal: `` on its own line.
-    """
-    marker = "Goal: "
-    index = heading.find(marker)
-    if index <= 0 or heading[index - 1] == "\n":
-        return heading
-    return f"{heading[:index].rstrip()}\n{heading[index:]}"
-
-
 def _section_widget(key: str, section: Mapping[str, Any]) -> Collapsible:
     """Build the collapsible widget for one ``state`` section.
 
@@ -428,8 +407,6 @@ def _section_widget(key: str, section: Mapping[str, Any]) -> Collapsible:
     :returns: An open :class:`~textual.widgets.Collapsible`.
     """
     heading = section.get("heading", "") or key
-    if key == "plan":
-        heading = _normalise_plan_heading(heading)
     return Collapsible(
         _section_scroll(section, collapsed=False),
         title=heading,
@@ -484,11 +461,6 @@ async def _update_section(
     :param section: The stored section (heading/display/summary/details/...).
     """
     title = section.get("heading", "") or key
-    if key == "plan":
-        # A stored or hydrated heading can still carry the goal on the metrics
-        # line; the title is rendered verbatim, so normalise it here as well as
-        # when the section is first built.
-        title = _normalise_plan_heading(title)
     widget.title = title
     # Also stamp the title onto the header widget, so an update renders even
     # before the reactive watcher repaints it.
@@ -625,6 +597,8 @@ class StatusPanel(Vertical):
         text-overflow: fold;
     }
     StatusPanel Collapsible > Contents {
+        /* A per-edge padding declaration resets the other edges: restate it. */
+        padding-top: 1;
         padding-left: 0;
     }
     /* A section body is capped from its content (``section_budget_lines``) and

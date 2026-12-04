@@ -146,7 +146,7 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         height: auto;
     }
     ModelDialog Collapsible > Contents {
-        padding: 0 0 0 1;
+        padding: 1 0 0 1;
     }
     ModelDialog #model-actions {
         height: auto;
