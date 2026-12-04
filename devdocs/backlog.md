@@ -355,7 +355,48 @@ remaining ordered phases and deferred items.
   Adopting provider thinking/model variants presupposes the native
   tool-calling loop, so reasoning-content continuation (echoing
   `reasoning_content` / preserving thinking blocks across tool-call turns)
-  must be revisited at that point; see the update clause in ADR-0034.
+  must be revisited at that point; see the update clause in ADR-0034.  The
+  first prerequisite (`reasoning_options` access) is tracked in its own entry
+  below.
+- Per-model parameter capabilities (backend -> API -> UI): send only the
+  parameters a model actually supports and derive reasoning effort from the
+  catalogue.  models.dev already carries `temperature`, `reasoning`,
+  `reasoning_options`, `structured_output`, `tool_call`, `attachment` and
+  `interleaved` per model; the client ignores them, so a node temperature or
+  an unsupported `reasoning_effort` is sent to models that reject it.
+  Backend phase: a frozen `ModelCapabilities` accessor plus
+  `get_catalog_model_capabilities()` beside `get_catalog_model_limits()` in
+  `utils_pkg/klea_utils/models_catalog.py` (None for unknown provider/model,
+  reading the verbatim cached JSON); a capability-to-wire mapping helper
+  beside `apply_provider_overrides()` in `utils_pkg/klea_utils/llm.py`
+  (temperature dropped when the flag is false; effort -> `reasoning_effort`
+  on chat completions / `reasoning.effort` on responses; budget -> `thinking`
+  `{type, budget_tokens}` on messages; toggle -> provider enable/disable
+  field); apply it from `build_config()` on the final merged configurable
+  dict after the five-layer merge so node-level temperatures (tools picker,
+  guard, answer-general, summarise-memory) are filtered too, leaving the
+  existing strip stage in `utils_pkg/klea_utils/nodes/base.py` unchanged; and
+  a runtime rejection fallback modelled on
+  `mark_structured_output_unsupported()` (`llm.py:940-1009`) for parameters
+  the catalogue cannot declare.  API phase: carry the per-model capabilities
+  through `get_model_catalogue()` (`utils_pkg/klea_utils/api/models.py`),
+  which today returns provider names or bare model ids, and mirror them in the
+  client helpers (`fetch_catalogue_models` / `fetch_catalogue_providers` and
+  `CatalogueCache` in `utils_pkg/klea_utils/ui/model_config.py`).  UI phase:
+  suppress the temperature control and offer an effort selector from
+  `reasoning_options` (free-text fallback) in the web
+  (`ui/web/nicegui/components/model_dialog.py`) and TUI
+  (`ui/tui/components/model_dialog.py`) model dialogs, and persist the chosen
+  effort -- `ParsedModelName.variant` is unused, so this needs `#variant`
+  parsing in `parse_model_name` or a new config key.  Deferred / needs local
+  override: other sampling params (`top_p`, `top_k`, penalties, `seed`,
+  `stop`, `logprobs`); temperature ranges/defaults (the catalogue flag is
+  boolean only); `ollama`/`custom` endpoints absent from the catalogue (left
+  untouched); and the full named-variant overlay + ADR from the variants
+  entry above.  Note: several test modules patch only
+  `klea_utils.llm.get_catalog_model_limits` to stay offline, so the gating
+  change must not trigger a network fetch when no catalogue entry is found
+  (or those modules must also patch the new accessor).
 - Verify the HuggingFace local (`:local`) backend end to end once a working
   local `torch` is available; the maintainer's env has a broken CUDA build
   (`undefined symbol: ncclCommResume`).
