@@ -299,3 +299,52 @@ Frontend access goes through two client helpers:
 
 Both empty-dict fallbacks keep an uncatalogued or unreachable provider
 unconstrained instead of raising.
+
+
+## 10. The `#variant` model-string grammar
+
+A model string is `provider:model`, optionally followed by a trailing
+`#variant` suffix:
+
+```
+openai:gpt-4o#high
+```
+
+Rules:
+
+- Parsing splits on the last `#` only, so a model id that itself contains `#`
+  keeps its earlier occurrences and only the final segment is read as the
+  variant.
+- An empty variant after the `#` means "no variant" and is stored as `None`,
+  never as an empty string.
+- A string with no `#` is unchanged by parsing: its variant is `None`.
+- Building re-appends `#variant` only when a non-empty variant is present, so
+  a parse/build round trip is stable and no-variant strings are emitted exactly
+  as they were before.
+- The parsed variant is carried on `ParsedModelName` / `ModelOrigin` and is
+  persisted as `provider:model#effort`, so the reasoning-effort selection made
+  in the dialog survives a save and reload of the model string.
+
+
+## 11. The web model dialog
+
+The model dialog reads the selected provider's capabilities through
+`CatalogueCache.load_capabilities` / `capabilities_for` (section 9) and uses
+them only to shape what it shows. It never gates on a capability it does not
+know.
+
+- Capability note: `capability_note` turns a capabilities mapping into a short
+  human-readable note. Today it reports a model that does not support
+  temperature (`temperature is False`); for any other value -- including a
+  missing key -- it returns the empty string, so a supported or unknown
+  temperature produces no note.
+- Reasoning-effort select: `reasoning_effort_options` reads the model's
+  `reasoning_options` and returns the values of the `effort` entry (for
+  example `["low", "high"]`). The dialog shows a select fed from that list
+  only when the list is non-empty, and the chosen effort becomes the `#variant`
+  suffix of section 10.
+- Unknown-capability fallback: when the provider is uncatalogued, unreachable
+  or answers with `{}` (sections 6 and 9), `capability_note` returns no note
+  and `reasoning_effort_options` returns an empty list, so the dialog shows no
+  note and no effort select. Nothing raises and the model string is built
+  exactly as before.

@@ -547,6 +547,43 @@ class TestFullMerge:
 # ---------------------------------------------------------------------------
 
 
+class TestModelVariant:
+    """A trailing ``#variant`` is split off the model id and restored on join."""
+
+    def test_variant_round_trip(self):
+        from klea_utils.llm import join_model_string, parse_model_name
+
+        parsed = parse_model_name("openai:gpt-4o#thinking")
+        assert parsed.provider == "openai"
+        assert parsed.model_name == "gpt-4o"
+        assert parsed.variant == "thinking"
+        assert (
+            join_model_string(
+                parsed.provider, parsed.model_name, parsed.suffix, parsed.variant
+            )
+            == "openai:gpt-4o#thinking"
+        )
+
+    def test_no_variant_string_unchanged(self):
+        from klea_utils.llm import join_model_string, parse_model_name
+
+        parsed = parse_model_name("openai:gpt-4o")
+        assert parsed.variant is None
+        assert (
+            join_model_string(
+                parsed.provider, parsed.model_name, parsed.suffix, parsed.variant
+            )
+            == "openai:gpt-4o"
+        )
+
+    def test_hash_inside_model_id_splits_on_last_hash(self):
+        from klea_utils.llm import parse_model_name
+
+        parsed = parse_model_name("openai:org/model#a#thinking")
+        assert parsed.model_name == "org/model#a"
+        assert parsed.variant == "thinking"
+
+
 class TestCustomEndpointSurface:
     """``custom:`` model strings map their endpoint suffix to a surface."""
 

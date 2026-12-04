@@ -35,7 +35,33 @@ class FakeBackend:
         self.session_models: dict = {}
         self.chat_models: dict = {}
         self.credentials: list[dict] = []
-        self.catalogue: dict = {"providers": [], "models": []}
+        #: Catalogue responses.  ``capabilities`` is what the per-provider
+        #: capability endpoint serves, as ``{provider: {model: caps}}``, so
+        #: the model dialog can show a model's restrictions and its
+        #: advertised reasoning-effort levels.
+        self.catalogue: dict = {
+            "providers": [],
+            "models": [],
+            "capabilities": {
+                "openai": {
+                    "gpt-4o": {
+                        "temperature": True,
+                        "reasoning": False,
+                        "reasoning_options": [],
+                    },
+                    "gpt-5.6-sol": {
+                        "temperature": False,
+                        "reasoning": True,
+                        "reasoning_options": [
+                            {
+                                "type": "effort",
+                                "values": ["low", "medium", "high"],
+                            }
+                        ],
+                    },
+                }
+            },
+        }
         #: Events returned by ``POST /query/stream`` as an SSE body.
         self.stream_events: list[dict] = []
         self.requests: list[httpx.Request] = []

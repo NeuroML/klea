@@ -54,13 +54,30 @@ class ParsedModelName(NamedTuple):
     provider: str | None
     model_name: str
     suffix: str | None
-    #: Model variant.  Not supported yet, so ``None`` for now.
+    #: Optional variant, taken from a trailing ``#variant`` segment.
     variant: str | None = None
 
 
 #: Providers where ``model:tag`` is part of the model id itself (not a Klea
 #: suffix).  Example: ``ollama:qwen3:0.6b``, ``openrouter:org/model:free``.
 PROVIDERS_WITH_MODEL_TAG: frozenset[str] = frozenset({"ollama", "openrouter"})
+
+
+def _split_variant(model: str) -> tuple[str, str | None]:
+    """Split a model id into the model name and an optional ``#variant``.
+
+    The split is on the *last* ``#`` so an id that contains one is kept
+    whole; an empty variant (a trailing ``#``) becomes ``None``, and a
+    ``#`` without a model in front of it is left untouched, so the
+    no-variant path is unchanged.
+
+    :param model: Model id, possibly carrying a ``#variant`` segment.
+    :returns: The model id and the variant, or ``None``.
+    """
+    name, sep, variant = model.rpartition("#")
+    if not sep or not name:
+        return model, None
+    return name, (variant or None)
 
 
 def parse_model_name(raw: str) -> ParsedModelName:
@@ -73,6 +90,10 @@ def parse_model_name(raw: str) -> ParsedModelName:
     URL, and so on).  For ``ollama`` and ``openrouter`` it is kept on the
     model name instead, because those providers use ``model:tag`` ids.
 
+    A trailing ``#variant`` on the model part is split off into
+    :attr:`ParsedModelName.variant` (on the last ``#``; an empty variant
+    means no variant).  Without a ``#`` the model part is untouched.
+
     Examples:
 
     * ``ollama:bge-m3:latest`` -> provider=ollama, model=bge-m3:latest, suffix=None
@@ -81,6 +102,7 @@ def parse_model_name(raw: str) -> ParsedModelName:
     * ``custom:model:https://example.com/v1`` -> provider=custom, model=model, suffix=https://example.com/v1
     * ``openai:gpt-4o`` -> provider=openai, model=gpt-4o, suffix=None
     * ``bge-m3`` -> provider=None, model=bge-m3, suffix=None
+    * ``openai:gpt-4o#thinking`` -> provider=openai, model=gpt-4o, variant=thinking
 
     :param raw: Model name with optional provider prefix
     :returns: Parsed model name components
@@ -88,7 +110,10 @@ def parse_model_name(raw: str) -> ParsedModelName:
     parts = raw.split(":", 2)
 
     if len(parts) == 1:
-        return ParsedModelName(provider=None, model_name=raw, suffix=None)
+        model_name, variant = _split_variant(raw)
+        return ParsedModelName(
+            provider=None, model_name=model_name, suffix=None, variant=variant
+        )
 
     provider = parts[0].lower()
     if not provider:
@@ -97,14 +122,21 @@ def parse_model_name(raw: str) -> ParsedModelName:
         raise ValueError(f"Invalid model name {raw!r}: missing model after ':'")
 
     if len(parts) == 2:
-        return ParsedModelName(provider=provider, model_name=parts[1], suffix=None)
-
-    if provider in PROVIDERS_WITH_MODEL_TAG:
+        model_name, variant = _split_variant(parts[1])
         return ParsedModelName(
-            provider=provider, model_name=f"{parts[1]}:{parts[2]}", suffix=None
+            provider=provider, model_name=model_name, suffix=None, variant=variant
         )
 
-    return ParsedModelName(provider=provider, model_name=parts[1], suffix=parts[2])
+    if provider in PROVIDERS_WITH_MODEL_TAG:
+        model_name, variant = _split_variant(f"{parts[1]}:{parts[2]}")
+        return ParsedModelName(
+            provider=provider, model_name=model_name, suffix=None, variant=variant
+        )
+
+    model_name, variant = _split_variant(parts[1])
+    return ParsedModelName(
+        provider=provider, model_name=model_name, suffix=parts[2], variant=variant
+    )
 
 
 #: Providers that do not take a custom URL in the model string.  For
@@ -118,14 +150,19 @@ PROVIDERS_WITHOUT_CUSTOM_URL: frozenset[str] = frozenset(
 
 
 def join_model_string(
-    provider: str | None, model_name: str, suffix: str | None = None
+    provider: str | None,
+    model_name: str,
+    suffix: str | None = None,
+    variant: str | None = None,
 ) -> str:
     """Join model name components back into a model string.
 
     The inverse of :func:`parse_model_name`, used by the model selection
     UIs on save.  Gives ``provider:model_name``, or
     ``provider:model_name:suffix`` when a suffix (e.g. a custom endpoint
-    URL) is set.
+    URL) is set.  A variant is re-appended to the model part as
+    ``model_name#variant``; without one the string is exactly what it
+    would have been before.
 
     Without a provider the model name is returned as it is, so a full
     model string typed straight into the model field still works.
@@ -133,13 +170,17 @@ def join_model_string(
     :param provider: Klea provider id, e.g. ``"openai"``.
     :param model_name: Model id within the provider, e.g. ``"gpt-4o"``.
     :param suffix: Optional third segment.
+    :param variant: Optional variant, appended as ``#variant``.
     :returns: The model string, or ``""`` when no model name is set.
     """
     provider = (provider or "").strip().lower()
     model_name = model_name.strip()
     suffix = (suffix or "").strip()
+    variant = (variant or "").strip()
     if not model_name:
         return ""
+    if variant:
+        model_name = f"{model_name}#{variant}"
     if not provider:
         return model_name
     return f"{provider}:{model_name}:{suffix}" if suffix else f"{provider}:{model_name}"

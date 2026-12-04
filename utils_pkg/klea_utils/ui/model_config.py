@@ -80,6 +80,7 @@ class ModelOrigin:
     :param url: Initial custom-URL field value.
     :param backend: Initial HuggingFace backend field value.
     :param inference_provider: Initial HuggingFace inference-provider value.
+    :param variant: Original model variant (``#variant``), or empty.
     """
 
     provider: str
@@ -88,13 +89,16 @@ class ModelOrigin:
     url: str
     backend: str
     inference_provider: str
+    variant: str = ""
 
 
 def parse_model_origin(model: str) -> ModelOrigin:
     """Parse *model* into a :class:`ModelOrigin` for prefilling a picker.
 
     A half-typed string (e.g. ``openai:``) is kept whole in the model field
-    so nothing the user typed is lost.
+    so nothing the user typed is lost.  A trailing ``#variant`` is split off
+    the model field and kept on the origin, so saving an untouched role
+    restores it.
 
     :param model: The saved model string.
     :returns: The parsed origin and initial field values.
@@ -125,6 +129,7 @@ def parse_model_origin(model: str) -> ModelOrigin:
         url=suffix if is_url else "",
         backend=backend,
         inference_provider=inference_provider,
+        variant=parsed.variant or "",
     )
 
 
@@ -135,6 +140,7 @@ def build_model_string(
     url: str = "",
     backend: str = "endpoint",
     inference_provider: str = "",
+    variant: str = "",
     original: ModelOrigin | None = None,
 ) -> str:
     """Join the picker's field values back into a model string.
@@ -148,11 +154,20 @@ def build_model_string(
     :param url: Custom-URL field value.
     :param backend: HuggingFace backend field value.
     :param inference_provider: HuggingFace inference-provider field value.
+    :param variant: Model variant, appended as ``#variant``; when omitted
+        the original variant is restored while the model is unchanged.
     :param original: The role's original parsed model, if any.
     :returns: The joined model string.
     """
     provider = (provider or "").strip()
     model = (model or "").strip()
+    variant = (variant or "").strip()
+    if (
+        not variant
+        and original is not None
+        and (provider, model) == (original.provider, original.model)
+    ):
+        variant = original.variant
     if provider.lower() == HUGGINGFACE_PROVIDER:
         if (backend or "endpoint") == "local":
             suffix = HUGGINGFACE_LOCAL_SUFFIX
@@ -160,7 +175,7 @@ def build_model_string(
             suffix = (
                 inference_provider or ""
             ).strip() or HUGGINGFACE_DEFAULT_INFERENCE_PROVIDER
-        return join_model_string(provider, model, suffix)
+        return join_model_string(provider, model, suffix, variant)
     url = (url or "").strip()
     if url and provider.lower() not in PROVIDERS_WITHOUT_CUSTOM_URL:
         suffix = url
@@ -171,7 +186,7 @@ def build_model_string(
         suffix = original.suffix
     else:
         suffix = None
-    return join_model_string(provider, model, suffix)
+    return join_model_string(provider, model, suffix, variant)
 
 
 def required_credential_scopes(info: Mapping[str, Any]) -> dict[tuple[str, str], dict]:
@@ -364,6 +379,53 @@ def use_for_all_targets(
             continue
         applied[target] = value
     return applied
+
+
+def reasoning_effort_options(
+    capabilities: Mapping[str, Any] | None,
+) -> list[str]:
+    """Return the reasoning-effort values a model advertises.
+
+    The catalogue advertises reasoning support as a list of
+    ``reasoning_options`` entries; the one of type ``effort`` carries the
+    values the model accepts (``low``/``medium``/``high``, ...).  Anything
+    missing or malformed yields ``[]`` so a picker simply shows no choices.
+
+    :param capabilities: A model's capability record, or ``None``.
+    :returns: The advertised effort values, or ``[]``.
+    """
+    if not capabilities:
+        logger.debug("reasoning effort options: no capabilities")
+        return []
+    options = capabilities.get("reasoning_options")
+    if not isinstance(options, list):
+        logger.debug(f"reasoning effort options: malformed\n{options = }")
+        return []
+    for option in options:
+        if not isinstance(option, Mapping) or option.get("type") != "effort":
+            continue
+        values = option.get("values")
+        if not isinstance(values, list):
+            logger.debug(f"reasoning effort options: malformed\n{values = }")
+            return []
+        return [value for value in values if isinstance(value, str)]
+    return []
+
+
+def capability_note(capabilities: Mapping[str, Any] | None) -> str:
+    """Return a short note about a model's parameter restrictions.
+
+    Only temperature is reported: a model that rejects it silently drops
+    the value, which is confusing without a hint next to the field.
+
+    :param capabilities: A model's capability record, or ``None``.
+    :returns: The note, or ``""`` when there is nothing to say.
+    """
+    if not capabilities:
+        return ""
+    if capabilities.get("temperature") is False:
+        return "This model does not support a custom temperature."
+    return ""
 
 
 class CatalogueCache:
