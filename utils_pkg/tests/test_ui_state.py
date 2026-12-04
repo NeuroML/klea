@@ -268,3 +268,90 @@ def test_format_token_usage_by_model_empty_and_absent():
 
     assert format_token_usage_by_model({}) == []
     assert format_token_usage_by_model(None) == []
+
+
+def _flatten_usage_groups(groups):
+    """Flatten a provider > model > effort grouping into leaf rows."""
+    return [
+        (provider, model, effort, usage)
+        for provider, models in groups.items()
+        for model, efforts in models.items()
+        for effort, usage in efforts.items()
+    ]
+
+
+def test_parse_usage_key_splits_provider_model_and_effort():
+    from klea_utils.ui.state import parse_usage_key
+
+    assert parse_usage_key("opencode-go:gpt-5-6-luna#high") == (
+        "opencode-go",
+        "gpt-5-6-luna",
+        "high",
+    )
+
+
+def test_parse_usage_key_without_variant_uses_default_effort():
+    from klea_utils.ui.state import DEFAULT_EFFORT_LABEL, parse_usage_key
+
+    provider, model, effort = parse_usage_key("openai:gpt-4o")
+    assert (provider, model) == ("openai", "gpt-4o")
+    assert effort == DEFAULT_EFFORT_LABEL
+
+
+def test_group_usage_by_model_keeps_two_efforts_apart():
+    """Two efforts of one model stay separate buckets, the default one first."""
+    from klea_utils.ui.state import (
+        DEFAULT_EFFORT_LABEL,
+        TokenUsage,
+        group_usage_by_model,
+    )
+
+    usage = TokenUsage(
+        input_tokens=10, output_tokens=5, cached_tokens=0, total_tokens=15
+    )
+    base = "openai:gpt-5.6-sol"
+    variant = f"{base}#high"
+
+    rows = _flatten_usage_groups(group_usage_by_model({base: usage, variant: usage}))
+
+    assert [(provider, model, effort) for provider, model, effort, _ in rows] == [
+        ("openai", "gpt-5.6-sol", DEFAULT_EFFORT_LABEL),
+        ("openai", "gpt-5.6-sol", "high"),
+    ]
+    assert all(row_usage == usage for *_, row_usage in rows)
+
+
+def test_group_usage_by_model_orders_providers_models_and_efforts():
+    """Provider, model and effort ordering is deterministic, default first."""
+    from klea_utils.ui.state import (
+        DEFAULT_EFFORT_LABEL,
+        TokenUsage,
+        group_usage_by_model,
+    )
+
+    usage = TokenUsage(input_tokens=1, output_tokens=1, cached_tokens=0, total_tokens=2)
+    rows = _flatten_usage_groups(
+        group_usage_by_model(
+            {
+                "openai:zeta-model#high": usage,
+                "openai:alpha-model": usage,
+                "openai:zeta-model": usage,
+                "anthropic:model-a": usage,
+            }
+        )
+    )
+
+    assert [(provider, model, effort) for provider, model, effort, _ in rows] == [
+        ("anthropic", "model-a", DEFAULT_EFFORT_LABEL),
+        ("openai", "alpha-model", DEFAULT_EFFORT_LABEL),
+        ("openai", "zeta-model", DEFAULT_EFFORT_LABEL),
+        ("openai", "zeta-model", "high"),
+    ]
+
+
+def test_group_usage_by_model_empty_and_absent():
+    """An empty (or absent) mapping yields no groups."""
+    from klea_utils.ui.state import group_usage_by_model
+
+    assert group_usage_by_model({}) == {}
+    assert group_usage_by_model(None) == {}
