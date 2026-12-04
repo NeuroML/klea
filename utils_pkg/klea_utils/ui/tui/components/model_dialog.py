@@ -368,10 +368,13 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         capabilities = self._capabilities_of(role)
         self._field("caps", role).update(capability_note(capabilities))
         efforts = reasoning_effort_options(capabilities)
+        _saved_variant = self._origins[role].variant if self._origins[role] else ""
+        if _saved_variant and _saved_variant not in efforts:
+            efforts = [*efforts, _saved_variant]
         values = ["", *efforts]
         current = self._effort_of(role)
-        if current not in values:
-            current = self._origins[role].variant or ""
+        if not current or current not in values:
+            current = _saved_variant
         if current not in values:
             current = ""
         options: list[tuple[str, str]] = [("(default)", "")]
@@ -381,6 +384,9 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         effort_select.set_options(options)
         effort_select.value = current
         self._update_visibility(role)
+        # A saved variant keeps the selector visible even when the catalogue
+        # advertises no efforts, so the user can see and clear it.
+        effort_select.display = bool(efforts)
         logger.debug(f"model dialog: {role = }\n{efforts = }\n{current = }")
 
     # -- reactivity -------------------------------------------------------

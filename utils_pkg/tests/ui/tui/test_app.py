@@ -2651,6 +2651,47 @@ async def test_model_dialog_effort_select_saves_variant(fake_backend, make_app):
     ]
 
 
+def _model_info_reasoning_saved() -> dict:
+    """A chat role whose saved model already carries the ``#high`` variant."""
+    info = _model_info_reasoning()
+    info["chat"]["model"] = "openai:gpt-5.6-sol#high"
+    return info
+
+
+async def test_model_dialog_effort_restored_on_reopen(fake_backend, make_app):
+    """Reopening the dialog restores the saved effort into the selector."""
+    fake_backend.model_info = _model_info_reasoning_saved()
+    fake_backend.catalogue_capabilities = {
+        "openai": {
+            "gpt-5.6-sol": {
+                "temperature": False,
+                "reasoning": True,
+                "reasoning_options": [
+                    {"type": "effort", "values": ["low", "medium", "high"]}
+                ],
+            }
+        }
+    }
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        effort = screen.query_one("#model-effort-chat", Select)
+        assert effort.display
+        assert effort.value == "high"
+
+
+async def test_model_dialog_effort_restored_without_catalogue(fake_backend, make_app):
+    """An uncatalogued model still restores the saved effort variant."""
+    fake_backend.model_info = _model_info_reasoning_saved()
+    fake_backend.catalogue_capabilities = {}
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        effort = screen.query_one("#model-effort-chat", Select)
+        assert effort.display
+        assert effort.value == "high"
+
+
 async def test_model_dialog_unknown_capabilities_hide_widgets(fake_backend, make_app):
     """An uncatalogued model shows neither widget and does not raise."""
     fake_backend.model_info = _model_info()
