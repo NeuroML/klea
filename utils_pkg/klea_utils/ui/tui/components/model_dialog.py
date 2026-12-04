@@ -36,7 +36,11 @@ from textual.screen import ModalScreen
 from textual.suggester import Suggester
 from textual.widgets import Button, Collapsible, Input, Select
 
-from klea_utils.api.sse import fetch_active_models, fetch_credentials
+from klea_utils.api.sse import (
+    fetch_active_models,
+    fetch_catalogue_capabilities,
+    fetch_credentials,
+)
 from klea_utils.llm import (
     HUGGINGFACE_DEFAULT_INFERENCE_PROVIDER,
     HUGGINGFACE_PROVIDER,
@@ -47,10 +51,12 @@ from klea_utils.ui.model_config import (
     CatalogueCache,
     ModelOrigin,
     build_model_string,
+    capability_note,
     clear_role,
     credential_display,
     live_info,
     parse_model_origin,
+    reasoning_effort_options,
     role_label,
     save_roles,
     use_for_all_targets,
@@ -179,6 +185,8 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         self._roles = list(info.keys())
         self._catalogue = CatalogueCache(server_url, user_id)
         self._providers: list[str] = []
+        #: Per-role catalogue capabilities, ``{role: {model: capabilities}}``.
+        self._capabilities: dict[str, dict[str, dict[str, Any]]] = {}
         self._stored_by_scope: dict[tuple[str, str], dict[str, Any]] = {}
         self._credentials_changed = False
         self._origins: dict[str, ModelOrigin] = {
@@ -278,10 +286,28 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         )
         cred = SelectableStatic("", id=self._dom_id("cred", role), markup=False)
         origin = SelectableStatic("", id=self._dom_id("origin", role), markup=False)
-        children: list[Any] = [provider, model, backend, inference, url, cred, origin]
+        caps = SelectableStatic("", id=self._dom_id("caps", role), markup=False)
+        effort = Select(
+            [("(default)", "")],
+            value="",
+            allow_blank=False,
+            id=self._dom_id("effort", role),
+        )
+        children: list[Any] = [
+            provider,
+            model,
+            caps,
+            effort,
+            backend,
+            inference,
+            url,
+            cred,
+            origin,
+        ]
         if not modifiable:
             for widget in (provider, model, backend, inference, url):
                 widget.disabled = True
+            effort.disabled = True
             children.append(SelectableStatic("Locked by administrator", markup=False))
         else:
             buttons: list[Button] = []
@@ -314,8 +340,48 @@ class ModelDialog(ModalScreen[ModelResult | None]):
             url=str(self._field("url", role).value or ""),
             backend=str(self._field("backend", role).value or "endpoint"),
             inference_provider=str(self._field("inference", role).value or ""),
+            variant=self._effort_of(role),
             original=self._origins[role],
         )
+
+    def _effort_of(self, role: str) -> str:
+        """Return the role's chosen reasoning effort (empty when unset)."""
+        return str(self._field("effort", role).value or "").strip()
+
+    def _capabilities_of(self, role: str) -> dict[str, Any]:
+        """Return the catalogue capabilities of the role's current model.
+
+        An uncatalogued provider or model yields an empty mapping, so the
+        caller can hide both capability widgets.
+        """
+        catalogued = self._capabilities.get(role) or {}
+        model = str(self._field("model", role).value or "").strip()
+        capabilities = catalogued.get(model)
+        return capabilities if isinstance(capabilities, dict) else {}
+
+    def _update_capability_widgets(self, role: str) -> None:
+        """Show the role's capability note and its advertised efforts.
+
+        Both widgets stay hidden when the model is not catalogued, so an
+        unknown model is presented exactly as it was before.
+        """
+        capabilities = self._capabilities_of(role)
+        self._field("caps", role).update(capability_note(capabilities))
+        efforts = reasoning_effort_options(capabilities)
+        values = ["", *efforts]
+        current = self._effort_of(role)
+        if current not in values:
+            current = self._origins[role].variant or ""
+        if current not in values:
+            current = ""
+        options: list[tuple[str, str]] = [("(default)", "")]
+        options.extend((effort, effort) for effort in efforts)
+        effort_select = self._field("effort", role)
+        effort_select.value = ""
+        effort_select.set_options(options)
+        effort_select.value = current
+        self._update_visibility(role)
+        logger.debug(f"model dialog: {role = }\n{efforts = }\n{current = }")
 
     # -- reactivity -------------------------------------------------------
 
@@ -329,6 +395,11 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         backend.display = is_hf
         inference.display = is_hf and (backend.value or "endpoint") != "local"
         url.display = not is_hf and provider not in PROVIDERS_WITHOUT_CUSTOM_URL
+        capabilities = self._capabilities_of(role)
+        self._field("caps", role).display = bool(capability_note(capabilities))
+        self._field("effort", role).display = bool(
+            reasoning_effort_options(capabilities)
+        )
 
     def _refresh_credentials(self) -> None:
         """Update every role's credential status and model-provenance label."""
@@ -362,18 +433,34 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         return text
 
     async def _load_catalogue(self) -> None:
-        """Fetch the catalogue providers/models and the stored credentials."""
+        """Fetch the catalogue providers/models, capabilities and credentials."""
         self._providers = await self._catalogue.providers()
         for role in self._roles:
             provider = self._provider_of(role)
             if provider:
                 await self._catalogue.load_models(provider)
+                await self._load_capabilities(role)
         stored = await fetch_credentials(self._server_url, self._user_id)
         self._stored_by_scope = {
             (str(c.get("provider", "")), str(c.get("endpoint", "") or "")): c
             for c in stored
         }
         self._refresh_credentials()
+
+    async def _load_capabilities(self, role: str) -> None:
+        """Fetch the role's provider capabilities and refresh its widgets."""
+        provider = self._provider_of(role)
+        if not provider:
+            return
+        capabilities = await fetch_catalogue_capabilities(
+            self._server_url, self._user_id, provider
+        )
+        self._capabilities[role] = dict(capabilities or {})
+        logger.debug(
+            f"model dialog: {role = } {provider = }\n"
+            f"{len(self._capabilities[role])} catalogued model(s)"
+        )
+        self._update_capability_widgets(role)
 
     async def _reload_info(self) -> None:
         """Re-fetch the active models and reset the fields from them."""
@@ -400,7 +487,7 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         self._field("url", role).value = origin.url
         self._field("backend", role).value = origin.backend
         self._field("inference", role).value = origin.inference_provider
-        self._update_visibility(role)
+        self._update_capability_widgets(role)
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """React to a field edit (visibility, credentials, provider models)."""
@@ -411,16 +498,20 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         if kind == "provider":
             self._update_visibility(role)
             self._load_provider_models(role)
+        elif kind == "model":
+            self._update_capability_widgets(role)
         self._refresh_credentials()
 
     def on_select_changed(self, event: Select.Changed) -> None:
-        """React to the HuggingFace backend change."""
+        """React to the HuggingFace backend or the reasoning-effort change."""
         parsed = self._parse_id(event.select.id)
         if parsed is None:
             return
         kind, role = parsed
         if kind == "backend":
             self._update_visibility(role)
+            self._refresh_credentials()
+        elif kind == "effort":
             self._refresh_credentials()
 
     def _parse_id(self, widget_id: str | None) -> tuple[str, str] | None:
@@ -434,10 +525,11 @@ class ModelDialog(ModalScreen[ModelResult | None]):
 
     @work
     async def _load_provider_models(self, role: str) -> None:
-        """Load (and cache) the current provider's catalogue models."""
+        """Load (and cache) the provider's catalogue models and capabilities."""
         provider = self._provider_of(role)
         if provider:
             await self._catalogue.load_models(provider)
+            await self._load_capabilities(role)
 
     # -- actions ----------------------------------------------------------
 
@@ -531,6 +623,7 @@ class ModelDialog(ModalScreen[ModelResult | None]):
             origin = parse_model_origin(value)
             self._origins[target] = origin
             self._set_fields(target, origin)
+            self._load_provider_models(target)
         logger.debug(f"model dialog: use for all {role = }\n{list(applied) = }")
         self._refresh_credentials()
 

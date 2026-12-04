@@ -46,6 +46,7 @@ from textual.widgets import (
     Label,
     ListView,
     RadioButton,
+    Select,
     Static,
     TextArea,
 )
@@ -2554,6 +2555,106 @@ async def test_model_dialog_use_for_all(fake_backend, make_app):
         await pilot.pause()
         assert app.screen.query_one("#model-model-plan", Input).value == "claude"
         assert app.screen.query_one("#model-provider-plan", Input).value == "anthropic"
+
+
+def _model_info_reasoning() -> dict:
+    """A single chat role whose model advertises reasoning-effort levels."""
+    return {
+        "chat": {
+            "model": "openai:gpt-5.6-sol",
+            "modifiable": True,
+            "model_type": "text_generation",
+            "credential": {"provider": "openai", "requires_key": True},
+        }
+    }
+
+
+async def _open_model_dialog_settled(pilot, app) -> ModelDialog:
+    """Open the model dialog and wait for its capability load to finish.
+
+    The dialog fetches the catalogue and the per-provider capabilities in a
+    worker, so the capability widgets are only shaped once that worker ran.
+    Polling on the dialog's loaded roles keeps the wait bounded.
+    """
+    await _settle(pilot, app)
+    await pilot.press("ctrl+m")
+    await _settle(pilot, app)
+    screen = app.screen
+    assert isinstance(screen, ModelDialog)
+    for _ in range(30):
+        if all(role in screen._capabilities for role in screen._roles):
+            break
+        await pilot.pause()
+    return screen
+
+
+async def test_model_dialog_shows_capability_note(fake_backend, make_app):
+    """A model that rejects temperature shows the capability note."""
+    fake_backend.model_info = _model_info()
+    fake_backend.catalogue_capabilities = {
+        "openai": {"gpt-4o": {"temperature": False, "reasoning": False}}
+    }
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        # The note is only shown when ``capability_note`` returns text, which
+        # it does for a model whose catalogue entry forbids temperature.
+        assert screen.query_one("#model-caps-chat").display
+        # No efforts advertised, so the selector stays hidden.
+        assert not screen.query_one("#model-effort-chat", Select).display
+
+
+async def test_model_dialog_effort_select_saves_variant(fake_backend, make_app):
+    """The effort selector offers the advertised values and saves them."""
+    fake_backend.model_info = _model_info_reasoning()
+    fake_backend.catalogue_capabilities = {
+        "openai": {
+            "gpt-5.6-sol": {
+                "temperature": False,
+                "reasoning": True,
+                "reasoning_options": [
+                    {"type": "effort", "values": ["low", "medium", "high"]}
+                ],
+            }
+        }
+    }
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        effort = screen.query_one("#model-effort-chat", Select)
+        assert effort.display
+        assert [value for _label, value in effort._options] == [
+            "",
+            "low",
+            "medium",
+            "high",
+        ]
+        effort.value = "high"
+        await pilot.pause()
+        screen.query_one("#model-save", Button).press()
+        await _settle(pilot, app)
+
+    assert fake_backend.model_overrides == [
+        {
+            "chat_id": "c1",
+            "role": "chat",
+            "payload": {
+                "model": "openai:gpt-5.6-sol#high",
+                "promote_default": True,
+            },
+        }
+    ]
+
+
+async def test_model_dialog_unknown_capabilities_hide_widgets(fake_backend, make_app):
+    """An uncatalogued model shows neither widget and does not raise."""
+    fake_backend.model_info = _model_info()
+    fake_backend.catalogue_capabilities = {}
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        assert not screen.query_one("#model-caps-chat").display
+        assert not screen.query_one("#model-effort-chat", Select).display
 
 
 async def test_model_dialog_blocked_while_streaming(
