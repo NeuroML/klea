@@ -99,8 +99,9 @@ total followed by one row per model with that model's own usage line -- and the
 per-step state sections that stream while the graph runs.  Everything down to
 the token totals stays fixed while only the state sections scroll.  The groups
 are spaced apart, and the state sections sit on the pane's own background.  The
-plan section heading wraps so the full truncated goal stays readable, while
-every other section heading stays on a single line.
+plan section heading is two lines -- the completion metrics, then the full
+goal -- and wraps so the whole goal stays readable, while every other section
+heading stays on a single line.
 
 Inspection pane
 ---------------

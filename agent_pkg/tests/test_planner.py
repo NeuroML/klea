@@ -1581,6 +1581,18 @@ class TestPlannerToolDisclosure(unittest.TestCase):
         )
         self.assertEqual(plan.status_heading(), "Plan (3/4, 75%)")
 
+    def test_status_heading_puts_goal_on_its_own_line(self):
+        """The goal is a second line, collapsed but never truncated."""
+        plan = PlanSchema(step_list=[StepSchema(step_number=1, status="done")])
+        goal = "g" * 200
+        self.assertEqual(
+            plan.status_heading(goal=goal), f"Plan (1/1, 100%)\nGoal: {goal}"
+        )
+        self.assertEqual(
+            plan.status_heading(goal="line one\n  line two"),
+            "Plan (1/1, 100%)\nGoal: line one line two",
+        )
+
     def test_status_heading_bare_label_when_empty(self):
         """A plan with no steps yields the bare label."""
         self.assertEqual(PlanSchema().status_heading(), "Plan")

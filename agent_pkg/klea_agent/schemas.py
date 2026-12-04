@@ -469,33 +469,36 @@ class PlanSchema(PlannerPlanSchema):
         )
 
     def status_heading(self, label: str = "Plan", *, goal: str = "") -> str:
-        """Return ``"<label> (<complete>/<total>, <percent>%)"`` for the plan.
+        """Return the plan's progress heading, with the goal on a second line.
 
+        The first line is ``"<label> (<complete>/<total>, <percent>%)"``.
         *complete* counts the steps whose status is ``done`` or ``skipped``
         (the resolution convention used by :meth:`frontier`); *percent* uses
-        the integer arithmetic ``(100 * complete + total // 2) // total``.  A
-        plan with no steps returns the bare *label*.
+        the integer arithmetic ``(100 * complete + total // 2) // total``.
 
-        The bounded one-line *goal* (when given) is appended to the metrics, so
-        the status pane's plan heading carries both the completion progress and
-        the truncated goal.  It reuses :func:`truncate_plan_goal`, so the same
-        80-character rule and ``...`` marker apply here as on the plan's own
-        goal line.
+        The *goal* (when given) is appended as a second ``Goal: <goal>`` line,
+        so the status pane's plan heading carries the completion progress and
+        the goal.  Whitespace runs in the goal collapse to single spaces, so
+        the goal itself is always exactly one line, but it is never truncated
+        here: the whole goal text is shown and the heading wraps to fit it.
+
+        A plan with no steps returns the bare *label* (plus the goal line when
+        one is given).
 
         :param label: The heading label to prefix.
         :param goal: The plan goal text; empty leaves the heading unchanged.
         :returns: The progress heading, or *label* when there are no steps.
         """
         total = len(self.step_list)
-        goal_line = truncate_plan_goal(goal)
+        goal_line = " ".join((goal or "").split())
         if total == 0:
-            return f"{label} - Goal: {goal_line}" if goal_line else label
+            return f"{label}\nGoal: {goal_line}" if goal_line else label
         complete = sum(
             1 for step in self.step_list if step.status in ("done", "skipped")
         )
         percent = (100 * complete + total // 2) // total
         heading = f"{label} ({complete}/{total}, {percent}%)"
-        return f"{heading} - Goal: {goal_line}" if goal_line else heading
+        return f"{heading}\nGoal: {goal_line}" if goal_line else heading
 
 
 #: Maximum number of superseded plan versions retained for the Planner and the

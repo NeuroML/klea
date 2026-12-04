@@ -363,7 +363,13 @@ def attach_status_pane(ctx: PageContext) -> None:
                             ),
                             ui.row().classes("w-full flex-nowrap items-center"),
                         ):
-                            ui.label(section.get("heading", node_label))
+                            # ``whitespace-pre-line`` keeps the newline the plan
+                            # heading uses to put the goal on its own line
+                            # (``PlanSchema.status_heading``); HTML would
+                            # otherwise collapse it to a single line.
+                            ui.label(section.get("heading", node_label)).classes(
+                                "whitespace-pre-line"
+                            )
                         # The body is capped from its own content by the shared
                         # helper, so one long section (the plan, a busy tool
                         # round) scrolls inside itself instead of growing the
