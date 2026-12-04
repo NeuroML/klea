@@ -53,7 +53,6 @@ graph TD;
 	Initializing -. &nbsp;command&nbsp; .-> Running\20command;
 	Planning -. &nbsp;needs_input&nbsp; .-> Awaiting\20input;
 	Planning -. &nbsp;tool&nbsp; .-> Binding\20tool\20calls;
-	Planning -. &nbsp;need_replan&nbsp; .-> Planning;
 	Planning -. &nbsp;failure&nbsp; .-> Composing\20answer;
 	Planning -. &nbsp;chat&nbsp; .-> Deciding\20route;
 	Planning -. &nbsp;review&nbsp; .-> Preparing\20review;
@@ -75,6 +74,7 @@ graph TD;
 	Informing\20about\20mode --> __end__;
 	Summarizing\20history --> __end__;
 	Binding\20tool\20calls -. &nbsp;bind_next&nbsp; .-> Binding\20tool\20calls;
+	Planning -. &nbsp;need_replan&nbsp; .-> Planning;
 	classDef default fill:#f2f0ff,line-height:1.2
 	classDef first fill-opacity:0
 	classDef last fill:#bfb6fc
