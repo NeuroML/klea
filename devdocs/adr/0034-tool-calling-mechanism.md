@@ -263,10 +263,13 @@ native tool-calling loop that Klea does not run.
   state (`nodes/abstract.py` lines 426-433) with results injected as
   observation text (`tools_picker.py` lines 327-334).  No request therefore
   carries an assistant `tool_calls` message plus tool results.
-* (d) `klea_utils` has no reasoning-field plumbing whatsoever (no
-  `reasoning_content`, `reasoning_effort`, `thinking` or `extra_body`); the
-  only trace is the `reasoning_tokens` counter in `graph/schemas.py`
-  (lines 28-30).
+* (d) `klea_utils` now applies request-side reasoning parameters from the
+  models.dev catalogue (`reasoning_effort` via `extra_body` on the Chat
+  Completions surface, `thinking` on the Anthropic Messages surface; see
+  `devdocs/system/model-parameters.md`), but it still has no response-side
+  plumbing: no `reasoning_content` or reasoning blocks are captured and
+  replayed to the provider.  The only trace of reasoning usage remains the
+  `reasoning_tokens` counter in `graph/schemas.py` (lines 28-30).
 * (e) Revisit trigger: adopting native `bind_tools`/`tools=`/`tool_choice`
   with a native tool node that echoes results back, or replaying raw provider
   `AIMessage` objects from persisted history.  At that point this decision and

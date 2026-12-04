@@ -45,6 +45,184 @@ def configurable(config):
     return config["configurable"]
 
 
+def caps(temperature=None, reasoning=False, reasoning_options=None):
+    """Build a stand-in ``ModelCapabilities`` record for the accessor."""
+    return mock.Mock(
+        temperature=temperature,
+        reasoning=reasoning,
+        reasoning_options=reasoning_options,
+    )
+
+
+def patch_capabilities(value):
+    """Patch the capability accessor where ``klea_utils.llm`` imported it."""
+    return mock.patch(
+        "klea_utils.llm.get_catalog_model_capabilities", return_value=value
+    )
+
+
+# ---------------------------------------------------------------------------
+# Per-model parameter gating from the models.dev catalogue
+# ---------------------------------------------------------------------------
+
+
+class TestModelCapabilityGating:
+    """``apply_model_capabilities`` runs at the end of ``build_config()``."""
+
+    def test_temperature_removed_when_model_rejects_it(self):
+        with patch_capabilities(caps(temperature=False)):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-6-sol",
+                    node_defaults={"temperature": 0.5},
+                )
+            )
+        assert "temperature" not in c
+
+    def test_temperature_kept_when_model_accepts_it(self):
+        with patch_capabilities(caps(temperature=True)):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-4o",
+                    node_defaults={"temperature": 0.5},
+                )
+            )
+        assert c["temperature"] == 0.5
+
+    def test_temperature_kept_for_uncatalogued_model(self):
+        with patch_capabilities(None):
+            c = configurable(
+                build(
+                    model_name="ollama:qwen3:0.6b",
+                    node_defaults={"temperature": 0.5},
+                )
+            )
+        assert c["temperature"] == 0.5
+
+    def test_no_capabilities_leaves_config_untouched(self):
+        baseline = configurable(
+            build(
+                model_name="ollama:qwen3:0.6b",
+                node_defaults={"temperature": 0.4},
+            )
+        )
+        with patch_capabilities(None):
+            c = configurable(
+                build(
+                    model_name="ollama:qwen3:0.6b",
+                    node_defaults={"temperature": 0.4},
+                )
+            )
+        assert c == baseline
+
+    def test_effort_maps_to_reasoning_effort(self):
+        record = caps(
+            temperature=False,
+            reasoning=True,
+            reasoning_options=[{"type": "effort", "values": ["low", "medium", "high"]}],
+        )
+        with patch_capabilities(record):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-5.6-sol",
+                    context_overrides={"reasoning_effort": "high"},
+                )
+            )
+        # The intermediate key is consumed and never reaches the provider.
+        assert "reasoning_effort" not in c
+        assert c["extra_body"]["reasoning_effort"] == "high"
+
+    def test_effort_outside_advertised_values_is_dropped(self):
+        record = caps(
+            reasoning=True,
+            reasoning_options=[{"type": "effort", "values": ["low", "medium", "high"]}],
+        )
+        with patch_capabilities(record):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-5.6-sol",
+                    context_overrides={"reasoning_effort": "max"},
+                )
+            )
+        assert "reasoning_effort" not in c
+        assert "extra_body" not in c
+
+    def test_toggle_maps_to_reasoning_effort_none(self):
+        record = caps(
+            reasoning=True,
+            reasoning_options=[
+                {"type": "effort", "values": ["none", "low"]},
+                {"type": "toggle"},
+            ],
+        )
+        with patch_capabilities(record):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-5.6-sol",
+                    context_overrides={"enable_thinking": True},
+                )
+            )
+        assert "enable_thinking" not in c
+        assert c["extra_body"]["reasoning_effort"] == "none"
+
+    def test_budget_tokens_maps_to_thinking_on_anthropic(self):
+        record = caps(
+            reasoning=True,
+            reasoning_options=[{"type": "budget_tokens", "max": 8192}],
+        )
+        with patch_capabilities(record):
+            c = configurable(
+                build(
+                    model_name="anthropic:claude-opus-5",
+                    context_overrides={"thinking_budget_tokens": 4096},
+                )
+            )
+        assert "thinking_budget_tokens" not in c
+        assert c["thinking"] == {"type": "enabled", "budget_tokens": 4096}
+
+    def test_budget_tokens_above_advertised_max_is_dropped(self):
+        record = caps(
+            reasoning=True,
+            reasoning_options=[{"type": "budget_tokens", "max": 8192}],
+        )
+        with patch_capabilities(record):
+            c = configurable(
+                build(
+                    model_name="anthropic:claude-opus-5",
+                    context_overrides={"thinking_budget_tokens": 16384},
+                )
+            )
+        assert "thinking_budget_tokens" not in c
+        assert "thinking" not in c
+
+    def test_budget_tokens_has_no_chat_completions_wire_field(self):
+        record = caps(
+            reasoning=True,
+            reasoning_options=[{"type": "budget_tokens", "max": 8192}],
+        )
+        with patch_capabilities(record):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-5.6-sol",
+                    context_overrides={"thinking_budget_tokens": 4096},
+                )
+            )
+        assert "thinking_budget_tokens" not in c
+        assert "extra_body" not in c
+        assert "thinking" not in c
+
+    def test_reasoning_parameters_dropped_for_non_reasoning_model(self):
+        with patch_capabilities(caps(temperature=True, reasoning=False)):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-4o",
+                    context_overrides={"reasoning_effort": "high"},
+                )
+            )
+        assert "reasoning_effort" not in c
+        assert "extra_body" not in c
+
+
 # ---------------------------------------------------------------------------
 # Layer 0: role_defaults
 # ---------------------------------------------------------------------------

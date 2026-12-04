@@ -37,6 +37,7 @@ from .errors import LLMInvocationErrorCategory
 from .imports import require_extra
 from .models_catalog import (
     MODELS_DEV_PROVIDERS_IGNORED,
+    get_catalog_model_capabilities,
     get_catalog_model_limits,
     get_provider_api_key_env,
     get_provider_endpoint,
@@ -1741,6 +1742,178 @@ def apply_provider_overrides(
     overrides["default_headers"] = {**headers, **existing}
 
 
+def _catalog_reasoning_option(caps: Any, option_type: str) -> dict[str, Any] | None:
+    """Return the advertised reasoning option of *option_type*, or ``None``.
+
+    Catalogue entries are raw dicts with a ``type`` and, optionally,
+    ``values``/``max``; anything that is not a dict is ignored.
+
+    :param caps: A ``ModelCapabilities`` record from the catalogue.
+    :param option_type: The option type to look for (``effort``,
+        ``toggle``, ``budget_tokens``).
+    :returns: The matching option dict, or ``None`` when not advertised.
+    """
+    for option in caps.reasoning_options or []:
+        if isinstance(option, dict) and option.get("type") == option_type:
+            return option
+    return None
+
+
+def apply_model_capabilities(overrides: dict[str, Any]) -> None:
+    """Gate sampling parameters and inject reasoning settings (in place).
+
+    Called once at the end of :meth:`LLMModel.build_config`, after the
+    five-layer merge, so node-level temperatures are filtered too.  Models
+    that are missing from the models.dev catalogue (local ollama, an
+    uncatalogued model id, or an offline catalogue) are left completely
+    untouched, so existing behaviour is unchanged.
+
+    * ``temperature`` is removed only when the catalogue says the model
+      does not accept it.
+    * ``reasoning_effort``, ``thinking_budget_tokens`` and
+      ``enable_thinking`` are validated against the model's advertised
+      ``reasoning_options`` and translated into the provider's wire
+      parameter.  These intermediate keys are always popped, so they never
+      reach a provider constructor as unknown kwargs.
+
+    :param overrides: The merged ``config["configurable"]`` dict.
+    """
+    provider = overrides.get("model_provider") or "openai"
+    model = overrides.get("model")
+    if not isinstance(model, str) or not model:
+        return
+
+    caps = get_catalog_model_capabilities(provider, model)
+    if caps is None:
+        # Uncatalogued provider/model or an unavailable catalogue: change
+        # nothing at all.
+        return
+    logger.debug(f"apply_model_capabilities:\n{caps = }")
+
+    if caps.temperature is False and overrides.pop("temperature", None) is not None:
+        logger.debug(
+            "apply_model_capabilities: %s/%s rejects temperature; removed it",
+            provider,
+            model,
+        )
+
+    effort = overrides.pop("reasoning_effort", None)
+    budget = overrides.pop("thinking_budget_tokens", None)
+    enable_thinking = overrides.pop("enable_thinking", None)
+    if effort is None and budget is None and enable_thinking is None:
+        return
+
+    if caps.reasoning is not True:
+        logger.warning(
+            "apply_model_capabilities: %s/%s does not advertise reasoning; "
+            "dropping reasoning parameters",
+            provider,
+            model,
+        )
+        return
+
+    effort_option = _catalog_reasoning_option(caps, "effort")
+    budget_option = _catalog_reasoning_option(caps, "budget_tokens")
+    toggle_option = _catalog_reasoning_option(caps, "toggle")
+
+    effort_value: str | None = None
+    if effort is not None:
+        allowed = effort_option.get("values") if effort_option else None
+        if isinstance(allowed, list) and effort in allowed:
+            effort_value = str(effort)
+        else:
+            logger.warning(
+                "apply_model_capabilities: %s/%s does not support "
+                "reasoning_effort=%r; dropping it",
+                provider,
+                model,
+                effort,
+            )
+
+    budget_value: int | None = None
+    if budget is not None:
+        if budget_option is None:
+            logger.warning(
+                "apply_model_capabilities: %s/%s does not support "
+                "thinking_budget_tokens; dropping it",
+                provider,
+                model,
+            )
+        elif not isinstance(budget, int) or isinstance(budget, bool):
+            logger.warning(
+                "apply_model_capabilities: %s/%s got a non-integer "
+                "thinking_budget_tokens=%r; dropping it",
+                provider,
+                model,
+                budget,
+            )
+        else:
+            max_budget = budget_option.get("max")
+            if isinstance(max_budget, int) and budget > max_budget:
+                logger.warning(
+                    "apply_model_capabilities: %s/%s thinking_budget_tokens=%r "
+                    "exceeds the advertised max %r; dropping it",
+                    provider,
+                    model,
+                    budget,
+                    max_budget,
+                )
+            else:
+                budget_value = budget
+
+    if provider == "anthropic":
+        # Anthropic Messages API: reasoning is expressed as ``thinking``.
+        # ``effort`` is not part of that surface, so it is dropped.
+        thinking: dict[str, Any] = {}
+        if budget_value is not None:
+            thinking = {"type": "enabled", "budget_tokens": budget_value}
+        elif toggle_option is not None and enable_thinking is not False:
+            thinking = {"type": "enabled"}
+        if thinking:
+            overrides["thinking"] = thinking
+            logger.debug(
+                "apply_model_capabilities: %s/%s -> %s",
+                provider,
+                model,
+                thinking,
+            )
+        return
+
+    # Chat Completions surface: everything goes through ``extra_body`` so a
+    # provider class that does not declare the field is not handed an
+    # unknown constructor kwarg.  ``budget_tokens`` has no Chat Completions
+    # wire parameter and is deferred.
+    wire: dict[str, Any] = {}
+    if effort_value is not None:
+        wire["reasoning_effort"] = effort_value
+    elif toggle_option is not None and enable_thinking is not False:
+        ladder = effort_option.get("values") if effort_option else None
+        if isinstance(ladder, list) and "none" in ladder:
+            wire["reasoning_effort"] = "none"
+        else:
+            logger.debug(
+                "apply_model_capabilities: %s/%s toggle reasoning has no "
+                "Chat Completions wire parameter; skipping",
+                provider,
+                model,
+            )
+    if budget_value is not None:
+        logger.debug(
+            "apply_model_capabilities: %s/%s budget_tokens has no "
+            "Chat Completions wire parameter; skipping",
+            provider,
+            model,
+        )
+    if not wire:
+        return
+    extra_body = overrides.get("extra_body")
+    if not isinstance(extra_body, dict):
+        extra_body = {}
+    extra_body.update(wire)
+    overrides["extra_body"] = extra_body
+    logger.debug("apply_model_capabilities: %s/%s -> %s", provider, model, wire)
+
+
 #: Base URL attribute names on the concrete chat model classes returned by
 #: ``_ConfigurableModel._model()``.  Each provider exposes its resolved
 #: endpoint under a different attribute (e.g. ``ChatOpenAI.openai_api_base``,
@@ -2018,6 +2191,13 @@ class LLMModel(BaseModel):
         apply_provider_overrides(
             overrides, session_id=session_id, user_agent=self.user_agent
         )
+
+        # Per-model parameter gating from the models.dev catalogue: drop
+        # ``temperature`` where the model rejects it and translate any
+        # requested reasoning settings into the provider's wire parameter.
+        # Runs on the fully merged dict, so node-level temperatures are
+        # covered too.  Uncatalogued models are left untouched.
+        apply_model_capabilities(overrides)
 
         # Disable model streaming.  ``astream_events`` (the graph runner)
         # forces chat models to stream, and LangChain's streamed
