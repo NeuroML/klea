@@ -342,7 +342,11 @@ know.
   `reasoning_options` and returns the values of the `effort` entry (for
   example `["low", "high"]`). The dialog shows a select fed from that list
   only when the list is non-empty, and the chosen effort becomes the `#variant`
-  suffix of section 10.
+  suffix of section 10. The saved effort is restored into the select when the
+  dialog is reopened (falling back to `(default)` when the model is
+  uncatalogued or does not advertise it), and it is carried in the per-role
+  override `model` string for both chat and session scope, so `models/active`
+  returns it when a chat is resumed.
 - Unknown-capability fallback: when the provider is uncatalogued, unreachable
   or answers with `{}` (sections 6 and 9), `capability_note` returns no note
   and `reasoning_effort_options` returns an empty list, so the dialog shows no

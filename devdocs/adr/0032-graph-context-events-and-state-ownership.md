@@ -235,7 +235,12 @@ layer, not by nodes.
   through the shared `group_usage_by_model` helper in
   `klea_utils.ui.state`, so the terminal and web status panes stay
   consistent, and a future explicit field would only have to change that
-  one helper.
+  one helper.  The same encoding is what the model dialogs persist: the
+  reasoning effort chosen in the dialog is stored as the `#variant` of the
+  per-role override model string for both chat and session scope, so it is
+  reloaded by `models/active` when a chat is resumed.  No explicit effort
+  field and no schema change are introduced, and the explicit-effort key
+  hardening above remains deferred.
 * Update (2026-10-15): the "stream-only -> hydrate" principle behind the
   ``context`` endpoint is extended to the rest of the stream-derived UI state.
   The inspection pane (``inspector_entries``) and the status pane

@@ -358,6 +358,10 @@ know.
   survives a save and reload. Picking `(default)` emits the plain string
   again, and an effort the model does not advertise falls back to the role's
   saved variant and then to `(default)`, so a stale value is never sent.
+  The saved effort is restored into the select when the dialog is reopened,
+  including for an uncatalogued model or a variant the model no longer
+  advertises, and it is stored in the per-role override model string for both
+  chat and session scope, so `models/active` returns it when a chat is resumed.
 * **Unknown-capability fallback.** An uncatalogued provider or model, a `{}`
   answer or a failed fetch leaves both widgets hidden and nothing raises, so
   the dialog behaves exactly as it did before this feature.
