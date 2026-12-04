@@ -276,9 +276,9 @@ class _StandInPlan(BaseModel):
     #: The ``current_numbers`` argument of the last ``render`` call.
     rendered_current: set[int] = Field(default_factory=set)
 
-    def status_heading(self) -> str:
+    def status_heading(self, label: str = "Plan", *, goal: str = "") -> str:
         """Return the pane heading, as ``PlanSchema`` does."""
-        return "Plan"
+        return label
 
     def render(
         self, *, markdown: bool = False, current_numbers: set[int] | None = None

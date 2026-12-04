@@ -573,6 +573,18 @@ class StatusPanel(Vertical):
         padding-left: 0;
         padding-right: 0;
     }
+    /* The plan heading wraps so the full (already 80-char-truncated) goal is
+     * readable: Textual's CollapsibleTitle is a single-line header by default,
+     * which cut the goal a second time.  Scoped to the plan section only, so
+     * every other section heading keeps its single-line, ellipsised header. */
+    StatusPanel #status-section-plan > CollapsibleTitle {
+        height: auto;
+    }
+    StatusPanel #status-section-plan > CollapsibleTitle .collapsible--label,
+    StatusPanel #status-section-plan > CollapsibleTitle Static {
+        text-wrap: wrap;
+        text-overflow: clip;
+    }
     StatusPanel Collapsible > Contents {
         padding-left: 0;
     }
