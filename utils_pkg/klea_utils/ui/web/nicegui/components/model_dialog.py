@@ -313,9 +313,15 @@ class _ModelPicker:
         self._capability_label.set_text(note)
         self._capability_label.set_visibility(bool(note))
         efforts = reasoning_effort_options(capabilities)
+        saved_variant = self._origin.variant if self._origin else ""
+        if saved_variant and saved_variant not in efforts:
+            efforts = [*efforts, saved_variant]
         options: dict[str, str] = {"": "(default)"}
         options.update({effort: effort for effort in efforts})
-        self._effort_select.set_options(options, value=self._effort_select.value or "")
+        current = self._effort_select.value or saved_variant
+        if current not in options:
+            current = saved_variant if saved_variant in options else ""
+        self._effort_select.set_options(options, value=current)
         self._effort_select.set_visibility(bool(efforts))
         logger.debug(f"model picker: reasoning efforts\n{efforts = }")
 
