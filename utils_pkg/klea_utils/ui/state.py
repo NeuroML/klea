@@ -21,7 +21,7 @@ from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
 
 from klea_utils.api.hitl import render_interrupt_response
 from klea_utils.content_blocks import ContentBlock
-from klea_utils.ui.model_config import parse_model_name
+from klea_utils.llm import parse_model_name
 
 logger = logging.getLogger(__name__)
 
