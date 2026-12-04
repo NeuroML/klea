@@ -378,11 +378,12 @@ remaining ordered phases and deferred items.
   existing strip stage in `utils_pkg/klea_utils/nodes/base.py` unchanged; and
   a runtime rejection fallback modelled on
   `mark_structured_output_unsupported()` (`llm.py:940-1009`) for parameters
-  the catalogue cannot declare.  API phase: carry the per-model capabilities
-  through `get_model_catalogue()` (`utils_pkg/klea_utils/api/models.py`),
-  which today returns provider names or bare model ids, and mirror them in the
-  client helpers (`fetch_catalogue_models` / `fetch_catalogue_providers` and
-  `CatalogueCache` in `utils_pkg/klea_utils/ui/model_config.py`).  UI phase:
+  the catalogue cannot declare.  API phase (done): the provider branch of
+  `get_model_catalogue()` (`utils_pkg/klea_utils/api/models.py`) now returns a
+  `capabilities` mapping keyed by model id, and the client mirrors it in
+  `fetch_catalogue_capabilities()` plus `CatalogueCache.load_capabilities()` /
+  `capabilities_for()` (`utils_pkg/klea_utils/ui/model_config.py`); commits
+  65e5583d (server) and e33dc561 (client).  UI phase:
   suppress the temperature control and offer an effort selector from
   `reasoning_options` (free-text fallback) in the web
   (`ui/web/nicegui/components/model_dialog.py`) and TUI
@@ -393,7 +394,12 @@ remaining ordered phases and deferred items.
   `stop`, `logprobs`); temperature ranges/defaults (the catalogue flag is
   boolean only); `ollama`/`custom` endpoints absent from the catalogue (left
   untouched); and the full named-variant overlay + ADR from the variants
-  entry above.  Note: several test modules patch only
+  entry above.  Also deferred from the API phase: the OpenAI Responses
+  reasoning wire mapping (`system/model-parameters.md` section 5); a
+  synchronous `fetch_catalogue_capabilities` counterpart; and consuming
+  `structured_output` / `tool_call` / `attachment` / `interleaved` in the
+  dialogs (the API exposes them but no client reads them yet).  Note:
+  several test modules patch only
   `klea_utils.llm.get_catalog_model_limits` to stay offline, so the gating
   change must not trigger a network fetch when no catalogue entry is found
   (or those modules must also patch the new accessor).
