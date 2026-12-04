@@ -203,7 +203,10 @@ themes:
   scroll; `overscroll-behavior: contain` stops the entry's scroll from
   chaining into the pane.  This is a plain (unlayered) layout rule.
 - `.status-entry-body` -- the body of one status-pane section
-  (`status_pane.py`): each body carries a per-section inline `max-height` in
+  (`status_pane.py`): the plan heading carries the truncated goal (cut at 80
+  characters with a `...` marker) plus the completion metrics, and it sits above
+  this body, so it stays visible while the plan's step list scrolls.  Each body
+  carries a per-section inline `max-height` in
   `rem`, computed from that section's own content by the shared,
   frontend-neutral `section_budget_lines`
   (`klea_utils/ui/status_layout.py`, the same helper the TUI applies through

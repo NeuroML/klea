@@ -96,7 +96,7 @@ class TestAgentToolsCallerPlanSection(unittest.TestCase):
         self.assertEqual(block.items[0].text, "Step 1/1: only")
 
     def test_running_steps_state_prepends_goal_block(self) -> None:
-        """A goal-bearing state leads with the goal, then the unchanged steps."""
+        """A goal-bearing state keeps the goal in the heading, steps in the body."""
         node = _make_node()
         goal = "Implement the feature end to end"
         plan = PlanSchema(step_list=[StepSchema(step_number=1, summary="only")])
@@ -110,28 +110,15 @@ class TestAgentToolsCallerPlanSection(unittest.TestCase):
         content = data.content
         self.assertIsNotNone(content)
         assert content is not None
-        # Goal text block, a blank-line spacer, then the steps block.
-        self.assertEqual(len(content), 3)
-
-        # The goal text block comes first and stays on a single rendered line.
-        goal_block = content[0]
-        self.assertNotEqual(goal_block.kind, "items")
-        goal_text = _block_text(goal_block)
-        self.assertIn(goal, goal_text)
-        self.assertNotIn("\n", goal_text)
-
-        # A blank-line spacer (a single space, so the renderers keep it)
-        # separates the goal line from the steps.
-        spacer_block = content[1]
-        self.assertNotEqual(spacer_block.kind, "items")
-        self.assertEqual(getattr(spacer_block, "text", "").strip(), "")
-
-        # The steps block follows unchanged.
-        steps_block = cast(ItemsBlock, content[2])
+        # The goal now lives only in the section heading: the body carries the
+        # steps alone, with no repeated goal line and no spacer block.
+        self.assertEqual(len(content), 1)
+        steps_block = cast(ItemsBlock, content[0])
         self.assertEqual(steps_block.kind, "items")
         self.assertEqual(len(steps_block.items), len(plan.step_list))
         self.assertTrue(steps_block.items)
         self.assertEqual(steps_block.items[0].text, "Step 1/1: only")
+        self.assertNotIn(goal, "\n".join(item.text for item in steps_block.items))
 
     def test_running_steps_state_marks_every_dispatched_step_current(self) -> None:
         """A parallel batch marks each dispatched step current, the rest pending."""

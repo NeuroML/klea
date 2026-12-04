@@ -103,7 +103,11 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   `details` for the Stop path and are filtered out of the rendered body by
   `drop_not_displayed`, like the other not-displayed keys.  Each
   section's body is height-budgeted from its own content and scrolls inside
-  itself once it overflows, so one long section never swallows the pane.
+  itself once it overflows, so one long section never swallows the pane.  The
+  plan section's heading carries the truncated goal (cut at 80 characters with
+  a `...` marker) and the completion metrics, and it sits above that section's
+  own height-budgeted scrolling body, so it stays visible while the plan's step
+  list scrolls beneath it.
 
 The panes update in place rather than re-rendering wholesale.  The status
 panel reconciles its sections by key and stamps a content signature on each

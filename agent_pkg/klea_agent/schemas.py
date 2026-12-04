@@ -468,7 +468,7 @@ class PlanSchema(PlannerPlanSchema):
             default=0,
         )
 
-    def status_heading(self, label: str = "Plan") -> str:
+    def status_heading(self, label: str = "Plan", *, goal: str = "") -> str:
         """Return ``"<label> (<complete>/<total>, <percent>%)"`` for the plan.
 
         *complete* counts the steps whose status is ``done`` or ``skipped``
@@ -476,17 +476,26 @@ class PlanSchema(PlannerPlanSchema):
         the integer arithmetic ``(100 * complete + total // 2) // total``.  A
         plan with no steps returns the bare *label*.
 
+        The bounded one-line *goal* (when given) is appended to the metrics, so
+        the status pane's plan heading carries both the completion progress and
+        the truncated goal.  It reuses :func:`truncate_plan_goal`, so the same
+        80-character rule and ``...`` marker apply here as on the plan's own
+        goal line.
+
         :param label: The heading label to prefix.
+        :param goal: The plan goal text; empty leaves the heading unchanged.
         :returns: The progress heading, or *label* when there are no steps.
         """
         total = len(self.step_list)
+        goal_line = truncate_plan_goal(goal)
         if total == 0:
-            return label
+            return f"{label} - Goal: {goal_line}" if goal_line else label
         complete = sum(
             1 for step in self.step_list if step.status in ("done", "skipped")
         )
         percent = (100 * complete + total // 2) // total
-        return f"{label} ({complete}/{total}, {percent}%)"
+        heading = f"{label} ({complete}/{total}, {percent}%)"
+        return f"{heading} - Goal: {goal_line}" if goal_line else heading
 
 
 #: Maximum number of superseded plan versions retained for the Planner and the

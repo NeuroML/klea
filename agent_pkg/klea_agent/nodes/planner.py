@@ -989,7 +989,7 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
         )
         goal = state.goal.goal
         return NodeStreamData(
-            heading=plan.status_heading(),
+            heading=plan.status_heading(goal=goal),
             summary=f"{len(plan.step_list)} step(s); status={plan.status}",
             display=plan.render(markdown=True),
             key="plan",

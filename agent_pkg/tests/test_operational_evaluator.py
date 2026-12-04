@@ -581,7 +581,10 @@ class TestOperationalEvaluator(unittest.TestCase):
         evaluator = self._evaluator()
         status = evaluator._get_status(self._state(), LLMNodeContext())
         assert status is not None
-        self.assertEqual(status.heading, self._state().plan.status_heading())
+        state = self._state()
+        self.assertEqual(
+            status.heading, state.plan.status_heading(goal=state.goal.goal)
+        )
         self.assertEqual(status.key, "plan")
         self.assertTrue(status.preformatted)
         self.assertIn("2 step(s)", status.summary)
@@ -589,9 +592,9 @@ class TestOperationalEvaluator(unittest.TestCase):
         state = self._state()
         _content = status.content
         assert _content is not None
-        # goal, space, then items
-        self.assertEqual(len(_content), 3)
-        block = cast(ItemsBlock, _content[2])
+        # Heading-only goal: the body is the single items block.
+        self.assertEqual(len(_content), 1)
+        block = cast(ItemsBlock, _content[0])
         self.assertEqual(block.kind, "items")
         steps = state.plan.step_list
         self.assertEqual(len(block.items), len(steps))
