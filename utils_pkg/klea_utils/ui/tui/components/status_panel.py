@@ -32,7 +32,6 @@ from klea_utils.ui.glyphs import get_glyphs, role_marker
 from klea_utils.ui.inspect_format import format_details_block
 from klea_utils.ui.model_config import role_label
 from klea_utils.ui.state import (
-    format_token_usage_by_model,
     format_token_usage_compact,
     format_token_usage_lines,
     missing_credentials,
@@ -140,28 +139,21 @@ def _usage_widgets(
     :param collapsed: Whether the group starts collapsed.
     :returns: A one-item list: the usage collapsible, or the total static.
     """
+    from typing import cast
+
+    from klea_utils.ui.state import TokenUsage, group_usage_by_model
+
     raw_by_model = by_model or {}
-    rows = format_token_usage_by_model(raw_by_model)
-    if not rows:
+    tree = group_usage_by_model(cast("Mapping[str, TokenUsage]", raw_by_model))
+    if not tree:
         return [SelectableStatic(_usage_line(usage), id="status-usage")]
-    # One heading per provider with the model and its usage row indented
-    # beneath it, mirroring the Models collapsible's plain-text indentation.
-    # A model string with no provider prefix groups under its own name, so a
-    # bare (or ``unknown``) key still renders.
-    grouped: dict[str, list[tuple[str, tuple[str, str]]]] = {}
-    for model, _ in rows:
-        parsed = parse_model_name(model)
-        provider = parsed.provider or model
-        # The variant (``#<effort>`` and friends) is part of the label: a base
-        # model and one of its variants share a provider and short name, so
-        # dropping it would slug both rows to the same id below.
-        short = parsed.model_name or model
-        label = f"{short}#{parsed.variant}" if parsed.variant else short
-        grouped.setdefault(provider, []).append(
-            (label, format_token_usage_lines(raw_by_model[model]))
-        )
+    # One heading per provider, with the model, its reasoning effort and the
+    # usage lines indented beneath it, mirroring the Models collapsible's
+    # plain-text indentation.  The grouping (and the ``(default)`` effort
+    # label for keys without a variant) comes from the shared helper, so the
+    # web and TUI panes render the same tree.
     widgets: list[SelectableStatic] = []
-    for provider, entries in grouped.items():
+    for provider, models in tree.items():
         widgets.append(
             SelectableStatic(
                 f"- {provider}",
@@ -169,7 +161,7 @@ def _usage_widgets(
                 markup=False,
             )
         )
-        for model, (in_line, out_line) in entries:
+        for model, efforts in models.items():
             # The ids carry the provider as well as the short model name: the
             # ledger key is the full model string, so two providers may expose
             # a model with the same short name and their ids must stay unique.
@@ -180,22 +172,34 @@ def _usage_widgets(
                     markup=False,
                 )
             )
-            # Input and output totals render on their own lines, one indent
-            # level deeper than the model label above them.
-            widgets.append(
-                SelectableStatic(
-                    f"        {in_line}",
-                    id=_section_id(f"usage-in-{provider}-{model}"),
-                    markup=False,
+            for effort, model_usage in efforts.items():
+                # The effort level is the third level of the tree: a base
+                # model and one of its variants share a provider and short
+                # name, so the effort keeps their ids unique.
+                widgets.append(
+                    SelectableStatic(
+                        f"        {effort}",
+                        id=_section_id(f"usage-{provider}-{model}-{effort}"),
+                        markup=False,
+                    )
                 )
-            )
-            widgets.append(
-                SelectableStatic(
-                    f"        {out_line}",
-                    id=_section_id(f"usage-out-{provider}-{model}"),
-                    markup=False,
+                in_line, out_line = format_token_usage_lines(model_usage)
+                # Input and output totals render on their own lines, one
+                # indent level deeper than the effort label above them.
+                widgets.append(
+                    SelectableStatic(
+                        f"            {in_line}",
+                        id=_section_id(f"usage-in-{provider}-{model}-{effort}"),
+                        markup=False,
+                    )
                 )
-            )
+                widgets.append(
+                    SelectableStatic(
+                        f"            {out_line}",
+                        id=_section_id(f"usage-out-{provider}-{model}-{effort}"),
+                        markup=False,
+                    )
+                )
     return [
         Collapsible(
             *widgets,

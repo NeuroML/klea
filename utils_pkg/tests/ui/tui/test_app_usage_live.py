@@ -77,10 +77,16 @@ async def test_status_panel_usage_rows_distinguish_variant_models(
 
         provider_row = "#status-section-usage-provider-opencode-go"
         assert len(app.screen.query(provider_row)) == 1, provider_row
-        # The base model keeps its id; the variant gains a ``-high`` suffix.
+        # One model row is shared by both ledger keys; each reasoning effort
+        # -- the ``(default)`` bucket and the ``#high`` variant -- gets its own
+        # row (and its own ``-in`` / ``-out`` usage lines) beneath it.
+        model_row = "#status-section-usage-opencode-go-gpt-5-6-luna"
+        assert len(app.screen.query(model_row)) == 1, model_row
         for suffix in ("", "-in", "-out"):
-            for slug in ("gpt-5-6-luna", "gpt-5-6-luna-high"):
-                selector = f"#status-section-usage{suffix}-opencode-go-{slug}"
+            for effort in ("default", "high"):
+                selector = (
+                    f"#status-section-usage{suffix}-opencode-go-gpt-5-6-luna-{effort}"
+                )
                 assert len(app.screen.query(selector)) == 1, selector
 
 
@@ -118,12 +124,15 @@ async def test_status_panel_renders_live_per_model_usage(fake_backend, make_app)
 
             assert provider in _row(f"usage-provider-{provider}")
             assert model_name in _row(f"usage-{provider}-{model_name}")
+            # A ledger key without a ``#variant`` lands in the default bucket,
+            # which is the reasoning-effort row beneath the model row.
+            assert "(default)" in _row(f"usage-{provider}-{model_name}-default")
 
             in_line, out_line = format_token_usage_lines(
                 chat["token_usage_by_model"]["openai:gpt-4o"]
             )
-            assert in_line in _row(f"usage-in-{provider}-{model_name}")
-            assert out_line in _row(f"usage-out-{provider}-{model_name}")
+            assert in_line in _row(f"usage-in-{provider}-{model_name}-default")
+            assert out_line in _row(f"usage-out-{provider}-{model_name}-default")
         finally:
             chats.pop("u:c-live", None)
 

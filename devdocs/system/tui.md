@@ -67,21 +67,26 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   present).  The usage group is the `#status-usage` Collapsible: its title is
   the thread total in the compact abbreviated form (both that title and the
   plain-total fallback route through `_usage_line`), and its expanded body
-  keeps the verbose format: it groups one entry per model under its provider
-  -- a provider heading, with the model name and, one indent level deeper,
-  its input figure (with the cached subset when non-zero) and then its
-  output figure on two separate indented lines.  The entries are seeded from
-  `token_usage_by_model`, keyed by the effective model string; a key carrying
-  no provider namespace falls back to a provider-less group, so no model entry
-  is dropped.  The per-model rows come from the hydrated chat and from the live `usage`
-  event's `by_model` mapping, both accumulated into `token_usage_by_model` as
-  the events arrive, so a live turn fills them without a reload; when there is
-  no breakdown the group shows only
-  the plain total line.  A model string carrying a `#<variant>` suffix (for
-  example `openai:gpt-4o#high`) keeps the full string as its ledger key, so the
-  usage keys and the API `usage_by_model` projection are unchanged; only the
-  row label appends the `#<variant>`, which slugs the widget id to a
-  `-<variant>` suffix so two variants of one model stay distinct.  Whether the group was left expanded persists as the
+  keeps the verbose format: it renders a provider > model > reasoning effort >
+  usage tree.  A provider heading comes first, then the model name, then one
+  row per reasoning effort beneath it, and finally that effort's input figure
+  (with the cached subset when non-zero) and its output figure on two separate
+  indented lines.  The tree is built by the shared `group_usage_by_model`
+  helper in `klea_utils.ui.state`, so the terminal and web panes group the
+  ledger identically.  The entries are seeded from `token_usage_by_model`,
+  keyed by the effective model string; a key carrying no provider namespace
+  falls back to a provider-less group, so no model entry is dropped.  The
+  per-model rows come from the hydrated chat and from the live `usage` event's
+  `by_model` mapping, both accumulated into `token_usage_by_model` as the
+  events arrive, so a live turn fills them without a reload; when there is no
+  breakdown the group shows only the plain total line.  A model string
+  carrying a `#<variant>` suffix (for example `openai:gpt-4o#high`) keeps the
+  full string as its ledger key, so the usage keys and the API
+  `usage_by_model` projection are unchanged; the variant names the reasoning
+  effort row, and a key with no variant lands in the `(default)` effort row.
+  Each row's widget id is `usage-{provider}-{model}-{effort}`, and the
+  `usage-in-...` / `usage-out-...` lines carry the same suffix, so two efforts
+  of one model stay distinct.  Whether the group was left expanded persists as the
   `status_usage_expanded` key, alongside `status_models_expanded`.  The models
   group and the usage group follow one another as a single border-free block:
   no separator widget is mounted between them, neither group leaves a blank

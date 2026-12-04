@@ -1686,16 +1686,21 @@ async def test_status_panel_shows_per_model_usage(fake_backend, make_app):
             # together matching the shared verbose format.
             in_line, out_line = format_token_usage_lines(model_usage)
             assert f"{in_line} / {out_line}" == format_token_usage(model_usage)
+            effort_widget = usage.query_one(
+                f"#{_section_id(f'usage-{provider}-{model_name}-default')}",
+                SelectableStatic,
+            )
+            assert "(default)" in str(effort_widget.render())
             in_widget = usage.query_one(
-                f"#{_section_id(f'usage-in-{provider}-{model_name}')}",
+                f"#{_section_id(f'usage-in-{provider}-{model_name}-default')}",
                 SelectableStatic,
             )
-            assert str(in_widget.render()) == f"        {in_line}"
+            assert in_line in str(in_widget.render())
             out_widget = usage.query_one(
-                f"#{_section_id(f'usage-out-{provider}-{model_name}')}",
+                f"#{_section_id(f'usage-out-{provider}-{model_name}-default')}",
                 SelectableStatic,
             )
-            assert str(out_widget.render()) == f"        {out_line}"
+            assert out_line in str(out_widget.render())
 
 
 async def test_status_panel_divider_closes_the_static_usage_area(
@@ -1756,7 +1761,7 @@ async def test_status_panel_divider_closes_the_static_usage_area(
 
         # No blank text element is left after the last usage row.
         last_usage = usage.query_one(
-            f"#{_section_id('usage-out-anthropic-model-a')}", SelectableStatic
+            f"#{_section_id('usage-out-anthropic-model-a-default')}", SelectableStatic
         )
         usage_widgets = list(usage.query(SelectableStatic))
         assert usage_widgets[-1] is last_usage
