@@ -114,6 +114,27 @@ class ModelLimits(NamedTuple):
     output: int | None = None
 
 
+class ModelCapabilities(NamedTuple):
+    """Capability flags for a single model from the catalog.
+
+    Every field is optional, because the catalog only defines a subset of
+    them per model.  ``None`` means "no information available", so callers
+    can avoid gating behaviour on a value they do not know.  ``reasoning``
+    defaults to ``False`` (absent means the model does not reason) and
+    ``reasoning_options`` holds the raw catalog entries, each a dict with
+    a ``type`` and, optionally, ``values``/``max``.
+    """
+
+    temperature: bool | None = None
+    reasoning: bool = False
+    reasoning_options: list[dict] | None = None
+    structured_output: bool | None = None
+    tool_call: bool | None = None
+    attachment: bool | None = None
+    interleaved: dict | None = None
+    status: str | None = None
+
+
 def _catalog_provider_key(provider: str) -> str | None:
     """Map a Klea provider id to its models.dev catalog key.
 
@@ -273,6 +294,81 @@ def get_catalog_model_limits(provider: str, model_name: str) -> ModelLimits | No
         input=limit.get("input") if isinstance(limit.get("input"), int) else None,
         output=limit.get("output") if isinstance(limit.get("output"), int) else None,
     )
+
+
+def get_catalog_model_capabilities(
+    provider: str, model_name: str
+) -> ModelCapabilities | None:
+    """Return the capability flags for a provider + model, or ``None``.
+
+    Returns ``None`` when the provider has no catalog entry (local
+    ollama, custom endpoints), the model is missing from the catalog, or
+    the catalog could not be fetched.  Callers should treat ``None`` as
+    "no information available" and not gate behaviour on it.
+
+    Note that ``custom`` resolves to the ``openai`` catalog entry (as in
+    :meth:`LLMModel.build_config`), so a custom endpoint serving an
+    OpenAI catalog model id inherits that model's capabilities.
+
+    :param provider: Klea provider id (e.g. ``"huggingface"``).
+    :param model_name: Model identifier, e.g. ``"gpt-4o"`` or
+        ``"Qwen/Qwen3-Coder-30B-A3B-Instruct"``.
+    :returns: ``ModelCapabilities`` with whatever fields the catalog
+        defines for the model.
+    """
+    catalog_key = _catalog_provider_key(provider)
+    if catalog_key is None:
+        return None
+
+    try:
+        catalog = _catalog()
+    except Exception as e:  # noqa: BLE001
+        logger.warning("models.dev catalog unavailable: %s", e)
+        return None
+
+    provider_entry = catalog.get(catalog_key)
+    if not isinstance(provider_entry, dict):
+        return None
+    model_entry = provider_entry.get("models", {}).get(model_name)
+    if not isinstance(model_entry, dict):
+        return None
+
+    reasoning_options = model_entry.get("reasoning_options")
+    if not isinstance(reasoning_options, list):
+        reasoning_options = []
+    interleaved = model_entry.get("interleaved")
+    if not isinstance(interleaved, dict):
+        interleaved = None
+    status = model_entry.get("status")
+    if not isinstance(status, str):
+        status = None
+
+    capabilities = ModelCapabilities(
+        temperature=_catalog_flag(model_entry.get("temperature")),
+        reasoning=model_entry.get("reasoning") is True,
+        reasoning_options=reasoning_options,
+        structured_output=_catalog_flag(model_entry.get("structured_output")),
+        tool_call=_catalog_flag(model_entry.get("tool_call")),
+        attachment=_catalog_flag(model_entry.get("attachment")),
+        interleaved=interleaved,
+        status=status,
+    )
+    logger.debug(
+        "get_catalog_model_capabilities: %s/%s -> %s",
+        catalog_key,
+        model_name,
+        capabilities,
+    )
+    return capabilities
+
+
+def _catalog_flag(value: object) -> bool | None:
+    """Return *value* when it is a real catalog boolean, else ``None``.
+
+    The catalog sometimes carries capability flags as strings or other
+    types; those are treated as "no information" rather than guessed at.
+    """
+    return value if isinstance(value, bool) else None
 
 
 def list_catalog_providers() -> list[str]:

@@ -244,6 +244,27 @@ async def test_catalogue_cache_fetches_once(monkeypatch):
     assert calls["models"] == ["openai"]
 
 
+async def test_catalogue_cache_capabilities(monkeypatch):
+    """Capabilities are fetched once and cached, with an empty-dict default."""
+    calls: list[str] = []
+
+    async def _capabilities(server_url, user_id, provider):
+        calls.append(provider)
+        return {"gpt-4o": {"temperature": False, "reasoning": True}}
+
+    monkeypatch.setattr(model_config, "fetch_catalogue_capabilities", _capabilities)
+
+    cache = CatalogueCache("http://server", "u")
+    assert cache.capabilities_for("openai") == {}
+    assert calls == []
+    expected = {"gpt-4o": {"temperature": False, "reasoning": True}}
+    assert await cache.load_capabilities("openai") == expected
+    assert cache.capabilities_for("openai") == expected
+    assert await cache.load_capabilities("openai") == expected
+    assert calls == ["openai"]
+    assert cache.capabilities_for("anthropic") == {}
+
+
 async def test_save_roles_session_scope(monkeypatch):
     """Session-scope saves call the session override endpoint."""
     calls = []

@@ -326,9 +326,39 @@ enforcement point for each:
   the latest selection while an existing chat that has saved its own models
   keeps them.  The dialog and its post-save refresh are pinned to the chat
   they were opened for, so switching sessions while a fetch is in flight
-  cannot copy one chat's models into another (issue 223).
+   cannot copy one chat's models into another (issue 223).
+
+## Model dialog capabilities
+
+The `Ctrl+M` / `/model` dialog reads the selected provider's models.dev
+capabilities through `fetch_catalogue_capabilities` (`api/sse.py`) and uses
+them only to shape what it shows; it never gates on a capability it does not
+know.
+
+* **Capability note.** `capability_note` renders a short note in the role's
+  panel when the chosen model does not accept a custom temperature
+  (`temperature is False`). Any other value -- including a missing key, an
+  uncatalogued model or an unreachable provider -- yields no note, so the
+  widget stays hidden and the panel is unchanged for a model the catalogue
+  does not describe.
+* **Reasoning-effort selector.** `reasoning_effort_options` returns the values
+  of the model's `effort` reasoning option (`low`/`medium`/`high`, ...). The
+  per-role `Select` is shown only when that list is non-empty and offers
+  `(default)` plus those values; the chosen effort is written into the model
+  string as a trailing `#<effort>` (for example `openai:gpt-4o#high`), so it
+  survives a save and reload. Picking `(default)` emits the plain string
+  again, and an effort the model does not advertise falls back to the role's
+  saved variant and then to `(default)`, so a stale value is never sent.
+* **Unknown-capability fallback.** An uncatalogued provider or model, a `{}`
+  answer or a failed fetch leaves both widgets hidden and nothing raises, so
+  the dialog behaves exactly as it did before this feature.
+
+The capabilities are fetched once per provider on load and again when a
+role's provider changes, alongside the existing catalogue-model load; a
+locked role's selector is disabled like its other fields.
 
 ## Commands (ADR-0047)
+
 
 The TUI reuses `klea_utils/commands/common.py`: it validates `/`-input against
 the merge of its client commands and the server catalogue (`GET /commands`),

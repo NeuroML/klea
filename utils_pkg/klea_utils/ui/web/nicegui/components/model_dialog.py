@@ -43,11 +43,13 @@ from klea_utils.ui.model_config import (
     TONE_ERROR,
     CatalogueCache,
     build_model_string,
+    capability_note,
     clear_role,
     credential_display,
     live_credential,
     live_info,
     parse_model_origin,
+    reasoning_effort_options,
     required_credential_scopes,
     save_roles,
     use_for_all_targets,
@@ -137,6 +139,7 @@ class _ModelPicker:
         models_for: Callable[[str], list[str]],
         load_models: Callable[[str], Awaitable[list[str]]],
         on_change: Callable[[str], None],
+        catalogue: CatalogueCache | None = None,
     ) -> None:
         """Build the fields, prefilled from *model*.
 
@@ -145,6 +148,9 @@ class _ModelPicker:
         :param models_for: Returns the already loaded models for a provider.
         :param load_models: Loads (and caches) the models for a provider.
         :param on_change: Called with the joined model string on any edit.
+        :param catalogue: Catalogue cache, used for the model's capabilities
+            (the restriction note and the reasoning-effort choices);
+            ``None`` hides both.
         """
         model = (model or "").strip()
         origin = parse_model_origin(model)
@@ -156,6 +162,7 @@ class _ModelPicker:
         self._original_inference = origin.inference_provider
         self._load_models = load_models
         self._on_change = on_change
+        self._catalogue = catalogue
         self.provider = _autocomplete_select(
             "Provider",
             self._original_provider,
@@ -169,7 +176,7 @@ class _ModelPicker:
             "Model",
             self._original_model,
             models_for(self._original_provider),
-            lambda _: self._changed(),
+            self._model_changed,
             description="Pick one or type in any model",
         )
         self.backend = ui.select(
@@ -209,7 +216,22 @@ class _ModelPicker:
                 "Overrides the provider's default endpoint, e.g. a self hosted "
                 "OpenAI compatible server."
             )
+        self._capabilities: dict[str, Any] = {}
+        self._capability_label = ui.label("").classes("text-xs text-grey-5 italic")
+        self._effort_select = ui.select(
+            {"": "(default)"},
+            label="Reasoning effort",
+            value="",
+            on_change=lambda _: self._changed(),
+        ).classes("w-full")
+        with self._effort_select:
+            ui.tooltip(
+                "The reasoning effort sent to the model; '(default)' keeps the "
+                "provider's own setting."
+            )
         self._update_field_visibility()
+        self._capabilities = self._capabilities_for_current()
+        self._update_capability_widgets()
 
     @property
     def value(self) -> str:
@@ -220,6 +242,7 @@ class _ModelPicker:
             url=self.url.value or "",
             backend=self.backend.value or "endpoint",
             inference_provider=self.inference_provider.value or "",
+            variant=self._effort_select.value or "",
             original=self._origin,
         )
 
@@ -230,6 +253,7 @@ class _ModelPicker:
         self.backend.disable()
         self.inference_provider.disable()
         self.url.disable()
+        self._effort_select.disable()
 
     def _update_field_visibility(self) -> None:
         provider = (self.provider.value or "").strip().lower()
@@ -253,7 +277,47 @@ class _ModelPicker:
         models = await self._load_models(provider) if provider else []
         self.model.set_options(models, value=None)
         self._update_field_visibility()
+        await self._refresh_capabilities()
         self._changed()
+
+    async def _model_changed(self, _value: str = "") -> None:
+        """Refresh the capability widgets for the newly chosen model."""
+        logger.debug(f"model picker: model changed\n{_value = }")
+        await self._refresh_capabilities()
+        self._changed()
+
+    def _capabilities_for_current(self) -> dict[str, Any]:
+        """Return the cached capabilities for the current provider/model."""
+        if self._catalogue is None:
+            return {}
+        provider = (self.provider.value or "").strip()
+        model = (self.model.value or "").strip()
+        if not provider or not model:
+            return {}
+        return self._catalogue.capabilities_for(provider).get(model, {}) or {}
+
+    async def _refresh_capabilities(self) -> None:
+        """Fetch the current provider's capabilities and refresh the widgets."""
+        provider = (self.provider.value or "").strip()
+        logger.debug(f"model picker: refreshing capabilities\n{provider = }")
+        if self._catalogue is not None and provider:
+            await self._catalogue.load_capabilities(provider)
+        self._capabilities = self._capabilities_for_current()
+        logger.debug(f"model picker: {self._capabilities = }")
+        self._update_capability_widgets()
+
+    def _update_capability_widgets(self) -> None:
+        """Show the capability note and the advertised reasoning efforts."""
+        capabilities = self._capabilities or {}
+        note = capability_note(capabilities)
+        self._capability_label.set_text(note)
+        self._capability_label.set_visibility(bool(note))
+        efforts = reasoning_effort_options(capabilities)
+        options: dict[str, str] = {"": "(default)"}
+        options.update({effort: effort for effort in efforts})
+        self._effort_select.set_options(options, value=self._effort_select.value or "")
+        self._effort_select.set_visibility(bool(efforts))
+        logger.debug(f"model picker: reasoning efforts\n{efforts = }")
 
     def _changed(self) -> None:
         self._on_change(self.value)
@@ -554,12 +618,16 @@ def attach_model_info(ctx: PageContext) -> None:
         async def _load_models(provider: str) -> list[str]:
             return await catalogue.load_models(provider)
 
+        async def _load_capabilities(provider: str) -> dict[str, dict[str, Any]]:
+            return await catalogue.load_capabilities(provider)
+
         # Preload the providers already in use so the model fields open
         # with their suggestions.
         for model_name in role_values.values():
             role_provider = parse_model_origin((model_name or "").strip()).provider
             if role_provider:
                 await _load_models(role_provider)
+                await _load_capabilities(role_provider)
         logger.debug(f"model config dialog: {len(providers)} catalogue provider(s)")
 
         # Enter an explicit slot: this may run in a background task (the
@@ -727,6 +795,7 @@ def attach_model_info(ctx: PageContext) -> None:
                                 lambda p: catalogue.models_for(p),
                                 _load_models,
                                 lambda value, r=role: _on_model_change(r, value),
+                                catalogue,
                             )
                             role_inputs[role] = model_picker
                             if not modifiable:
