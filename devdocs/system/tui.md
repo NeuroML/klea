@@ -121,8 +121,19 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   other section heading stays a single ellipsised line.  The heading is pinned
   to the pane width with `width: 1fr`, so the wrap rules break the goal across
   extra lines and the whole goal stays visible; this was measured at 120 and 80
-  columns.  Textual CSS has no `white-space` property, so it must not be
-  reintroduced (attempting it raises `StylesheetParseError`).
+  columns.  The rule also sets `text-overflow: fold`, so a goal containing one
+  long unbreakable token (a path, a DOI or a URL) folds onto the following
+  lines instead of being clipped: an unbroken token of 200 characters renders
+  in full, all 200 of them.  A `plan` heading stored or hydrated before the
+  goal was put on its own line -- a resumed `klea tui --continue` session, for
+  instance -- still renders the metrics and then `Goal:`, because the heading
+  is normalised at the status panel's render boundary
+  (`_normalise_plan_heading` in
+  `utils_pkg/klea_utils/ui/tui/components/status_panel.py`, applied in both
+  `_section_widget` and `_update_section`) and again in the stream reducer
+  (`utils_pkg/klea_utils/ui/stream_events.py`).  Textual CSS has no
+  `white-space` property, so it must not be reintroduced (attempting it raises
+  `StylesheetParseError`).  `docs/components/tui.rst` needed no edit for this.
 
 The panes update in place rather than re-rendering wholesale.  The status
 panel reconciles its sections by key and stamps a content signature on each

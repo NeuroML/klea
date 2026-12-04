@@ -680,6 +680,373 @@ def test_inspector_entry_drops_blacklisted_details(monkeypatch) -> None:
 class TestStatusPanelStylesheet:
     """The status panel's CSS is valid and its heading renders on two lines."""
 
+    async def test_refreshed_heading_keeps_the_goal_on_its_own_line(self) -> None:
+        """The live plan heading keeps the goal on its own line after a refresh.
+
+        The heading comes from the real emitter
+        (:meth:`klea_agent.schemas.PlanSchema.status_heading`), the panel is the
+        real :class:`StatusPanel` mounted under the real app stylesheet
+        (``KleaTuiApp.CSS``), and the same ``plan`` section is fed twice: the
+        Planner mounts it and the Evaluator updates it in place on every tool
+        round.  It covers the in-place refresh path only; the reported bug (a
+        heading stored before the emitter put the goal on its own line) is
+        reproduced by
+        :meth:`test_replayed_one_line_plan_heading_puts_the_goal_on_its_own_line`.
+        """
+        from klea_agent.schemas import PlanSchema, StepSchema
+        from klea_utils.ui.tui.app import KleaTuiApp
+        from klea_utils.ui.tui.components.status_panel import StatusPanel
+        from textual.app import App
+
+        steps = [
+            StepSchema.model_construct(
+                step_number=1, kind="tool", status="done", summary="first"
+            ),
+            StepSchema.model_construct(
+                step_number=2, kind="tool", status="running", summary="second"
+            ),
+        ]
+        plan = PlanSchema.model_construct(step_list=steps, status="running")
+        goal = (
+            "Validate that the live plan status heading renders the entire "
+            "goal on its own line inside the status pane at 120 and 80 "
+            "columns, even when the goal is long enough that the heading "
+            "must wrap across several rows of the terminal window."
+        )
+        heading = plan.status_heading(goal=goal)
+        assert "\nGoal: " in heading, "emitter must keep the goal on its own line"
+
+        def assert_goal_keeps_its_own_line(rows: list[str], where: str) -> None:
+            """Fail when the metrics and the goal share a rendered line."""
+            clean = [row.replace("\xa0", " ") for row in rows]
+            metrics = [i for i, row in enumerate(clean) if "Plan (" in row]
+            goal_rows = [i for i, row in enumerate(clean) if "Goal:" in row]
+            assert metrics, f"{where}: no metrics line rendered: {clean!r}"
+            assert goal_rows, f"{where}: no Goal: line rendered: {clean!r}"
+            assert min(goal_rows) > min(metrics), (
+                f"{where}: Goal: must start on a later line than the metrics: {clean!r}"
+            )
+            assert not any(
+                "Plan (" in clean[i] and "Goal:" in clean[i] for i in goal_rows
+            ), f"{where}: the goal wrapped back onto the metrics line: {clean!r}"
+            rendered = "".join("".join(clean).split())
+            assert "".join(f"Goal: {goal}".split()) in rendered, (
+                f"{where}: the full goal must render untruncated: {clean!r}"
+            )
+
+        def plan_state(summary: str) -> dict[str, Any]:
+            """Build the chat state carrying the live ``plan`` section."""
+            return {
+                "state_sections": {
+                    "plan": {
+                        "heading": heading,
+                        "display": "step one\nstep two",
+                        "summary": summary,
+                        "details": {},
+                        "preformatted": True,
+                    }
+                },
+                "model_info": {},
+                "token_usage": {},
+            }
+
+        def rendered_heading_rows(app: App, panel: StatusPanel) -> list[str]:
+            """Return the plan section's rendered title rows."""
+            titles = [
+                widget
+                for widget in app.query("*")
+                if type(widget).__name__ == "CollapsibleTitle"
+            ]
+            assert titles, "the plan section's CollapsibleTitle should be mounted"
+            title = titles[0]
+            return [title.render_line(row).text for row in range(title.size.height)]
+
+        class _Harness(App):
+            CSS = KleaTuiApp.CSS
+
+            def compose(self):
+                yield StatusPanel(ctx=None, id="status")
+
+        app = _Harness()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            panel = app.query_one(StatusPanel)
+
+            await panel.set_state(plan_state("2 step(s); status=running"))
+            panel.refresh(layout=True)
+            await pilot.pause()
+            await pilot.pause()
+
+            rows = rendered_heading_rows(app, panel)
+            assert len(rows) >= 2, f"expected a two-line heading, got {rows!r}"
+            assert_goal_keeps_its_own_line(rows, "first mount")
+
+            # The Planner -> Evaluator path refreshes the same section in place.
+            await panel.set_state(plan_state("2 step(s); status=done"))
+            panel.refresh(layout=True)
+            await pilot.pause()
+            await pilot.pause()
+
+            rows = rendered_heading_rows(app, panel)
+            assert len(rows) >= 2, f"expected a two-line heading, got {rows!r}"
+            assert_goal_keeps_its_own_line(rows, "refresh")
+
+    async def test_replayed_one_line_plan_heading_puts_the_goal_on_its_own_line(
+        self,
+    ) -> None:
+        """A replayed one-line plan heading renders the goal on its own row.
+
+        ``klea tui --continue`` rebuilds the ``plan`` section from the persisted
+        ``state`` events, which
+        :func:`klea_utils.ui.stream_events.replay_chat_events` reduces through
+        :func:`klea_utils.ui.stream_events.apply_stream_event`, so the panel
+        renders whatever heading was stored.  A session persisted before the
+        emitter put the goal on its own line stored the metrics and the goal on
+        one line; the reducer normalises it, and this is the test that
+        reproduces the reported bug: the metrics row never carries the goal and
+        the goal starts, in full, on a later row.
+        """
+        from klea_agent.schemas import PlanSchema, StepSchema
+        from klea_utils.ui.state import ensure_chat
+        from klea_utils.ui.stream_events import apply_stream_event
+        from klea_utils.ui.tui.app import KleaTuiApp
+        from klea_utils.ui.tui.components.status_panel import StatusPanel
+        from textual.app import App
+
+        steps = [
+            StepSchema.model_construct(
+                step_number=1, kind="tool", status="done", summary="first"
+            ),
+            StepSchema.model_construct(
+                step_number=2, kind="tool", status="running", summary="second"
+            ),
+        ]
+        plan = PlanSchema.model_construct(step_list=steps, status="running")
+        goal = (
+            "Validate that the live plan status heading renders the entire "
+            "goal on its own line inside the status pane at 120 and 80 "
+            "columns, even when the goal is long enough that the heading "
+            "must wrap across several rows of the terminal window."
+        )
+        # The real emitter's two-line heading, collapsed the way the legacy
+        # emitter stored it: the goal then sat on the metrics line.
+        stored_heading = plan.status_heading(goal=goal).replace("\nGoal: ", " Goal: ")
+        assert "\n" not in stored_heading
+        assert "Goal: " in stored_heading
+
+        chat = ensure_chat("regression-user", "regression-chat")
+        chat.setdefault("model_info", {})
+        action = apply_stream_event(
+            chat,
+            {
+                "type": "state",
+                "node": "Planner",
+                "data": {
+                    "key": "plan",
+                    "heading": stored_heading,
+                    "display": "step one\nstep two",
+                    "summary": "2 step(s); status=running",
+                    "details": {},
+                    "preformatted": True,
+                },
+            },
+        )
+        assert action == "state"
+
+        def assert_goal_starts_on_its_own_row(rows: list[str], where: str) -> None:
+            """Fail when the metrics and the goal share a rendered row."""
+            clean = [row.replace("\xa0", " ") for row in rows]
+            assert any("Plan (" in row for row in clean), (
+                f"{where}: no metrics row rendered: {clean!r}"
+            )
+            assert not any("Plan (" in row and "Goal:" in row for row in clean), (
+                f"{where}: the goal must start on its own row, not on the "
+                f"metrics row: {clean!r}"
+            )
+            assert any("Goal:" in row for row in clean), (
+                f"{where}: no Goal: row rendered: {clean!r}"
+            )
+            rendered = "".join("".join(clean).split())
+            assert "".join(f"Goal: {goal}".split()) in rendered, (
+                f"{where}: the full goal must render untruncated: {clean!r}"
+            )
+
+        def heading_rows(app: App) -> list[str]:
+            """Return the plan section's rendered title rows."""
+            titles = [
+                widget
+                for widget in app.query("*")
+                if type(widget).__name__ == "CollapsibleTitle"
+            ]
+            assert titles, "the plan section's CollapsibleTitle should be mounted"
+            title = titles[0]
+            return [title.render_line(row).text for row in range(title.size.height)]
+
+        class _Harness(App):
+            CSS = KleaTuiApp.CSS
+
+            def compose(self):
+                yield StatusPanel(ctx=None, id="status")
+
+        app = _Harness()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            panel = app.query_one(StatusPanel)
+            await panel.set_state(chat)
+            panel.refresh(layout=True)
+            await pilot.pause()
+            await pilot.pause()
+            rows = heading_rows(app)
+
+        assert_goal_starts_on_its_own_row(rows, "replayed one-line heading")
+
+    def test_live_emitter_keeps_the_goal_on_its_own_line_untruncated(self) -> None:
+        """The live plan emitter puts the full goal on a second line.
+
+        The heading comes from the real emitter
+        (:meth:`klea_agent.schemas.PlanSchema.status_heading`), the same call the
+        Planner, the Evaluator and the tool caller make.  This pins, as a
+        regression guard, the two-line, untruncated contract the panel renders.
+        It is not a reproduction of the reported bug: the live emitter already
+        produced this heading before the fix
+        (``ToolsCallerNode._get_running_steps_state`` passes
+        ``plan.status_heading(goal=...)`` at ``tools_caller.py:863``, while
+        ``_plan_goal_line`` at :857 feeds only the body ``display``), so both
+        assertions pass on the pre-fix code.  The bug reproduces at the panel
+        boundary instead, where
+        :meth:`test_stored_one_line_plan_heading_renders_the_goal_on_its_own_row`
+        asserts that no rendered row carries both the metrics and ``Goal:``; that
+        assertion fails on the pre-fix panel, which passed
+        ``section["heading"]`` through verbatim in ``_section_widget`` /
+        ``_update_section``.
+        Here the first assertion (``"\\nGoal: " in heading``) checks that a newline precedes the marker, and the second (the whole goal is
+        present verbatim) that the goal is not clipped.
+        """
+        from klea_agent.schemas import PlanSchema, StepSchema
+
+        steps = [
+            StepSchema.model_construct(
+                step_number=1, kind="tool", status="done", summary="first"
+            ),
+            StepSchema.model_construct(
+                step_number=2, kind="tool", status="running", summary="second"
+            ),
+        ]
+        plan = PlanSchema.model_construct(step_list=steps, status="running")
+        goal = (
+            "Validate that the live plan status heading renders the entire "
+            "goal on its own line inside the status pane at 120 and 80 "
+            "columns, even when the goal is long enough that the heading "
+            "must wrap across several rows of the terminal window."
+        )
+        heading = plan.status_heading(goal=goal)
+
+        assert "\nGoal: " in heading, (
+            f"the goal must start on its own line: {heading!r}"
+        )
+        flattened = "".join(heading.split())
+        assert "".join(f"Goal: {goal}".split()) in flattened, (
+            f"the full goal must be present untruncated: {heading!r}"
+        )
+
+    async def test_stored_one_line_plan_heading_renders_the_goal_on_its_own_row(
+        self,
+    ) -> None:
+        """A directly hydrated one-line plan heading renders the goal on its own row.
+
+        The heading is derived from the real emitter
+        (:meth:`klea_agent.schemas.PlanSchema.status_heading`) and collapsed the
+        way the pre-fix emitter stored it, so the metrics and the goal share one
+        line.  It goes straight to :meth:`StatusPanel.set_state` -- bypassing
+        :func:`klea_utils.ui.stream_events.apply_stream_event`, so that reducer's
+        normalisation cannot mask the panel's own behaviour -- with the panel
+        mounted under the real app stylesheet (``KleaTuiApp.CSS``).
+
+        The first assertion (no rendered row carries both ``Plan (`` and
+        ``Goal:``) fails against the pre-fix panel: step 2 showed it took
+        ``section["heading"]`` verbatim (``heading = section.get("heading", "")
+        or key``) and rendered it as the collapsible title, so a one-line heading
+        put the goal on the metrics row; the render-boundary
+        ``_normalise_plan_heading`` call added to ``_section_widget`` /
+        ``_update_section`` makes it pass.  The remaining assertions (the goal
+        starts on a later row and renders in full after whitespace
+        normalisation, with the non-breaking spaces Textual emits folded to plain
+        spaces) guard against a fix that splits the lines but clips the goal.
+        """
+        from klea_agent.schemas import PlanSchema, StepSchema
+        from klea_utils.ui.tui.app import KleaTuiApp
+        from klea_utils.ui.tui.components.status_panel import StatusPanel
+        from textual.app import App
+
+        steps = [
+            StepSchema.model_construct(
+                step_number=1, kind="tool", status="done", summary="first"
+            ),
+            StepSchema.model_construct(
+                step_number=2, kind="tool", status="running", summary="second"
+            ),
+        ]
+        plan = PlanSchema.model_construct(step_list=steps, status="running")
+        goal = (
+            "Validate that the live plan status heading renders the entire "
+            "goal on its own line inside the status pane at 120 and 80 "
+            "columns, even when the goal is long enough that the heading "
+            "must wrap across several rows of the terminal window."
+        )
+        stored_heading = plan.status_heading(goal=goal).replace("\nGoal: ", " Goal: ")
+        assert "\n" not in stored_heading
+        assert "Goal: " in stored_heading
+
+        state = {
+            "state_sections": {
+                "plan": {
+                    "heading": stored_heading,
+                    "display": "step one\nstep two",
+                    "summary": "2 step(s); status=running",
+                    "details": {},
+                    "preformatted": True,
+                }
+            },
+            "model_info": {},
+            "token_usage": {},
+        }
+
+        class _Harness(App):
+            CSS = KleaTuiApp.CSS
+
+            def compose(self):
+                yield StatusPanel(ctx=None, id="status")
+
+        app = _Harness()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            panel = app.query_one(StatusPanel)
+            await panel.set_state(state)
+            panel.refresh(layout=True)
+            await pilot.pause()
+            await pilot.pause()
+            titles = [
+                widget
+                for widget in app.query("*")
+                if type(widget).__name__ == "CollapsibleTitle"
+            ]
+            assert titles, "the plan section's CollapsibleTitle should be mounted"
+            title = titles[0]
+            rows = [title.render_line(row).text for row in range(title.size.height)]
+
+        clean = [row.replace("\xa0", " ") for row in rows]
+        assert any("Plan (" in row for row in clean), (
+            f"no metrics row rendered: {clean!r}"
+        )
+        assert not any("Plan (" in row and "Goal:" in row for row in clean), (
+            f"the goal must start on its own row, not on the metrics row: {clean!r}"
+        )
+        assert any("Goal:" in row for row in clean), f"no Goal: row rendered: {clean!r}"
+        rendered = "".join("".join(clean).split())
+        assert "".join(f"Goal: {goal}".split()) in rendered, (
+            f"the full goal must render untruncated: {clean!r}"
+        )
+
     async def test_mounted_status_panel_parses_its_default_css(self) -> None:
         """Mounting the real StatusPanel parses DEFAULT_CSS without error."""
         from klea_utils.ui.tui.components.status_panel import StatusPanel

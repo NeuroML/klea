@@ -147,8 +147,14 @@ def apply_stream_event(chat: ChatData, event: dict[str, Any]) -> str | None:
         # so nodes can share one section (e.g. a live plan updated by the
         # Planner and the Evaluator) instead of each owning a duplicate.
         section_key = data.get("key") or node
+        heading = str(data.get("heading", ""))
+        if section_key == "plan":
+            # The panel renders the heading verbatim as the collapsible title,
+            # so a heading stored before the goal was put on its own line is
+            # normalised here on replay (``klea tui --continue``).
+            heading = _normalise_plan_heading(heading)
         section = {
-            "heading": data.get("heading", ""),
+            "heading": heading,
             "display": data.get("display", ""),
             "summary": data.get("summary", ""),
             "details": data.get("details", {}),
@@ -228,6 +234,28 @@ def apply_stream_event(chat: ChatData, event: dict[str, Any]) -> str | None:
         return "error"
 
     return None
+
+
+def _normalise_plan_heading(heading: str) -> str:
+    """Return a plan heading with the goal on its own line.
+
+    The live emitter (:meth:`klea_agent.schemas.PlanSchema.status_heading`)
+    already builds ``Plan (x/y z%)\\nGoal: ...``, but a section stored before
+    that change carries the metrics and the goal on one line.  Stored ``state``
+    events are replayed on load (``klea tui --continue``) and the status panel
+    renders ``heading`` verbatim as the collapsible title, so the two-line
+    contract is restored here: a heading whose ``Goal: `` marker has no
+    preceding newline gains one, while an already two-line heading is returned
+    unchanged.
+
+    :param heading: The stored heading of the ``plan`` section.
+    :returns: The heading with ``Goal: `` on its own line.
+    """
+    marker = "Goal: "
+    index = heading.find(marker)
+    if index <= 0 or heading[index - 1] == "\n":
+        return heading
+    return f"{heading[:index].rstrip()}\n{heading[index:]}"
 
 
 def replay_chat_events(chat: ChatData, events: Iterable[dict[str, Any]]) -> None:
