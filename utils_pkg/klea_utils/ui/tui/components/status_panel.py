@@ -152,8 +152,13 @@ def _usage_widgets(
     for model, _ in rows:
         parsed = parse_model_name(model)
         provider = parsed.provider or model
+        # The variant (``#<effort>`` and friends) is part of the label: a base
+        # model and one of its variants share a provider and short name, so
+        # dropping it would slug both rows to the same id below.
+        short = parsed.model_name or model
+        label = f"{short}#{parsed.variant}" if parsed.variant else short
         grouped.setdefault(provider, []).append(
-            (parsed.model_name or model, format_token_usage_lines(raw_by_model[model]))
+            (label, format_token_usage_lines(raw_by_model[model]))
         )
     widgets: list[SelectableStatic] = []
     for provider, entries in grouped.items():

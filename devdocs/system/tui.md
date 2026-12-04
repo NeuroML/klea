@@ -77,7 +77,11 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   event's `by_model` mapping, both accumulated into `token_usage_by_model` as
   the events arrive, so a live turn fills them without a reload; when there is
   no breakdown the group shows only
-  the plain total line.  Whether the group was left expanded persists as the
+  the plain total line.  A model string carrying a `#<variant>` suffix (for
+  example `openai:gpt-4o#high`) keeps the full string as its ledger key, so the
+  usage keys and the API `usage_by_model` projection are unchanged; only the
+  row label appends the `#<variant>`, which slugs the widget id to a
+  `-<variant>` suffix so two variants of one model stay distinct.  Whether the group was left expanded persists as the
   `status_usage_expanded` key, alongside `status_models_expanded`.  The models
   group and the usage group follow one another as a single border-free block:
   no separator widget is mounted between them, neither group leaves a blank

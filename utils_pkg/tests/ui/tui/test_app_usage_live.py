@@ -49,6 +49,41 @@ def _assert_no_per_model_hydration(fake_backend) -> None:
     assert "usage" not in body
 
 
+async def test_status_panel_usage_rows_distinguish_variant_models(
+    fake_backend, make_app
+):
+    """A base model and its ``#variant`` get distinct usage row ids.
+
+    Both ledger keys share a provider and a short model name, so the panel
+    must keep their widget ids unique: before the fix the variant was dropped
+    from the row label, both rows slugged to the same id and ``mount_all``
+    raised a duplicate-id ``MountError``.
+    """
+    _assert_no_per_model_hydration(fake_backend)
+    by_model = {
+        "opencode-go:gpt-5-6-luna": dict(_TOTALS),
+        "opencode-go:gpt-5-6-luna#high": dict(_TOTALS),
+    }
+    app = make_app()
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        chat = ensure_chat("u", "c-variant")
+        assert apply_stream_event(chat, _usage_event(by_model=by_model)) == "usage"
+        assert chat["token_usage_by_model"] == by_model
+
+        # Mounting the fixed block must not raise a duplicate-id MountError.
+        await app.screen.refresh_status(chat)
+        await pilot.pause()
+
+        provider_row = "#status-section-usage-provider-opencode-go"
+        assert len(app.screen.query(provider_row)) == 1, provider_row
+        # The base model keeps its id; the variant gains a ``-high`` suffix.
+        for suffix in ("", "-in", "-out"):
+            for slug in ("gpt-5-6-luna", "gpt-5-6-luna-high"):
+                selector = f"#status-section-usage{suffix}-opencode-go-{slug}"
+                assert len(app.screen.query(selector)) == 1, selector
+
+
 async def test_status_panel_renders_live_per_model_usage(fake_backend, make_app):
     """A live usage event alone renders the per-model collapsible."""
     from klea_utils.ui.tui.components.status_panel import _section_id
