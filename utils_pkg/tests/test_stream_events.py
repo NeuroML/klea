@@ -19,6 +19,7 @@ from typing import cast
 import httpx
 import pytest
 from klea_utils.api.sse import (
+    fetch_catalogue_capabilities,
     fetch_catalogue_models,
     fetch_catalogue_models_sync,
     fetch_catalogue_providers,
@@ -593,7 +594,25 @@ def catalogue_transport(monkeypatch):
         provider = request.url.params.get("provider")
         if provider:
             return httpx.Response(
-                200, json={"provider": provider, "models": ["gpt-4o"]}
+                200,
+                json={
+                    "provider": provider,
+                    "models": ["gpt-4o"],
+                    "capabilities": {
+                        "gpt-4o": {
+                            "temperature": False,
+                            "reasoning": True,
+                            "reasoning_options": [
+                                {"type": "effort", "values": ["low", "high"]}
+                            ],
+                            "structured_output": True,
+                            "tool_call": True,
+                            "attachment": True,
+                            "interleaved": None,
+                            "status": "stable",
+                        }
+                    },
+                },
             )
         return httpx.Response(200, json={"providers": ["custom", "ollama"]})
 
@@ -631,6 +650,25 @@ class TestCatalogueFetch:
         assert fetch_catalogue_models_sync("http://backend", "u1", "openai") == [
             "gpt-4o"
         ]
+
+    async def test_capabilities_for_provider(self, catalogue_transport):
+        """The helper returns the served per-model capabilities mapping."""
+        capabilities = await fetch_catalogue_capabilities(
+            "http://backend", "u1", "openai"
+        )
+        assert capabilities["gpt-4o"]["temperature"] is False
+        assert capabilities["gpt-4o"]["reasoning"] is True
+        assert capabilities["gpt-4o"]["reasoning_options"] == [
+            {"type": "effort", "values": ["low", "high"]}
+        ]
+        assert catalogue_transport["requests"][0].url.params["provider"] == "openai"
+
+    async def test_capabilities_error_returns_empty(self, catalogue_transport):
+        """A failed call gives an empty mapping, so callers stay unconstrained."""
+        catalogue_transport["status"] = 500
+        assert (
+            await fetch_catalogue_capabilities("http://backend", "u1", "openai") == {}
+        )
 
     async def test_error_returns_empty(self, catalogue_transport):
         """A failed call gives an empty list, so the fields stay free text."""

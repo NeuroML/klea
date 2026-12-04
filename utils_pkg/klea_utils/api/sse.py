@@ -392,6 +392,35 @@ def fetch_catalogue_models_sync(
     return models
 
 
+async def fetch_catalogue_capabilities(
+    server_url: str, user_id: str, provider: str
+) -> dict[str, dict[str, Any]]:
+    """Fetch the per-model capabilities offered for one provider.
+
+    Calls ``GET /chat/{user_id}/models/catalogue?provider=...`` and returns
+    the response's ``capabilities`` mapping, keyed by model id.  Models the
+    catalogue does not know about are absent from it.  Returns an empty dict
+    on any error, so callers fall back to unconstrained parameters.
+
+    :param server_url: Base URL of the backend API server.
+    :param user_id: Opaque persistent user identifier.
+    :param provider: Klea provider id, e.g. ``"openai"``.
+    :returns: ``{model_id: capabilities}``, or ``{}`` on failure.
+    """
+    url = _catalogue_url(server_url, user_id, provider)
+    data = await _fetch_json(url, timeout=CATALOGUE_FETCH_TIMEOUT_SECONDS)
+    if not isinstance(data, dict):
+        return {}
+    capabilities = data.get("capabilities")
+    logger.debug(
+        "Catalogue capabilities for %s (%s): %d",
+        user_id,
+        provider,
+        len(capabilities) if isinstance(capabilities, dict) else 0,
+    )
+    return capabilities if isinstance(capabilities, dict) else {}
+
+
 def format_model_info(info: dict[str, dict[str, str]]) -> str:
     """Build a compact one-line model summary from active models config.
 

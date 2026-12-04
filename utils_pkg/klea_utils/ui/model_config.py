@@ -23,7 +23,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from klea_utils.api.sse import fetch_catalogue_models, fetch_catalogue_providers
+from klea_utils.api.sse import (
+    fetch_catalogue_capabilities,
+    fetch_catalogue_models,
+    fetch_catalogue_providers,
+)
 from klea_utils.llm import (
     HUGGINGFACE_DEFAULT_INFERENCE_PROVIDER,
     HUGGINGFACE_LOCAL_SUFFIX,
@@ -378,6 +382,7 @@ class CatalogueCache:
         self._user_id = user_id
         self._providers: list[str] | None = None
         self._models: dict[str, list[str]] = {}
+        self._capabilities: dict[str, dict[str, dict[str, Any]]] = {}
 
     async def providers(self) -> list[str]:
         """Return the catalogue providers, fetching once.
@@ -409,6 +414,27 @@ class CatalogueCache:
                 self._server_url, self._user_id, provider
             )
         return self._models[provider]
+
+    async def load_capabilities(self, provider: str) -> dict[str, dict[str, Any]]:
+        """Return *provider*'s per-model capabilities, fetching on first use.
+
+        :param provider: Klea provider id.
+        :returns: ``{model_id: capabilities}``; ``{}`` when the fetch failed or
+            no model resolved.
+        """
+        if provider not in self._capabilities:
+            self._capabilities[provider] = await fetch_catalogue_capabilities(
+                self._server_url, self._user_id, provider
+            )
+        return self._capabilities[provider]
+
+    def capabilities_for(self, provider: str) -> dict[str, dict[str, Any]]:
+        """Return the already-loaded capabilities for *provider* (no fetch).
+
+        :param provider: Klea provider id.
+        :returns: The cached ``{model_id: capabilities}``, or ``{}``.
+        """
+        return self._capabilities.get(provider, {})
 
 
 @dataclass(frozen=True)

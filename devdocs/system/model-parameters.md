@@ -283,3 +283,19 @@ present on the provider branch.
 The lookup runs in a worker thread next to the existing `list_catalog_models`
 call, so a first call that has to download the models.dev catalog does not
 block the event loop.
+
+Frontend access goes through two client helpers:
+
+- `fetch_catalogue_capabilities(server_url, user_id, provider)` in
+  `utils_pkg/klea_utils/api/sse.py` calls the provider branch and returns its
+  `capabilities` mapping, or `{}` on a non-200 response, invalid JSON or a
+  non-mapping body.  It is async only; no synchronous counterpart exists
+  because no synchronous consumer reads capabilities.
+- `CatalogueCache.load_capabilities(provider)` in
+  `utils_pkg/klea_utils/ui/model_config.py` fetches a provider's capabilities
+  once and caches them for the life of the instance, while
+  `CatalogueCache.capabilities_for(provider)` reads that cache without
+  fetching and returns `{}` for a provider that has not been loaded.
+
+Both empty-dict fallbacks keep an uncatalogued or unreachable provider
+unconstrained instead of raising.
