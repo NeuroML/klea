@@ -60,6 +60,7 @@ variable and never need paired light/dark rules.
 | `--klea-muted` | `#757575` | `#cfcfcf` | labels and secondary text |
 | `--klea-hint` | `#9e9e9e` | `#bdbdbd` | faintest text (Quasar `text-grey-5`) |
 | `--klea-surface` | `#e0e0e0` | `#161616` | bar surfaces (footer); Quasar sets no footer background |
+| `--klea-pane-surface` | `#ffffff` | `#1d1d1d` | opaque sticky status-pane header surface (matches the `--q-dark` drawer grey in dark mode) |
 | `--klea-bubble-user` | `#e8f0fe` | `#1e2a3a` | user transcript block surface |
 | `--klea-bubble-tool` | `#f0f0f0` | `#262626` | tool transcript block surface |
 | `--klea-bubble-system` | `#eef1f6` | `#23272e` | system transcript block surface (a client command's output) |
@@ -185,8 +186,25 @@ themes:
 - `.status-pane` -- the status/panels drawer surface (`status_pane.py`): the
   drawer follows the built-in `--q-dark` panel grey, replacing the `bg-white`
   utility pair whose unlayered declaration beat its `dark:` variant; the rule
-  is a colour rule in `@layer overrides`.  The pane's sticky header carries no
-  background of its own, so it reads straight over the drawer surface.
+  is a colour rule in `@layer overrides`.  The pane's sticky header paints an
+  opaque `--klea-pane-surface` background, so scrolled state sections no longer
+  show through it.
+- `.status-pane-header` -- the sticky header of the status/panels drawer
+  (`status_pane.py`): it paints the opaque `--klea-pane-surface` token so the
+  scrolling sections beneath it stay hidden while the pane scrolls.  This is a
+  colour rule, so it lives in `@layer overrides`.
+- `.models-group` / `.usage-group` -- the flush-left header rows of the model
+  settings and usage sections (`status_pane.py`): a shared unlayered layout
+  rule (`.q-item { padding: 0 !important; min-height: 0 !important; }`) makes
+  the usage header flush left with labels like `mode:` and puts its chevron at
+  the same right edge as the chat-name / Models chevron.
+- `.models-list` -- the bulleted list shared by `.models-group` and
+  `.usage-group` (`status_pane.py`): one unlayered layout rule sets
+  `padding-inline-start: 1rem` so both lists indent their markers identically.
+- `.usage-group .models-sublist` -- the nested list inside the usage section
+  (`status_pane.py`): it drops the marker and adds no extra padding, so the
+  nested labels keep their own `pl-4` / `pl-8` indentation instead of being
+  indented twice.  A plain (unlayered) layout rule.
 - `.chat-bubble--user` / `.chat-bubble--agent` / `.chat-bubble--tool` /
   `.chat-bubble--system` -- the full-width transcript block surfaces
   (`chat_bubble.py`): user tinted, agent transparent, tool neutral, system (a

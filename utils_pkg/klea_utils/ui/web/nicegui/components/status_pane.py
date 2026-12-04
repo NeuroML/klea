@@ -92,7 +92,9 @@ def attach_status_pane(ctx: PageContext) -> None:
             )
 
             # Sticky header: stays visible while the state sections scroll.
-            with ui.column().classes("w-full gap-0 p-2 sticky top-0 z-20"):
+            with ui.column().classes(
+                "w-full gap-0 p-2 sticky top-0 z-20 status-pane-header"
+            ):
                 # App-defined context slots (e.g. operating-mode and
                 # tool-access selectors, ADR-0030/ADR-0037).
                 for render in ctx.status_extras:
@@ -239,7 +241,7 @@ def attach_status_pane(ctx: PageContext) -> None:
                                 for provider, entries in grouped.items():
                                     with ui.element("li"):
                                         ui.label(provider).classes("text-xs")
-                                        with ui.element("ul"):
+                                        with ui.element("ul").classes("models-sublist"):
                                             for model, (in_line, out_line) in entries:
                                                 with ui.element("li"):
                                                     ui.label(model).classes(

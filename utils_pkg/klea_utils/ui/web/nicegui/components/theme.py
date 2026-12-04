@@ -132,6 +132,9 @@ def _add_css_overrides() -> None:
         "    --klea-muted: #757575;\n"
         "    --klea-hint: #9e9e9e;\n"
         "    --klea-surface: #e0e0e0;\n"
+        # Opaque surface for the sticky status-pane header: it must paint over
+        # the scrolling content beneath it instead of letting it show through.
+        "    --klea-pane-surface: #ffffff;\n"
         # Role colours are derived from Quasar's brand tokens rather than
         # hard-coded, so one declaration covers both themes: the user block is
         # a translucent primary tint (it composites over whatever surface it
@@ -156,6 +159,9 @@ def _add_css_overrides() -> None:
         # Footer stays a distinct, slightly darker bar (mirrors light mode,
         # where the footer is darker than the page).
         "    --klea-surface: #161616;\n"
+        # Match the drawer's ``--q-dark`` panel grey so the sticky header is
+        # opaque and blends with the pane surface.
+        "    --klea-pane-surface: #1d1d1d;\n"
         # The derived role colours need no dark counterparts: the translucent
         # primary tint adapts to the dark surface and attention/notice is the
         # same warning token in both themes.
@@ -225,6 +231,10 @@ def _add_css_overrides() -> None:
         # whole pane follows the active theme with no literal colour
         # introduced; the sticky header stays transparent over that surface.
         "  body.body--dark .status-pane { background: var(--q-dark) !important; }\n"
+        # The sticky header must paint an opaque surface over the scrolling
+        # content beneath it; no ``!important`` is needed because nothing else
+        # sets a background on this div.
+        "  .status-pane-header { background: var(--klea-pane-surface); }\n"
         "}"
     )
     ui.add_css(
@@ -355,15 +365,27 @@ def _add_css_overrides() -> None:
     # The Models group's collapsible header is the scope row (chat name +
     # settings).  Quasar's ``q-item`` pads the header, which would indent the
     # title past the controls above it (e.g. the project root), so flush it
-    # left.  The list uses bullets (matching the TUI) with no extra indent.
+    # left.  The usage group's header (the token total line) is the same kind
+    # of ``q-item`` and must start at the same left edge as the other metadata
+    # labels, so it gets the same flush treatment.  The list uses bullets
+    # (matching the TUI) with no extra indent.
     ui.add_css(
-        ".models-group .q-item { padding: 0 !important; min-height: 0 !important; }"
+        ".models-group .q-item, .usage-group .q-item { padding: 0 !important; min-height: 0 !important; }"
     )
     ui.add_css(
-        ".models-group .models-list { "
+        ".models-group .models-list, .usage-group .models-list { "
         "list-style: disc outside; "
         "margin: 0; "
         "padding-inline-start: 1rem; }"
+    )
+    # The usage group nests a per-provider model list inside its provider
+    # item; that sub-list keeps the labels' own ``pl-4`` / ``pl-8`` indents
+    # as its only indent, so it carries no marker and no extra padding.
+    ui.add_css(
+        ".usage-group .models-sublist { "
+        "list-style: none; "
+        "margin: 0; "
+        "padding-inline-start: 0; }"
     )
     ui.add_css(
         ".status-details code { white-space: pre-wrap !important; word-break: break-all !important; }"

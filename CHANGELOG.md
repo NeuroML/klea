@@ -80,6 +80,9 @@
 
 ### Fixed
 
+- Web UI: the usage block's text now starts flush left with the other status-pane labels.
+- Web UI: the status pane's sticky top section is no longer overlapped by the content scrolled beneath it.
+- Web UI: token usage entries now render as a list, with the provider shown as a list item.
 - HITL dialogs in the terminal now keep their answer controls at the bottom of the panel with the prompt scrolling above them, so a long ask no longer hides or clips its buttons.
 - Stopping a run while a tool is running now leaves a block in the chat for each running call, saying it may still be running and should be terminated manually, and the block is still there after a reload.
 - The tool-execution status section no longer renders a dispatching round's raw tool-call records: it shows only the grouped per-tool lines, so no JSON blob appears in the pane.
