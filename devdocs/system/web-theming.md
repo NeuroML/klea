@@ -197,7 +197,13 @@ themes:
   settings and usage sections (`status_pane.py`): a shared unlayered layout
   rule (`.q-item { padding: 0 !important; min-height: 0 !important; }`) makes
   the usage header flush left with labels like `mode:` and puts its chevron at
-  the same right edge as the chat-name / Models chevron.
+  the same right edge as the chat-name / Models chevron.  Both header slots
+  wrap their content in the same full-width row
+  (`ui.row().classes("items-center w-full no-wrap py-1")`), so the slot content
+  fills the header and Quasar's trailing expand chevron is pushed to the right
+  edge; without that row the usage chevron sat immediately after the
+  content-sized label.  The chevron is positioned by the markup, not by an
+  extra CSS rule.
 - `.models-list` -- the bulleted list shared by `.models-group` and
   `.usage-group` (`status_pane.py`): one unlayered layout rule sets
   `padding-inline-start: 1rem` so both lists indent their markers identically.

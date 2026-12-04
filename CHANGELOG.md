@@ -81,6 +81,7 @@
 ### Fixed
 
 - Web UI: the usage block's text now starts flush left with the other status-pane labels.
+- Web UI: the usage collapsible's expand arrow is now right-aligned like the chat-name collapsible's.
 - Web UI: the status pane's sticky top section is no longer overlapped by the content scrolled beneath it.
 - Web UI: token usage entries now render as a list, with the provider shown as a list item.
 - HITL dialogs in the terminal now keep their answer controls at the bottom of the panel with the prompt scrolling above them, so a long ask no longer hides or clips its buttons.

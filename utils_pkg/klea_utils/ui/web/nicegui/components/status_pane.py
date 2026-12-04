@@ -235,7 +235,10 @@ def attach_status_pane(ctx: PageContext) -> None:
                         with ui.expansion().classes(
                             "w-full text-xs usage-group"
                         ) as usage_expansion:
-                            with usage_expansion.add_slot("header"):
+                            with (
+                                usage_expansion.add_slot("header"),
+                                ui.row().classes("items-center w-full no-wrap py-1"),
+                            ):
                                 ui.label(total_line).classes("text-xs mb-0")
                             with ui.element("ul").classes("models-list"):
                                 for provider, entries in grouped.items():
