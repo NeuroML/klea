@@ -1,0 +1,46 @@
+name: Continuous builds (development)
+
+on:
+  push:
+    branches:
+      - development
+    paths-ignore:
+      - 'docs/**'
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - '.github/workflows/docs.yml'
+  pull_request:
+    branches:
+      - development
+      - experimental
+      - 'test*'
+      - 'feat*'
+      - 'fix*'
+    paths-ignore:
+      - 'docs/**'
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - '.github/workflows/docs.yml'
+
+jobs:
+  dev-build-ubuntu:
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13", "3.14"]
+      fail-fast: true
+    uses: ./.github/workflows/ci-run.yml
+    with:
+      os: ubuntu-latest
+      python-version: ${{ matrix.python-version }}
+
+  dev-build-other-os:
+    needs: dev-build-ubuntu
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+        python-version: ["3.14"]
+      fail-fast: true
+    uses: ./.github/workflows/ci-run.yml
+    with:
+      os: ${{ matrix.os }}
+      python-version: ${{ matrix.python-version }}

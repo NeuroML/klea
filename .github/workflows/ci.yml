@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - development
     paths-ignore:
       - 'docs/**'
       - 'AGENTS.md'
@@ -13,11 +12,6 @@ on:
   pull_request:
     branches:
       - main
-      - development
-      - experimental
-      - 'test*'
-      - 'feat*'
-      - 'fix*'
     paths-ignore:
       - 'docs/**'
       - 'AGENTS.md'
@@ -25,80 +19,24 @@ on:
       - '.github/workflows/docs.yml'
 
 jobs:
-  build:
-    env:
-      UV_SYSTEM_PYTHON: 1
-
-    runs-on: ${{ matrix.os }}
-    name: ${{ matrix.os }}, Python ${{ matrix.python-version }}
-    defaults:
-      run:
-        shell: bash
+  build-ubuntu:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.12", "3.13", "3.14"]
       fail-fast: true
+    uses: ./.github/workflows/ci-run.yml
+    with:
+      os: ubuntu-latest
+      python-version: ${{ matrix.python-version }}
 
-    steps:
-
-    - uses: actions/checkout@v7
-    - name: Set up Python  ${{ matrix.python-version }}
-      uses: actions/setup-python@v7
-      with:
-        python-version:  ${{ matrix.python-version }}
-
-    - name: Install uv
-      uses: astral-sh/setup-uv@v7
-
-    - name: Print refs
-      run: |
-        echo "github.ref is: ${{ github.ref }}"
-        echo "github.base_ref is: ${{ github.base_ref }}"
-
-
-    - name: Update machine
-      if: runner.os == 'Linux'
-      run: |
-        sudo apt-get update
-        sudo apt-get upgrade -y
-
-    - name: Install package
-      run: |
-        uv pip install "./utils_pkg[dev]" "./rag_pkg[dev]" "./agent_pkg[dev]" "./eval_pkg[dev]" "./mcp_pkg[dev]"
-
-    - name: List packages so far
-      run: |
-        uv pip list
-        env
-
-    - name: Test commands
-      run: |
-        klea-rag --help
-        klea-rag-serve --help
-        klea --help
-        klea-serve --help
-        klea-stores-create  --help
-        klea-eval --help
-        klea-mcp --help
-        nml-mcp --help
-
-    - name: Setup Ollama
-      uses: ai-action/setup-ollama@v2
-
-    - name: Pull default models
-      run: |
-        ollama pull qwen3:0.6b
-        ollama pull bge-m3
-
-    - name: Create cache dir
-      run: |
-        mkdir -p ~/.cache/nml_mcp/
-
-    - name: Run unit tests
-      run: |
-        bash ./scripts/run_tests.sh
-
-    - name: Lint with ruff
-      run: |
-        ruff check . --exit-zero
+  build-other-os:
+    needs: build-ubuntu
+    strategy:
+      matrix:
+        os: [macos-latest, windows-latest]
+        python-version: ["3.12", "3.13", "3.14"]
+      fail-fast: true
+    uses: ./.github/workflows/ci-run.yml
+    with:
+      os: ${{ matrix.os }}
+      python-version: ${{ matrix.python-version }}
