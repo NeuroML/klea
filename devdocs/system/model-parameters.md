@@ -233,3 +233,53 @@ temperature true/false, non-reasoning models, unknown model, unknown
 provider, `ollama`, and a failing catalogue that logs a `WARNING` and yields
 `None`. The suite asserts `_fetch_catalog` is not called, so the tests never
 hit the network.
+
+
+## 9. Catalogue API
+
+`GET /chat/{user_id}/models/catalogue` exposes the catalogue to the frontends
+(`utils_pkg/klea_utils/api/models.py`).  It has two response shapes.
+
+Providers branch (no `provider` query parameter), unchanged by this feature:
+
+```
+{"providers": ["anthropic", "custom", "ollama", "openai", ...]}
+```
+
+Provider branch (`?provider=<id>`):
+
+```
+{
+  "provider": "openai",
+  "models": ["gpt-4o", "gpt-4o-mini", ...],
+  "capabilities": {"gpt-4o": {...}, ...}
+}
+```
+
+`provider` and `models` keep their previous meaning, so existing consumers are
+unaffected.  `capabilities` is keyed by model id and each value holds the
+`ModelCapabilities` fields of section 1 as a plain mapping:
+
+```
+temperature         bool | None
+reasoning           bool
+reasoning_options   list[dict] | None
+structured_output   bool | None
+tool_call           bool | None
+attachment          bool | None
+interleaved         dict | None
+status              str | None
+```
+
+The values are passed through verbatim from
+`get_catalog_model_capabilities`; nothing is defaulted or guessed.
+
+Omission rule: a model whose lookup returns `None` is left out of
+`capabilities` entirely -- no null entry and no error.  This covers
+uncatalogued model ids, `ollama` models and `huggingface` models (sections 1
+and 6).  When nothing resolves, `capabilities` is `{}`; the key is always
+present on the provider branch.
+
+The lookup runs in a worker thread next to the existing `list_catalog_models`
+call, so a first call that has to download the models.dev catalog does not
+block the event loop.

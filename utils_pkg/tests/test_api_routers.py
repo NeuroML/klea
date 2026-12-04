@@ -31,6 +31,7 @@ from klea_utils.api.health import create_health_router
 from klea_utils.api.models import create_models_router
 from klea_utils.api.sessions_db import SessionStore
 from klea_utils.llm import LLMModel
+from klea_utils.models_catalog import ModelCapabilities
 
 
 @pytest.fixture
@@ -299,10 +300,16 @@ class TestModels:
 
     async def test_catalogue_models_for_provider(self, models_client):
         """GET /models/catalogue?provider= lists that provider's models."""
-        with mock.patch(
-            "klea_utils.api.models.list_catalog_models",
-            return_value=["gpt-4o", "gpt-4o-mini"],
-        ) as list_models:
+        with (
+            mock.patch(
+                "klea_utils.api.models.list_catalog_models",
+                return_value=["gpt-4o", "gpt-4o-mini"],
+            ) as list_models,
+            mock.patch(
+                "klea_utils.api.models.get_catalog_model_capabilities",
+                return_value=None,
+            ),
+        ):
             response = await models_client.get(
                 "/chat/u1/models/catalogue", params={"provider": "openai"}
             )
@@ -310,6 +317,7 @@ class TestModels:
         assert response.json() == {
             "provider": "openai",
             "models": ["gpt-4o", "gpt-4o-mini"],
+            "capabilities": {},
         }
         list_models.assert_called_once_with("openai")
 
@@ -318,6 +326,76 @@ class TestModels:
         response = await models_client.get("/chat/u1/models/active")
         assert response.status_code == 200
         assert "chat" in response.json()
+
+    async def test_catalogue_models_include_capabilities(self, models_client):
+        """The provider branch carries per-model capabilities; misses are omitted."""
+        resolved = ModelCapabilities(
+            temperature=False,
+            reasoning=True,
+            reasoning_options=[{"type": "effort", "values": ["low", "high"]}],
+            structured_output=True,
+            tool_call=True,
+            attachment=True,
+            status="stable",
+        )
+
+        def _capabilities(provider, model):
+            return resolved if model == "gpt-4o" else None
+
+        with (
+            mock.patch(
+                "klea_utils.api.models.list_catalog_models",
+                return_value=["gpt-4o", "gpt-4o-mini"],
+            ),
+            mock.patch(
+                "klea_utils.api.models.get_catalog_model_capabilities",
+                side_effect=_capabilities,
+            ) as get_capabilities,
+        ):
+            response = await models_client.get(
+                "/chat/u1/models/catalogue", params={"provider": "openai"}
+            )
+        self.logger.info(f"Status: {response.status_code}, body: {response.json()}")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["provider"] == "openai"
+        assert body["models"] == ["gpt-4o", "gpt-4o-mini"]
+        assert list(body["capabilities"]) == ["gpt-4o"]
+        assert body["capabilities"]["gpt-4o"] == {
+            "temperature": False,
+            "reasoning": True,
+            "reasoning_options": [{"type": "effort", "values": ["low", "high"]}],
+            "structured_output": True,
+            "tool_call": True,
+            "attachment": True,
+            "interleaved": None,
+            "status": "stable",
+        }
+        assert get_capabilities.call_count == 2
+
+    async def test_catalogue_capabilities_empty_when_nothing_resolves(
+        self, models_client
+    ):
+        """Uncatalogued models are omitted, leaving an empty capabilities mapping."""
+        with (
+            mock.patch(
+                "klea_utils.api.models.list_catalog_models",
+                return_value=["llama3:latest"],
+            ),
+            mock.patch(
+                "klea_utils.api.models.get_catalog_model_capabilities",
+                return_value=None,
+            ),
+        ):
+            response = await models_client.get(
+                "/chat/u1/models/catalogue", params={"provider": "ollama"}
+            )
+        assert response.status_code == 200
+        assert response.json() == {
+            "provider": "ollama",
+            "models": ["llama3:latest"],
+            "capabilities": {},
+        }
 
     async def test_unknown_role_rejected_session_scope(self, models_app, models_client):
         """POST to an undeclared role at session scope is rejected and not stored."""

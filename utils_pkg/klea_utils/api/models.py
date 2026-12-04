@@ -32,7 +32,11 @@ from pydantic import BaseModel
 from klea_utils.api.credentials import credential_status, mask_secret
 from klea_utils.api.sessions_db import SessionStore
 from klea_utils.llm import parse_model_name
-from klea_utils.models_catalog import list_catalog_models, list_catalog_providers
+from klea_utils.models_catalog import (
+    get_catalog_model_capabilities,
+    list_catalog_models,
+    list_catalog_providers,
+)
 from klea_utils.plogging import mask_sensitive
 
 logger = logging.getLogger(__name__)
@@ -180,6 +184,27 @@ def _resolve_active(
     return resolved
 
 
+def _model_capabilities(provider: str, models: list[str]) -> dict[str, dict[str, Any]]:
+    """Return the catalogue capabilities for each of *provider*'s models.
+
+    Model ids the catalogue does not know about (including ``ollama`` and
+    ``huggingface`` models) are omitted, so an uncatalogued provider yields
+    an empty mapping rather than an error.
+
+    :param provider: Klea provider id, e.g. ``"openai"``.
+    :param models: The provider's model ids, as listed by the catalogue.
+    :returns: ``{model_id: capabilities}``, each value the accessor's fields.
+    """
+    capabilities: dict[str, dict[str, Any]] = {}
+    for model in models:
+        model_capabilities = get_catalog_model_capabilities(provider, model)
+        if model_capabilities is None:
+            continue
+        capabilities[model] = model_capabilities._asdict()
+    logger.debug(f"{provider = }\n{len(models) = }\n{len(capabilities) = }")
+    return capabilities
+
+
 def create_models_router() -> APIRouter:
     """Create an APIRouter for per-session and per-chat model configuration.
 
@@ -228,13 +253,22 @@ def create_models_router() -> APIRouter:
         """
         if provider:
             models = await asyncio.to_thread(list_catalog_models, provider)
+            capabilities = await asyncio.to_thread(
+                _model_capabilities, provider, models
+            )
             logger.debug(
-                "get_model_catalogue(%s, provider=%s): %d model(s)",
+                "get_model_catalogue(%s, provider=%s): %d model(s), "
+                "%d with capabilities",
                 user_id,
                 provider,
                 len(models),
+                len(capabilities),
             )
-            return {"provider": provider, "models": models}
+            return {
+                "provider": provider,
+                "models": models,
+                "capabilities": capabilities,
+            }
         providers = await asyncio.to_thread(list_catalog_providers)
         logger.debug("get_model_catalogue(%s): %d provider(s)", user_id, len(providers))
         return {"providers": providers}
