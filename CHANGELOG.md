@@ -52,6 +52,7 @@
 
 ### Changed
 
+- The terminal and web status panes now group token usage by provider, model and reasoning effort the same way, so a model's variants are listed consistently in both clients.
 - Eval case files now reject an undefined `validation_rule` and the reserved `binary` output format, and may declare `expected_content` as the text a produced file is compared against.
 - An unknown model-override role now aborts `klea-eval run` before any case runs with exit code 2, instead of failing each case.
 - `klea-eval prune` now archives runs that fall outside the retention window instead of deleting them: an older run keeps its `run.json`, `metrics.jsonl` and index line, and only its workspace tree is removed; pass `--purge` to delete the whole run directory and drop its index line as before.
