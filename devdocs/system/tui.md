@@ -116,7 +116,9 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   plan section's heading carries the truncated goal (cut at 80 characters with
   a `...` marker) and the completion metrics, and it sits above that section's
   own height-budgeted scrolling body, so it stays visible while the plan's step
-  list scrolls beneath it.
+  list scrolls beneath it.  That heading wraps onto as many lines as it needs,
+  so the whole truncated goal is readable; every other section heading stays a
+  single ellipsised line.
 
 The panes update in place rather than re-rendering wholesale.  The status
 panel reconciles its sections by key and stamps a content signature on each
