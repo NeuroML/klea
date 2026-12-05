@@ -87,6 +87,7 @@
 - Web UI: the usage collapsible's expand arrow is now right-aligned like the chat-name collapsible's.
 - Web UI: the status pane's sticky top section is no longer overlapped by the content scrolled beneath it.
 - Web UI: token usage entries now render as a list, with the provider shown as a list item.
+- Stopping a run, or a tool call timing out, now asks the MCP server to cancel the running tool instead of leaving it running on the server.
 - HITL dialogs in the terminal now keep their answer controls at the bottom of the panel with the prompt scrolling above them, so a long ask no longer hides or clips its buttons.
 - Stopping a run while a tool is running now leaves a block in the chat for each running call, saying it may still be running and should be terminated manually, and the block is still there after a reload.
 - The tool-execution status section no longer renders a dispatching round's raw tool-call records: it shows only the grouped per-tool lines, so no JSON blob appears in the pane.

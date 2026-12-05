@@ -13,10 +13,11 @@ import logging
 import math
 import os
 from collections.abc import Callable, Collection, Mapping, Sequence
+from contextvars import ContextVar
 from typing import Any, cast
 
 from fastmcp.client.client import CallToolResult
-from mcp.types import TextContent
+from mcp.types import CallToolRequest, RequestId, TextContent
 
 from klea_utils.client_context import ClientContext
 from klea_utils.mcp.access import (
@@ -53,6 +54,16 @@ DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 900.0
 #: Process environment variable overriding the backstop (seconds).  A value
 #: of ``0`` or less disables it.
 TOOL_CALL_TIMEOUT_ENV_VAR = "KLEA_TOOL_CALL_TIMEOUT"
+
+#: Seconds to wait for a cancel notification to be sent to the server.
+CANCEL_SEND_TIMEOUT_SECONDS = 5.0
+
+#: JSON-RPC ids of the ``tools/call`` requests sent by the current call
+#: (issue 254).  A context variable so parallel calls on one client each
+#: see only their own id.
+_sent_call_ids: ContextVar[list[RequestId] | None] = ContextVar(
+    "_sent_call_ids", default=None
+)
 
 
 def tool_call_timeout_seconds() -> float | None:
@@ -305,6 +316,92 @@ def _step_ref_for_call(
         return None
     logger.debug(f"Stepping request\n{number = }")
     return StepRef(step_number=number, summary=bounded_step_summary(str(summary)))
+
+
+def _record_call_ids(client: Any) -> None:
+    """Make the client's MCP session record the id of each tool call.
+
+    fastmcp does not return the JSON-RPC request id, which
+    ``Client.cancel`` needs, so ``send_request`` is wrapped once per
+    session.  Clients without a session (test fakes) are left alone.
+
+    :param client: The connected MCP client.
+    """
+    session = getattr(client, "session", None)
+    if session is None or getattr(session, "_klea_records_call_ids", False):
+        return
+    send_request = session.send_request
+
+    async def recording_send_request(request: Any, *args: Any, **kwargs: Any) -> Any:
+        ids = _sent_call_ids.get()
+        if ids is not None and isinstance(request.root, CallToolRequest):
+            # send_request takes this id before its first await, so no
+            # other call can take it in between.
+            ids.append(session._request_id)
+        return await send_request(request, *args, **kwargs)
+
+    session.send_request = recording_send_request
+    session._klea_records_call_ids = True
+
+
+async def _cancel_on_server(client: Any, ids: list[RequestId], reason: str) -> None:
+    """Send ``notifications/cancelled`` for a tool call (issue 254).
+
+    Best effort: a failure is only logged, since the call has already
+    stopped on the client side.
+
+    :param client: The MCP client the call was made on.
+    :param ids: Request ids recorded for the call; nothing is sent if empty.
+    :param reason: Reason passed to the server.
+    """
+    if not ids:
+        return
+    try:
+        await asyncio.wait_for(
+            client.cancel(ids[0], reason=reason), CANCEL_SEND_TIMEOUT_SECONDS
+        )
+        logger.debug(f"Sent cancel to server\n{ids[0] = }\n{reason = }")
+    except Exception as exc:  # noqa: BLE001 - best effort
+        logger.warning(f"Could not send cancel to server\n{ids[0] = }\n{exc = }")
+
+
+async def _call_tool(
+    client: Any,
+    call: ToolCallSchema,
+    timeout: float | None,
+    extra_kwargs: Mapping[str, Any],
+) -> Any:
+    """Call a tool, asking the server to stop it if the call is abandoned.
+
+    Stopping a run cancels this task, and a timeout gives up waiting; in
+    both cases the server would otherwise keep running the tool.
+
+    :param client: The connected MCP client.
+    :param call: The tool call to make.
+    :param timeout: Per-call timeout in seconds, or ``None``.
+    :param extra_kwargs: Extra keyword arguments for ``call_tool``.
+    :returns: The ``call_tool`` result.
+    """
+    ids: list[RequestId] = []
+    token = _sent_call_ids.set(ids)
+    try:
+        return await client.call_tool(
+            name=call.tool,
+            arguments=call.args,
+            raise_on_error=False,
+            timeout=timeout,
+            **extra_kwargs,
+        )
+    except asyncio.CancelledError:
+        # Shielded so the notification still goes out on a stopped run.
+        await asyncio.shield(_cancel_on_server(client, ids, "run stopped"))
+        raise
+    except Exception as exc:
+        if _is_timeout_error(exc):
+            await _cancel_on_server(client, ids, "timed out")
+        raise
+    finally:
+        _sent_call_ids.reset(token)
 
 
 async def dispatch_tool_calls(
@@ -564,6 +661,7 @@ async def dispatch_tool_calls(
         if session_id is not None and mcp_session_pool is not None:
             client = await mcp_session_pool.get(session_id, client_context)
         async with client:
+            _record_call_ids(client)
             # Dispatch concurrently, but run calls that target the same
             # resource sequentially in call order (ADR-0041): two writes to one
             # file must not race, so a missed dependency edge costs parallelism,
@@ -576,13 +674,7 @@ async def dispatch_tool_calls(
                 extra_kwargs: dict[str, Any] = {}
                 if meta is not None:
                     extra_kwargs["meta"] = meta
-                coro = client.call_tool(
-                    name=call.tool,
-                    arguments=call.args,
-                    raise_on_error=False,
-                    timeout=timeout,
-                    **extra_kwargs,
-                )
+                coro = _call_tool(client, call, timeout, extra_kwargs)
                 key = resource_key(call, tool_infos)
                 ordered.append((idx, coro, key))
                 if key:
@@ -626,7 +718,8 @@ async def dispatch_tool_calls(
                         if _is_timeout_error(res) and timeout is not None:
                             text = (
                                 f"Tool '{call.tool}' timed out after {timeout:g} s "
-                                "and was cancelled; the server-side operation may "
+                                "and was cancelled; the server was asked to stop "
+                                "it, but a tool that ignores cancellation may "
                                 "still be running."
                             )
                         else:
