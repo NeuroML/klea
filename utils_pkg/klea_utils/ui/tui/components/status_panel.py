@@ -21,7 +21,6 @@ import logging
 from collections.abc import Mapping, MutableMapping
 from typing import TYPE_CHECKING, Any, cast
 
-from rich.markdown import Markdown
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
@@ -350,7 +349,25 @@ def _section_body(section: Mapping[str, Any]) -> list[SelectableStatic]:
             # line up and markup-like characters are not interpreted.
             body.append(SelectableStatic(display, markup=False))
         else:
-            body.append(SelectableStatic(Markdown(display)))
+            # Mount the display one widget per non-empty line (the same shape
+            # the structured ``content`` path yields) rather than one Rich
+            # ``Markdown`` renderable: that renderable's first block carries its
+            # own top spacing, which Textual does not collapse on top of
+            # ``Collapsible > Contents { padding-top: 1 }``, so a heading was
+            # separated from its first body line by two blank rows.  Mounting
+            # the lines directly leaves that single padding row as the gap.
+            def _sanitize_line(line: str) -> str:
+                indent = line[: len(line) - len(line.lstrip())]
+                text = line.strip()
+                if text.startswith(("- ", "* ")):
+                    text = "\u2022 " + text[2:]
+                return indent + text.replace("**", "").replace("__", "")
+
+            body.extend(
+                SelectableStatic(_sanitize_line(line), markup=False)
+                for line in display.splitlines()
+                if line.strip()
+            )
     elif summary:
         body.append(SelectableStatic(summary, markup=False))
     rendered_details = format_details_block(details)
@@ -611,6 +628,18 @@ class StatusPanel(Vertical):
         /* A per-edge padding declaration resets the other edges: restate it. */
         padding-top: 1;
         padding-left: 0;
+    }
+    /* The body's first rendered element carries its own top spacing (the
+     * Markdown renderer's first block), which Textual does not collapse on
+     * top of the Contents padding above, so a section heading was separated
+     * from its first body line by two blank rows.  The Contents padding-top
+     * is the one conventional blank row, so cancel the leading body spacing
+     * only; later blocks keep their spacing.  The web pane cancels the same
+     * first element's top margin (``.status-entry-body .nicegui-markdown``). */
+    StatusPanel .status-section-body > *:first-child,
+    StatusPanel .status-section-body MarkdownBlock:first-of-type {
+        margin-top: 0;
+        padding-top: 0;
     }
     /* A section body is capped from its content (``section_budget_lines``) and
      * scrolls inside itself once it overflows, so an expanded section never

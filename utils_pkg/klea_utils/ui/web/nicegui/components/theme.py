@@ -259,7 +259,7 @@ def _add_css_overrides() -> None:
     # idiom above, these are plain layout declarations (not colour overrides),
     # so they stay unlayered.  Mirrors the TUI's ``KleaScroll`` recipe.
     ui.add_css(
-        ".status-entry-body { min-height: 4rem; overflow-y: auto; overscroll-behavior: contain; }"
+        ".status-entry-body { min-height: 4rem; overflow-y: auto; overscroll-behavior: contain; padding-top: 0.5rem; }"
     )
     # HITL ask bodies (review sections, plan-history sections): a small margin
     # and a comfortable line height, bounded so a long section scrolls inside
@@ -446,6 +446,14 @@ def _add_css_overrides() -> None:
         ".status-entry .nicegui-markdown ol { "
         "padding-inline-start: 1rem; }"
     )
+    # The status body's own padding (.status-entry-body, above) is the single
+    # blank row between a section heading and its content.  The rendered
+    # markdown's first element keeps its default top margin, which the body's
+    # flex column does not collapse, so the heading would be separated from
+    # its first line by two rows.  Cancel only the leading margin so later
+    # blocks keep their spacing -- the TUI cancels the same first-block margin
+    # in its status stylesheet.
+    ui.add_css(".status-entry-body .nicegui-markdown > :first-child { margin-top: 0; }")
 
 
 def install_theme(ctx: PageContext) -> None:

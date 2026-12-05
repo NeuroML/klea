@@ -843,6 +843,90 @@ class TestStatusPanelStylesheet:
             f"({title_region!r}) and its body ({body_region!r}), got {gap}"
         )
 
+    async def test_tool_execution_heading_and_body_are_separated_by_a_blank_row(
+        self,
+    ) -> None:
+        """The "Tool Execution" section keeps exactly one blank row above its body.
+
+        "Tool Execution" arrives as a streamed ``NodeStreamData.heading`` and is
+        rendered through the same status-section path as the plan, so it must
+        honour the same ``Collapsible > Contents { padding-top: 1 }`` spacing:
+        losing it stacks the body directly under the heading.
+        """
+        from klea_utils.ui.tui.app import KleaTuiApp
+        from klea_utils.ui.tui.components.status_panel import StatusPanel
+        from textual.app import App
+
+        state = {
+            "state_sections": {
+                "tool_execution": {
+                    "heading": "Tool Execution",
+                    "display": "calling find_files\ncalling tool two",
+                    "summary": "2 tool call(s); status=running",
+                    "details": {},
+                    "preformatted": True,
+                }
+            },
+            "model_info": {},
+            "token_usage": {},
+        }
+
+        class _Harness(App):
+            CSS = KleaTuiApp.CSS
+
+            def compose(self):
+                yield StatusPanel(ctx=None, id="status")
+
+        app = _Harness()
+        async with app.run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            panel = app.query_one(StatusPanel)
+            await panel.set_state(state)
+            panel.refresh(layout=True)
+            await pilot.pause()
+            await pilot.pause()
+            titles = [
+                widget
+                for widget in app.query("*")
+                if type(widget).__name__ == "CollapsibleTitle"
+            ]
+            assert titles, (
+                "the Tool Execution section's CollapsibleTitle should be mounted"
+            )
+            title_region = titles[0].region
+            scroll = panel.query_one(KleaScroll)
+            body_region = scroll.region
+            gap = body_region.y - (title_region.y + title_region.height)
+
+            first_text = next(
+                child
+                for child in scroll.children
+                if type(child).__name__ == "SelectableStatic"
+            )
+            text_region = first_text.region
+            rendered = getattr(first_text, "renderable", None)
+            if rendered is None:
+                rendered = first_text.render()
+            rendered_text = (
+                rendered.plain if hasattr(rendered, "plain") else str(rendered)
+            )
+
+        assert gap == 1, (
+            f"expected exactly one blank row between the tool execution heading "
+            f"({title_region!r}) and its body ({body_region!r}), got {gap}"
+        )
+        assert text_region.y == body_region.y, (
+            f"the tool execution body must start on the KleaScroll's own top "
+            f"row ({body_region!r}), got {text_region!r}"
+        )
+        assert "find_files" in rendered_text, (
+            f"the tool execution body must name the calling tool, got {rendered_text!r}"
+        )
+        assert "**" not in rendered_text, (
+            f"the tool execution body must not render markdown asterisks, got "
+            f"{rendered_text!r}"
+        )
+
     async def test_bare_collapsible_body_is_separated_from_its_title(self) -> None:
         """A bare Collapsible keeps one blank row between title and body."""
         from klea_utils.ui.tui.app import KleaTuiApp
