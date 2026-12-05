@@ -376,7 +376,7 @@ class Transcript(VerticalScroll):
         """
         return self._mounted_start + len(self._mounted_blocks())
 
-    def _evict_oldest(self) -> None:
+    async def _evict_oldest(self, excess: int | None = None) -> None:
         """Unmount the oldest blocks so no more than ``MAX_MOUNTED`` remain.
 
         ``WINDOW_SIZE`` is the hydration window: ``set_messages`` mounts that
@@ -385,13 +385,20 @@ class Transcript(VerticalScroll):
         a time, so this bounds the mounted widget tree (and its Rich
         renderables), which is what made a long session expensive to lay out.
         The evicted blocks stay in :attr:`_messages`, so nothing is lost.
+
+        :param excess: How many blocks to evict; derived from the live widget
+            list when omitted.  A caller that mounted a batch in the same tick
+            must pass it explicitly: the freshly mounted children are not yet
+            reflected in :meth:`_mounted_blocks`, so a derived count would be
+            short and the trim would silently do nothing.
         """
         blocks = self._mounted_blocks()
-        excess = len(blocks) - self.MAX_MOUNTED
+        if excess is None:
+            excess = len(blocks) - self.MAX_MOUNTED
         if excess <= 0:
             return
         for block in blocks[:excess]:
-            block.remove()
+            await block.remove()
         self._mounted_start += excess
         logger.debug(
             "evicted %d oldest message blocks (%d remain)", excess, self.MAX_MOUNTED
@@ -412,7 +419,7 @@ class Transcript(VerticalScroll):
             start,
         )
 
-    def _enforce_cap(self) -> None:
+    async def _enforce_cap(self) -> None:
         """Trim the mounted blocks to ``MAX_MOUNTED`` from the newest end.
 
         Older batches mount above the viewport, so once the hard cap is reached
@@ -428,7 +435,7 @@ class Transcript(VerticalScroll):
         if excess <= 0:
             return
         for block in blocks[-excess:]:
-            block.remove()
+            await block.remove()
         logger.debug("capped mounted blocks at %d", self.MAX_MOUNTED)
 
     async def _load_older(self) -> None:
@@ -458,7 +465,7 @@ class Transcript(VerticalScroll):
             for message in self._messages[start : start + count]:
                 await self.mount(self._block_for(message, tints), before=anchor)
             self._mounted_start = start
-            self._enforce_cap()
+            await self._enforce_cap()
 
             def _restore_position() -> None:
                 y = anchor.virtual_region.y + (offset - anchor_top)
@@ -501,8 +508,13 @@ class Transcript(VerticalScroll):
             for message in self._messages[end : end + count]:
                 await self.mount(self._block_for(message, tints))
             # Hold the cap by trimming the oldest end only: enforcing it here
-            # would immediately remove the blocks just restored.
-            self._evict_oldest()
+            # would immediately remove the blocks just restored.  The excess
+            # comes from the mounted window's arithmetic ([_mounted_start,
+            # end + count)), because the batch just mounted is not yet visible
+            # in the widget list that ``_mounted_blocks`` reads.
+            await self._evict_oldest(
+                max(0, end + count - self._mounted_start - self.MAX_MOUNTED)
+            )
             logger.debug(
                 "mounted %d newer message blocks (%d mounted)",
                 count,
@@ -564,7 +576,7 @@ class Transcript(VerticalScroll):
         tints = self._resolved_tints()
         for pending in self._messages[end:]:
             await self.mount(self._block_for(pending, tints))
-        self._evict_oldest()
+        await self._evict_oldest()
         self.scroll_end(animate=False)
 
     async def set_messages(self, messages: Sequence[Mapping[str, Any]]) -> None:
