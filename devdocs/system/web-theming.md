@@ -247,7 +247,7 @@ themes:
   `overscroll-behavior: contain`, so a long section scrolls inside itself
   instead of growing the drawer; the drawer's own `overflow-y-auto` stays
   authoritative for the pane.  Like `.inspector-entry-body`, these are plain
-  layout declarations, so they stay unlayered.
+  layout declarations, so they stay unlayered.  The status collapsible (`.status-entry`) renders one line of space between its heading/summary and its body: `theme.py` gives `.status-entry-body` a `padding-top: 0.5rem`, so the body starts one blank line below the summary, matching the TUI's one-blank-row convention.
 - `.inspector-hint` -- faint inspector label/annotation text; uses the
   derived `hint` role token (`--klea-hint`), so it stays faint in both
   themes.
