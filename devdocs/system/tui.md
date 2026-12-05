@@ -113,18 +113,31 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   `drop_not_displayed`, like the other not-displayed keys.  Each
   section's body is height-budgeted from its own content and scrolls inside
   itself once it overflows, so one long section never swallows the pane.  The
-  plan section's heading is two lines: the completion metrics, then the full
-  goal (whitespace-collapsed, never truncated for display).  It sits above that
-  section's own height-budgeted scrolling body, so it stays visible while the
+  plan section's heading is bounded: the completion metrics, then the
+  whitespace-collapsed goal block wrapped to the bound described below.  It
+  sits above that section's own height-budgeted scrolling body, so it stays
+  visible while the
   plan's step list scrolls beneath it.  The heading preserves its newline and
-  wraps onto as many lines as it needs, so the whole goal is readable; every
-  other section heading stays a single ellipsised line.  The heading is pinned
-  to the pane width with `width: 1fr`, so the wrap rules break the goal across
-  extra lines and the whole goal stays visible; this was measured at 120 and 80
-  columns.  The rule also sets `text-overflow: fold`, so a goal containing one
-  long unbreakable token (a path, a DOI or a URL) folds onto the following
-  lines instead of being clipped: an unbroken token of 200 characters renders
-  in full, all 200 of them.  A `plan` heading stored or hydrated before the
+  wraps the goal to the bound below; every other section heading stays a
+  single ellipsised line.  The heading is pinned to the pane width with
+  `width: 1fr`, so the wrap rules break the goal across those goal lines;
+  this was measured at 120 and 80 columns.  The rule also sets
+  `text-overflow: fold`, so a goal containing one long unbreakable token (a
+  path, a DOI or a URL) still folds onto the following lines, but the heading
+  no longer wraps to as many lines as the goal needs: `wrap_plan_goal`
+  (`utils_pkg/klea_utils/ui/status_layout.py`) collapses the goal's whitespace
+  and wraps it to at most `MAX_PLAN_GOAL_LINES` lines of
+  `PLAN_GOAL_WRAP_CHARS` characters, charging the `Goal:` prefix against the
+  first line's width.  A cut tail carries the literal ASCII `...` on the last
+  painted row, inside the title clip of five rows (one metrics row, three goal
+  rows and one slack row), so no goal renders in full.  Neither frontend
+  supplies a measured pane width, so the CSS clip is the backstop: a narrower
+  pane re-wraps the pre-wrapped lines and clips the tail.  The plan section's
+  `CollapsibleTitle` is pinned to that height in the status panel's CSS
+  (`max-height: 5`,
+  `overflow-y: hidden`) and the web status pane clamps the same label, so an
+  over-long heading is clipped rather than made scrollable: `#status-scroll` and
+  the web drawer keep the only pane scroll.  A `plan` heading stored or hydrated before the
   goal was put on its own line is not repaired: the heading comes solely from
   the live emitter, which formats the metrics and then `Goal:` on its own
   line, and the agent is unreleased, so no compatibility shim exists for
@@ -134,9 +147,13 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   `utils_pkg/klea_utils/ui/tui/app.py` `_CSS` sets `Collapsible > Contents {
   padding-top: 1; }`, so every collapsible keeps one blank row between its
   title and its body.  One row is the smallest expressible gap because
-  Textual padding is measured in whole cells.  The status panel and the model
+  Textual padding is measured in whole cells.  `status_panel.py` and the model
   dialog restate that top edge where they override `Contents` padding.
-  `docs/components/tui.rst` needed no edit for this.
+  The status panel's tool sections mount one plain widget per bullet line with
+  the Markdown markers sanitized, so a Markdown first-block blank line cannot
+  add a second row: the body's first row is content and carries no `**`.  The
+  regression test pins that first row.  `docs/components/tui.rst` needed no
+  edit for this.
 
 The panes update in place rather than re-rendering wholesale.  The status
 panel reconciles its sections by key and stamps a content signature on each

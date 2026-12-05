@@ -1582,16 +1582,41 @@ class TestPlannerToolDisclosure(unittest.TestCase):
         self.assertEqual(plan.status_heading(), "Plan (3/4, 75%)")
 
     def test_status_heading_puts_goal_on_its_own_line(self):
-        """The goal is a second line, collapsed but never truncated."""
+        """The goal is a second line, whitespace-collapsed but never cut early."""
         plan = PlanSchema(step_list=[StepSchema(step_number=1, status="done")])
-        goal = "g" * 200
         self.assertEqual(
-            plan.status_heading(goal=goal), f"Plan (1/1, 100%)\nGoal: {goal}"
+            plan.status_heading(goal="Do the thing."),
+            "Plan (1/1, 100%)\nGoal: Do the thing.",
         )
         self.assertEqual(
             plan.status_heading(goal="line one\n  line two"),
             "Plan (1/1, 100%)\nGoal: line one line two",
         )
+
+    def test_status_heading_bounds_a_long_goal(self):
+        """A long goal is wrapped to the bound and marked with ``...``."""
+        from klea_utils.ui.status_layout import (
+            MAX_PLAN_GOAL_LINES,
+            PLAN_GOAL_ELLIPSIS,
+            PLAN_GOAL_WRAP_CHARS,
+        )
+
+        plan = PlanSchema(step_list=[StepSchema(step_number=1, status="done")])
+        goal = " ".join(["validate the plan status heading"] * 40)
+        lines = plan.status_heading(goal=goal).split("\n")
+
+        # The progress line comes first and alone; the goal block follows it.
+        self.assertEqual(lines[0], "Plan (1/1, 100%)")
+        self.assertTrue(lines[1].startswith("Goal:"), lines)
+
+        # The goal block is bounded, and a clipped tail is marked with ``...``.
+        goal_lines = lines[1:]
+        self.assertLessEqual(len(goal_lines), MAX_PLAN_GOAL_LINES, lines)
+        self.assertTrue(lines[-1].endswith(PLAN_GOAL_ELLIPSIS), lines)
+
+        # The bound is on the whole goal line, ``Goal: `` prefix included.
+        for line in goal_lines:
+            self.assertLessEqual(len(line), PLAN_GOAL_WRAP_CHARS, lines)
 
     def test_status_heading_bare_label_when_empty(self):
         """A plan with no steps yields the bare label."""

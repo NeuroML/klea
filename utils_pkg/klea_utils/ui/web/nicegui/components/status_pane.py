@@ -367,9 +367,28 @@ def attach_status_pane(ctx: PageContext) -> None:
                             # heading uses to put the goal on its own line
                             # (``PlanSchema.status_heading``); HTML would
                             # otherwise collapse it to a single line.
-                            ui.label(section.get("heading", node_label)).classes(
-                                "whitespace-pre-line"
-                            )
+                            heading_label = ui.label(
+                                section.get("heading", node_label)
+                            ).classes("whitespace-pre-line")
+                            if node_label == "plan":
+                                # The plan heading carries one metrics row, up
+                                # to three wrapped goal lines (the first seeded
+                                # verbatim by an optional prefix) and one slack
+                                # row for padding: a five-row budget.  The
+                                # explicit ``line-height`` makes that budget
+                                # deterministic (the drawer is a fixed 420px),
+                                # so a pathological heading cannot grow the
+                                # sticky header; the literal ASCII ``...`` from
+                                # the wrapper lands on the last painted row.
+                                # No scroll or overflow element is added inside
+                                # <summary> -- the drawer keeps the only pane
+                                # scroll -- and no browser ellipsis (U+2026, not
+                                # ASCII) is used.
+                                heading_label.style(
+                                    "line-height: 1.25rem;"
+                                    " max-height: 6.25rem;"
+                                    " overflow: hidden"
+                                )
                         # The body is capped from its own content by the shared
                         # helper, so one long section (the plan, a busy tool
                         # round) scrolls inside itself instead of growing the

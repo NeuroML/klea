@@ -18,6 +18,7 @@ from fastmcp.client.client import CallToolResult
 from klea_utils.graph.state import BaseGraphSchema
 from klea_utils.mcp.schemas import ToolCallSchema
 from klea_utils.tools import last_tool_error_text, textualize_tool_results
+from klea_utils.ui.status_layout import wrap_plan_goal
 from langchain_core.messages import AnyMessage
 from pydantic import AliasChoices, BaseModel, Field
 
@@ -476,11 +477,15 @@ class PlanSchema(PlannerPlanSchema):
         (the resolution convention used by :meth:`frontier`); *percent* uses
         the integer arithmetic ``(100 * complete + total // 2) // total``.
 
-        The *goal* (when given) is appended as a second ``Goal: <goal>`` line,
-        so the status pane's plan heading carries the completion progress and
-        the goal.  Whitespace runs in the goal collapse to single spaces, so
-        the goal itself is always exactly one line, but it is never truncated
-        here: the whole goal text is shown and the heading wraps to fit it.
+        The *goal* (when given) is appended as a ``Goal: <goal>`` block below
+        the metrics line, so the status pane's plan heading carries the
+        completion progress and the goal.  The goal is bounded: whitespace
+        runs collapse to single spaces and
+        :func:`klea_utils.ui.status_layout.wrap_plan_goal` wraps it to at most
+        :data:`klea_utils.ui.status_layout.MAX_PLAN_GOAL_LINES` lines at
+        :data:`klea_utils.ui.status_layout.PLAN_GOAL_WRAP_CHARS` characters,
+        marking a cut tail with an ASCII ``...``, so a pasted paragraph, a DOI
+        or a URL cannot grow the heading (and the pane) without limit.
 
         A plan with no steps returns the bare *label* (plus the goal line when
         one is given).
@@ -490,15 +495,20 @@ class PlanSchema(PlannerPlanSchema):
         :returns: The progress heading, or *label* when there are no steps.
         """
         total = len(self.step_list)
-        goal_line = " ".join((goal or "").split())
+        # The ``Goal: `` prefix is passed into the wrapper so it is charged
+        # against the width bound on the first line: wrapping first and
+        # prefixing afterwards would push that line past the bound and the
+        # emitted ``...`` off the clipped tail.
+        wrapped_goal = wrap_plan_goal(goal, prefix="Goal: ")
+        goal_block = wrapped_goal
         if total == 0:
-            return f"{label}\nGoal: {goal_line}" if goal_line else label
+            return f"{label}\n{goal_block}" if goal_block else label
         complete = sum(
             1 for step in self.step_list if step.status in ("done", "skipped")
         )
         percent = (100 * complete + total // 2) // total
         heading = f"{label} ({complete}/{total}, {percent}%)"
-        return f"{heading}\nGoal: {goal_line}" if goal_line else heading
+        return f"{heading}\n{goal_block}" if goal_block else heading
 
 
 #: Maximum number of superseded plan versions retained for the Planner and the
