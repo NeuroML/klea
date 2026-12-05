@@ -114,16 +114,26 @@ pre-commit run --all-files
 
 ## CI flow
 
-`.github/workflows/ci.yml` (pull requests to main/development/*test*/**feat*/**fix*;
-pushes to main/development only):
+Three build workflows live in `.github/workflows/`.
+`.github/workflows/ci.yml` (`Continuous builds`) handles pushes to main and
+pull requests to main.  `.github/workflows/ci-development.yml`
+(`Continuous builds (development)`) handles pushes to development and pull
+requests to development, experimental, test*, feat* and fix* branches.  Both
+callers delegate the actual build and test steps to
+`.github/workflows/ci-run.yml`, a shared reusable workflow invoked via
+`workflow_call` with `os` and `python-version` inputs, so the chain
 `uv pip install -r ./requirements.txt` -> `ollama pull qwen3:0.6b bge-m3` ->
-`bash scripts/run_tests.sh` -> `ruff check . --exit-zero`
+`bash scripts/run_tests.sh` -> `ruff check . --exit-zero` is defined once.
 
-`.github/workflows/ruff.yml`: changed-files lint on PRs.
+Ubuntu runs first in both callers: `ci.yml` runs Ubuntu on Python 3.12-3.14 and
+then macOS/Windows on Python 3.12-3.14, while `ci-development.yml` runs Ubuntu
+on Python 3.12-3.14 and then macOS/Windows on Python 3.14 only.  The
+macOS/Windows jobs run only after the Ubuntu jobs succeed (`needs`).  Other
+pushes do not run these workflows.
 
-The full 3-OS x Python 3.12-3.14 matrix (`ubuntu-latest`, `macos-latest` and
-`windows-latest`) runs on pull requests and on pushes to main/development;
-other pushes do not run `ci.yml`.  `ruff.yml` lints on `ubuntu-latest` only.
+`.github/workflows/ruff.yml`: changed-files lint on PRs, on `ubuntu-latest`
+only.
+
 Windows installs only `utils_pkg`, `rag_pkg` and `agent_pkg` (no NEURON/nml-mcp)
 and runs a reduced test set.
 

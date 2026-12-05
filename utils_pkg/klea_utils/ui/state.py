@@ -21,6 +21,7 @@ from typing import Any, Literal, NamedTuple, NotRequired, TypedDict
 
 from klea_utils.api.hitl import render_interrupt_response
 from klea_utils.content_blocks import ContentBlock
+from klea_utils.llm import parse_model_name
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +231,70 @@ def format_token_usage_by_model(
     if not by_model:
         return []
     return [(model, format_token_usage(by_model[model])) for model in sorted(by_model)]
+
+
+#: Label used for a usage key that carries no effort variant, so the effort
+#: level is always present in a :data:`UsageTree`.
+DEFAULT_EFFORT_LABEL = "(default)"
+
+#: Per-model usage grouped for the status panes: provider -> model -> effort
+#: -> accumulated totals.  The effort level is the ``#<effort>`` variant of
+#: the ledger key, or :data:`DEFAULT_EFFORT_LABEL` when the key has none.
+UsageTree = dict[str, dict[str, dict[str, TokenUsage]]]
+
+
+def parse_usage_key(key: str) -> tuple[str, str, str]:
+    """Split a usage-ledger key into its provider, model and effort parts.
+
+    The ledger is keyed by the full model string (``provider/model#effort``),
+    so the status panes group their rows by parsing that key with the shared
+    :func:`parse_model_name` helper.
+
+    :param key: The usage-ledger key (a full model string).
+    :returns: ``(provider, model, effort)``.  A key with no provider prefix
+        groups under ``"unknown"`` with the key itself as the model, and a
+        key with no variant uses :data:`DEFAULT_EFFORT_LABEL`.
+    """
+    parsed = parse_model_name(key)
+    provider = parsed.provider or "unknown"
+    model = parsed.model_name or key
+    effort = parsed.variant or DEFAULT_EFFORT_LABEL
+    return provider, model, effort
+
+
+def group_usage_by_model(by_model: Mapping[str, TokenUsage] | None) -> UsageTree:
+    """Group per-model usage totals by provider, model and effort level.
+
+    The status panes nest the usage rows under their provider and model, so
+    the flat ledger is folded into a :data:`UsageTree`.  The ordering is
+    deterministic: providers and models sort case-insensitively and then by
+    exact string, and the efforts put :data:`DEFAULT_EFFORT_LABEL` first
+    followed by the remaining levels alphabetically.
+
+    :param by_model: The chat's ``token_usage_by_model`` mapping
+        (model name -> totals mapping).
+    :returns: The grouped usage tree, or ``{}`` when the mapping is empty.
+    """
+    if not by_model:
+        return {}
+    tree: UsageTree = {}
+    for key, usage in by_model.items():
+        provider, model, effort = parse_usage_key(key)
+        tree.setdefault(provider, {}).setdefault(model, {})[effort] = usage
+    ordered: UsageTree = {}
+    for provider in sorted(tree, key=lambda item: (item.lower(), item)):
+        models = tree[provider]
+        ordered[provider] = {}
+        for model in sorted(models, key=lambda item: (item.lower(), item)):
+            efforts = models[model]
+            ordered[provider][model] = {
+                effort: efforts[effort]
+                for effort in sorted(
+                    efforts,
+                    key=lambda item: (item != DEFAULT_EFFORT_LABEL, item.lower(), item),
+                )
+            }
+    return ordered
 
 
 class TurnStatus(TypedDict):

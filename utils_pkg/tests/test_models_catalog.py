@@ -263,6 +263,231 @@ class TestModelsCatalog(unittest.TestCase):
         self.assertEqual(kwargs["timeout"], models_catalog.FETCH_TIMEOUT_SECONDS)
 
 
+_CAPABILITY_CATALOG = {
+    "openai": {
+        "name": "OpenAI",
+        "models": {
+            "gpt-4o": {
+                "id": "gpt-4o",
+                "temperature": True,
+                "reasoning": False,
+                "tool_call": True,
+                "attachment": True,
+                "structured_output": True,
+                "status": "stable",
+            },
+            "gpt-6-sol": {
+                "id": "gpt-6-sol",
+                "temperature": False,
+                "reasoning": True,
+                "tool_call": True,
+                "attachment": True,
+                "structured_output": True,
+                "status": "beta",
+            },
+            "gpt-5.6-sol": {
+                "id": "gpt-5.6-sol",
+                "temperature": False,
+                "reasoning": True,
+                "reasoning_options": [
+                    {
+                        "type": "effort",
+                        "values": [
+                            "none",
+                            "low",
+                            "medium",
+                            "high",
+                            "xhigh",
+                            "max",
+                        ],
+                    },
+                ],
+                "tool_call": True,
+                "status": "beta",
+            },
+        },
+    },
+    "anthropic": {
+        "name": "Anthropic",
+        "models": {
+            "claude-opus-5": {
+                "id": "claude-opus-5",
+                "temperature": False,
+                "reasoning": True,
+                "tool_call": True,
+                "status": "stable",
+            },
+        },
+    },
+    "modelis": {
+        "name": "Modelis",
+        "models": {
+            "gemini-2.5-flash": {
+                "id": "gemini-2.5-flash",
+                "temperature": True,
+                "reasoning": True,
+                "reasoning_options": [
+                    {"type": "toggle"},
+                    {"type": "budget_tokens"},
+                ],
+                "tool_call": True,
+                "status": "stable",
+            },
+        },
+    },
+}
+
+
+def _iter_reasoning_options(options):
+    """Normalise reasoning options into dicts with type/values keys."""
+    if isinstance(options, dict):
+        for name, value in options.items():
+            if isinstance(value, (list, tuple)):
+                yield {"type": str(name), "values": [str(item) for item in value]}
+            else:
+                yield {"type": str(name)}
+        return
+    for option in options or []:
+        if isinstance(option, dict):
+            yield option
+        else:
+            yield {"type": str(option)}
+
+
+def _reasoning_option_types(options):
+    """Return the set of reasoning option types advertised for a model."""
+    return {str(option.get("type", "")) for option in _iter_reasoning_options(options)}
+
+
+def _reasoning_option_values(options):
+    """Return the flattened values advertised by a model's reasoning options."""
+    values = []
+    for option in _iter_reasoning_options(options):
+        values.extend(str(value) for value in option.get("values", []) or [])
+    return values
+
+
+class TestModelCapabilities(unittest.TestCase):
+    """Tests for get_catalog_model_capabilities (offline catalog reads)."""
+
+    def setUp(self):
+        # Route the on-disk cache to a temp dir, seed it with the capability
+        # catalog, and reset the in-memory lru_cache so each test starts from
+        # a known state without touching the network.
+        self._tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmpdir.cleanup)
+        self._cache_path = Path(self._tmpdir.name) / "models-dev.json"
+        path_patcher = mock.patch.object(
+            models_catalog, "_disk_cache_path", return_value=self._cache_path
+        )
+        path_patcher.start()
+        self.addCleanup(path_patcher.stop)
+        self.addCleanup(models_catalog._catalog.cache_clear)
+        models_catalog._catalog.cache_clear()
+        self._cache_path.write_text(json.dumps(_CAPABILITY_CATALOG), encoding="utf-8")
+
+    def test_temperature_false_models(self):
+        """Models that reject the temperature parameter report False."""
+        for provider, model_name in (
+            ("openai", "gpt-6-sol"),
+            ("anthropic", "claude-opus-5"),
+        ):
+            with self.subTest(provider=provider, model_name=model_name):
+                with mock.patch.object(models_catalog, "_fetch_catalog") as fetch:
+                    caps = models_catalog.get_catalog_model_capabilities(
+                        provider, model_name
+                    )
+                fetch.assert_not_called()
+                self.assertIsNotNone(caps)
+                assert caps is not None
+                self.assertFalse(caps.temperature)
+
+    def test_temperature_true_model(self):
+        """Models that accept the temperature parameter report True."""
+        with mock.patch.object(models_catalog, "_fetch_catalog") as fetch:
+            caps = models_catalog.get_catalog_model_capabilities("openai", "gpt-4o")
+        fetch.assert_not_called()
+        self.assertIsNotNone(caps)
+        assert caps is not None
+        self.assertTrue(caps.temperature)
+
+    def test_effort_reasoning_options(self):
+        """An effort-enum model exposes the full effort ladder."""
+        caps = models_catalog.get_catalog_model_capabilities("openai", "gpt-5.6-sol")
+        self.assertIsNotNone(caps)
+        assert caps is not None
+        self.assertTrue(caps.reasoning)
+        self.assertIn("effort", _reasoning_option_types(caps.reasoning_options))
+        values = _reasoning_option_values(caps.reasoning_options)
+        for expected in ("none", "low", "medium", "high", "xhigh", "max"):
+            self.assertIn(expected, values)
+
+    def test_toggle_and_budget_reasoning_options(self):
+        """A model may advertise both toggle and budget_tokens options."""
+        caps = models_catalog.get_catalog_model_capabilities(
+            "modelis", "gemini-2.5-flash"
+        )
+        self.assertIsNotNone(caps)
+        assert caps is not None
+        self.assertTrue(caps.reasoning)
+        option_types = _reasoning_option_types(caps.reasoning_options)
+        self.assertIn("toggle", option_types)
+        self.assertIn("budget_tokens", option_types)
+
+    def test_non_reasoning_model(self):
+        """A non-reasoning model reports reasoning False and no options."""
+        caps = models_catalog.get_catalog_model_capabilities("openai", "gpt-4o")
+        self.assertIsNotNone(caps)
+        assert caps is not None
+        self.assertFalse(caps.reasoning)
+        self.assertEqual(list(caps.reasoning_options or []), [])
+
+    def test_all_capability_fields(self):
+        """The full capability record is exposed on the accessor result."""
+        caps = models_catalog.get_catalog_model_capabilities("openai", "gpt-6-sol")
+        self.assertIsNotNone(caps)
+        assert caps is not None
+        self.assertFalse(caps.temperature)
+        self.assertTrue(caps.reasoning)
+        self.assertTrue(caps.tool_call)
+        self.assertTrue(caps.structured_output)
+        self.assertTrue(caps.attachment)
+        self.assertEqual(caps.status, "beta")
+
+    def test_unknown_model_returns_none(self):
+        """A model absent from the catalog resolves to None."""
+        with mock.patch.object(models_catalog, "_fetch_catalog") as fetch:
+            self.assertIsNone(
+                models_catalog.get_catalog_model_capabilities("openai", "no-such-model")
+            )
+        fetch.assert_not_called()
+
+    def test_unknown_provider_returns_none(self):
+        """An unknown provider is passed through and simply misses."""
+        self.assertIsNone(
+            models_catalog.get_catalog_model_capabilities("not-a-provider", "gpt-4o")
+        )
+
+    def test_ollama_provider_returns_none(self):
+        """Local providers (ollama) have no catalog entry -> None."""
+        with mock.patch.object(models_catalog, "_fetch_catalog") as fetch:
+            self.assertIsNone(
+                models_catalog.get_catalog_model_capabilities("ollama", "qwen3:0.6b")
+            )
+        fetch.assert_not_called()
+
+    def test_catalog_failure_returns_none_and_warns(self):
+        """A catalog load failure logs a warning and yields None."""
+        with (
+            mock.patch.object(
+                models_catalog, "_catalog", side_effect=RuntimeError("offline")
+            ),
+            self.assertLogs(level="WARNING"),
+        ):
+            caps = models_catalog.get_catalog_model_capabilities("openai", "gpt-4o")
+        self.assertIsNone(caps)
+
+
 class TestEndpointModelLimits(unittest.TestCase):
     """Tests for probe_endpoint_model_limits (live OpenAI-compatible probe)."""
 

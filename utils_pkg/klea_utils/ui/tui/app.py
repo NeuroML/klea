@@ -99,6 +99,13 @@ Screen > .screen--selection {
     background: $panel;
     padding: 0 1;
 }
+/* One blank row between a collapsible heading and its body, so the heading
+ * never runs straight into its content.  Textual measures padding in whole
+ * terminal rows, so one row is the smallest expressible gap.  This is the
+ * app-wide stylesheet, so every Collapsible in the TUI gets the gap. */
+Collapsible > Contents {
+    padding-top: 1;
+}
 #chat-title {
     height: 1;
     color: $text-muted;
@@ -140,7 +147,7 @@ Screen > .screen--selection {
 _KEY_HINTS_DEFAULT = (
     "Enter send | Ctrl+J newline | / commands | "
     "Ctrl+C copy | Ctrl+G stop | Ctrl+R retry | "
-    "Ctrl+I inspector | Ctrl+Q quit | Ctrl+P more"
+    "Ctrl+T inspector | Ctrl+Q quit | Ctrl+P more"
 )
 
 #: Key-hints line per HITL ask kind, shown while its panel is active.
@@ -183,6 +190,12 @@ def _view_toggle_text(view: str) -> Text:
 
 class KleaTuiScreen(Screen):
     """The single screen: a chat panel and a status panel side by side."""
+
+    # Tab is deliberately left to ``Screen``'s default ``tab -> focus_next``:
+    # a terminal sends Ctrl+I as the same 0x09 byte as Tab, so Tab cannot
+    # reliably toggle the view without breaking focus traversal (and the
+    # composer's ``/`` command completion, which consumes Tab first).  The pane
+    # toggle is ``Ctrl+T`` on the app (see :attr:`KleaTuiApp.BINDINGS`).
 
     def __init__(self, ctx: TuiContext) -> None:
         """Build the screen for *ctx*.
@@ -375,9 +388,8 @@ class KleaTuiScreen(Screen):
     async def action_toggle_view(self) -> None:
         """Toggle the transcript/inspector view.
 
-        Backs the app-level ``ctrl+i`` binding (see :attr:`BINDINGS`): a terminal
-        sends Ctrl+I, so Ctrl+I toggles the view from anywhere on the
-        screen (rather than cycling focus).
+        Backs the app-level ``ctrl+t`` binding (see :attr:`BINDINGS`), so the
+        view toggles from anywhere on the screen.
         """
         await self.toggle_view()
 
@@ -447,7 +459,7 @@ class KleaTuiApp(App[None]):
         Binding("ctrl+c", "copy_selection", "Copy", show=False),
         Binding("ctrl+g", "stop", "Stop"),
         Binding("ctrl+r", "retry", "Retry"),
-        Binding("ctrl+i", "toggle_view", "Inspector"),
+        Binding("ctrl+t", "toggle_view", "Inspector"),
         Binding("ctrl+s", "open_sessions", "Sessions"),
         Binding("ctrl+m", "open_models", "Models"),
         Binding("ctrl+q", "confirm_exit", "Quit"),

@@ -21,7 +21,6 @@ import logging
 from collections.abc import Mapping, MutableMapping
 from typing import TYPE_CHECKING, Any, cast
 
-from rich.markdown import Markdown
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
@@ -32,7 +31,6 @@ from klea_utils.ui.glyphs import get_glyphs, role_marker
 from klea_utils.ui.inspect_format import format_details_block
 from klea_utils.ui.model_config import role_label
 from klea_utils.ui.state import (
-    format_token_usage_by_model,
     format_token_usage_compact,
     format_token_usage_lines,
     missing_credentials,
@@ -140,23 +138,21 @@ def _usage_widgets(
     :param collapsed: Whether the group starts collapsed.
     :returns: A one-item list: the usage collapsible, or the total static.
     """
+    from typing import cast
+
+    from klea_utils.ui.state import TokenUsage, group_usage_by_model
+
     raw_by_model = by_model or {}
-    rows = format_token_usage_by_model(raw_by_model)
-    if not rows:
+    tree = group_usage_by_model(cast("Mapping[str, TokenUsage]", raw_by_model))
+    if not tree:
         return [SelectableStatic(_usage_line(usage), id="status-usage")]
-    # One heading per provider with the model and its usage row indented
-    # beneath it, mirroring the Models collapsible's plain-text indentation.
-    # A model string with no provider prefix groups under its own name, so a
-    # bare (or ``unknown``) key still renders.
-    grouped: dict[str, list[tuple[str, tuple[str, str]]]] = {}
-    for model, _ in rows:
-        parsed = parse_model_name(model)
-        provider = parsed.provider or model
-        grouped.setdefault(provider, []).append(
-            (parsed.model_name or model, format_token_usage_lines(raw_by_model[model]))
-        )
+    # One heading per provider, with the model, its reasoning effort and the
+    # usage lines indented beneath it, mirroring the Models collapsible's
+    # plain-text indentation.  The grouping (and the ``(default)`` effort
+    # label for keys without a variant) comes from the shared helper, so the
+    # web and TUI panes render the same tree.
     widgets: list[SelectableStatic] = []
-    for provider, entries in grouped.items():
+    for provider, models in tree.items():
         widgets.append(
             SelectableStatic(
                 f"- {provider}",
@@ -164,33 +160,45 @@ def _usage_widgets(
                 markup=False,
             )
         )
-        for model, (in_line, out_line) in entries:
+        for model, efforts in models.items():
             # The ids carry the provider as well as the short model name: the
             # ledger key is the full model string, so two providers may expose
             # a model with the same short name and their ids must stay unique.
             widgets.append(
                 SelectableStatic(
-                    f"    {model}",
+                    f"  {model}",
                     id=_section_id(f"usage-{provider}-{model}"),
                     markup=False,
                 )
             )
-            # Input and output totals render on their own lines, one indent
-            # level deeper than the model label above them.
-            widgets.append(
-                SelectableStatic(
-                    f"        {in_line}",
-                    id=_section_id(f"usage-in-{provider}-{model}"),
-                    markup=False,
+            for effort, model_usage in efforts.items():
+                # The effort level is the third level of the tree: a base
+                # model and one of its variants share a provider and short
+                # name, so the effort keeps their ids unique.
+                widgets.append(
+                    SelectableStatic(
+                        f"  {effort}",
+                        id=_section_id(f"usage-{provider}-{model}-{effort}"),
+                        markup=False,
+                    )
                 )
-            )
-            widgets.append(
-                SelectableStatic(
-                    f"        {out_line}",
-                    id=_section_id(f"usage-out-{provider}-{model}"),
-                    markup=False,
+                in_line, out_line = format_token_usage_lines(model_usage)
+                # Input and output totals render on their own lines, one
+                # indent level deeper than the effort label above them.
+                widgets.append(
+                    SelectableStatic(
+                        f"      {in_line}",
+                        id=_section_id(f"usage-in-{provider}-{model}-{effort}"),
+                        markup=False,
+                    )
                 )
-            )
+                widgets.append(
+                    SelectableStatic(
+                        f"      {out_line}",
+                        id=_section_id(f"usage-out-{provider}-{model}-{effort}"),
+                        markup=False,
+                    )
+                )
     return [
         Collapsible(
             *widgets,
@@ -341,7 +349,25 @@ def _section_body(section: Mapping[str, Any]) -> list[SelectableStatic]:
             # line up and markup-like characters are not interpreted.
             body.append(SelectableStatic(display, markup=False))
         else:
-            body.append(SelectableStatic(Markdown(display)))
+            # Mount the display one widget per non-empty line (the same shape
+            # the structured ``content`` path yields) rather than one Rich
+            # ``Markdown`` renderable: that renderable's first block carries its
+            # own top spacing, which Textual does not collapse on top of
+            # ``Collapsible > Contents { padding-top: 1 }``, so a heading was
+            # separated from its first body line by two blank rows.  Mounting
+            # the lines directly leaves that single padding row as the gap.
+            def _sanitize_line(line: str) -> str:
+                indent = line[: len(line) - len(line.lstrip())]
+                text = line.strip()
+                if text.startswith(("- ", "* ")):
+                    text = "\u2022 " + text[2:]
+                return indent + text.replace("**", "").replace("__", "")
+
+            body.extend(
+                SelectableStatic(_sanitize_line(line), markup=False)
+                for line in display.splitlines()
+                if line.strip()
+            )
     elif summary:
         body.append(SelectableStatic(summary, markup=False))
     rendered_details = format_details_block(details)
@@ -564,8 +590,56 @@ class StatusPanel(Vertical):
         padding-left: 0;
         padding-right: 0;
     }
+    /* The plan heading is two lines: the completion metrics, then the full
+     * (whitespace-collapsed, untruncated) goal.  Textual's CollapsibleTitle is
+     * a single-line header by default, so ``height: auto`` lets the second line
+     * show; Textual CSS has no ``white-space`` property (an earlier
+     * ``white-space: pre-line`` attempt failed to parse), so Textual renders
+     * the embedded newline itself.  ``width: 1fr`` pins the header to the
+     * pane's width: measured at 120 and 80 columns, the unconstrained header
+     * grows to its 206-column content width; this rule pins the title to the
+     * pane width instead.  ``CollapsibleTitle`` is itself the ``Static`` that
+     * renders the label (Textual 8 has no descendant ``Static`` or
+     * ``.collapsible--label`` to target), so ``text-wrap``/``text-overflow``
+     * are set on it directly.  ``text-wrap: wrap`` breaks the goal across the
+     * extra lines, and ``text-overflow: fold`` folds a single unbreakable
+     * token -- a path, DOI or URL with no space to break on -- instead of
+     * clipping it, so the whole goal stays readable.
+     * Scoped to the plan section only, so every other section heading keeps its
+     * single-line, ellipsised header. */
+    StatusPanel #status-section-plan > CollapsibleTitle {
+        height: auto;
+        width: 1fr;
+        text-wrap: wrap;
+        text-overflow: fold;
+        /* The goal is bounded to three wrapped lines by the emitter
+         * (``PlanSchema.status_heading`` via ``wrap_plan_goal``), and an
+         * optional prefix now seeds the first of them verbatim, so the title
+         * is at most one metrics row plus those three goal rows.  The row
+         * budget adds one slack row for the title padding: 1 + 3 + 1 = 5.
+         * Pin that height and clip the overflow instead of letting the title
+         * scroll: the wrapped ``#status-scroll`` stays the only scrollable
+         * container in the pane, and the literal ASCII ``...`` lands on the
+         * last painted goal row. */
+        max-height: 5;
+        overflow-y: hidden;
+    }
     StatusPanel Collapsible > Contents {
+        /* A per-edge padding declaration resets the other edges: restate it. */
+        padding-top: 1;
         padding-left: 0;
+    }
+    /* The body's first rendered element carries its own top spacing (the
+     * Markdown renderer's first block), which Textual does not collapse on
+     * top of the Contents padding above, so a section heading was separated
+     * from its first body line by two blank rows.  The Contents padding-top
+     * is the one conventional blank row, so cancel the leading body spacing
+     * only; later blocks keep their spacing.  The web pane cancels the same
+     * first element's top margin (``.status-entry-body .nicegui-markdown``). */
+    StatusPanel .status-section-body > *:first-child,
+    StatusPanel .status-section-body MarkdownBlock:first-of-type {
+        margin-top: 0;
+        padding-top: 0;
     }
     /* A section body is capped from its content (``section_budget_lines``) and
      * scrolls inside itself once it overflows, so an expanded section never

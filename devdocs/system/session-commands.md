@@ -72,10 +72,14 @@ capabilities?: {local_fs, local_shell, file_picker, ...}
    inserts a command when an item is clicked.  The list itself has no keyboard
    navigation (Up/Down, Escape): typing the command and pressing Enter is
    sufficient, and an unconditional Vue key modifier would break Tab focus
-   order out of the chat box.  In the terminal client, Tab completes a bare
+   order out of the chat box.  In both frontends Tab completes a bare
    `/prefix` to the first matching command's name (aliases match too) plus a
-   trailing space; that is the composer's completion, not the list's, and it
-   covers command names only (verbs and argument values are out of scope).
+   trailing space, so the next keystroke starts its arguments, and it leaves
+   the caret at the end of the completed text; that is the composer's
+   completion, not the list's, and it covers command names only (verbs and
+   argument values are out of scope).  A Tab pressed with Shift, Alt, Ctrl or
+   Meta held is not intercepted (the web handler returns without calling
+   `preventDefault`), so modifier+Tab keeps native focus navigation.
 * Backend: `chat_core` recognises a known leading-`/` graph command; the
   graph command node (a conditional edge right after `Initializing`) resolves,
   dispatches to the app registry, mutates state, sets `message_for_user`, and

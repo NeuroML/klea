@@ -46,6 +46,7 @@ from textual.widgets import (
     Label,
     ListView,
     RadioButton,
+    Select,
     Static,
     TextArea,
 )
@@ -99,6 +100,7 @@ async def test_tab_completes_a_slash_command(fake_backend, make_app):
         await pilot.pause()
 
         assert field.text == "/help "
+        assert field.cursor_position == len(field.text)
 
 
 async def test_tab_leaves_unmatched_input_unchanged(fake_backend, make_app):
@@ -1556,7 +1558,7 @@ async def test_exit_command_stops_run_then_quits(fake_backend, make_app, monkeyp
 
 
 async def test_toggle_inspector_view(fake_backend, make_app):
-    """Ctrl+I toggles the inspector view."""
+    """Ctrl+T toggles the inspector view."""
     fake_backend.scripts = [
         [
             {
@@ -1572,25 +1574,25 @@ async def test_toggle_inspector_view(fake_backend, make_app):
         await _submit(pilot, app, "hi")
         await _settle(pilot, app)
         app.screen.query_one("#query-input", TextArea).focus()
-        await pilot.press("ctrl+i")
+        await pilot.press("ctrl+t")
         await pilot.pause()
         inspector = app.screen.query_one("#inspector")
         assert inspector.display is True
         assert list(inspector.query(Collapsible))
         # Toggling back returns to the transcript.
-        await pilot.press("ctrl+i")
+        await pilot.press("ctrl+t")
         await pilot.pause()
         assert inspector.display is False
 
 
-async def test_ctrl_i_toggles_view_from_anywhere(fake_backend, make_app):
-    """Ctrl+I toggles the view even when the query input is not focused."""
+async def test_ctrl_t_toggles_view_from_anywhere(fake_backend, make_app):
+    """Ctrl+T toggles the view even when the query input is not focused."""
     app = make_app()
     async with app.run_test() as pilot:
         await _settle(pilot, app)
         app.screen.query_one("#query-input", TextArea).blur()
         await pilot.pause()
-        await pilot.press("ctrl+i")
+        await pilot.press("ctrl+t")
         await pilot.pause()
         assert app.screen.query_one("#inspector").display is True
 
@@ -1678,22 +1680,27 @@ async def test_status_panel_shows_per_model_usage(fake_backend, make_app):
             model_widget = usage.query_one(
                 f"#{_section_id(f'usage-{provider}-{model_name}')}", SelectableStatic
             )
-            assert str(model_widget.render()) == f"    {model_name}"
+            assert str(model_widget.render()) == f"  {model_name}"
             # The single verbose line is split into separate input and output
             # lines, each one indent level deeper than the model label and
             # together matching the shared verbose format.
             in_line, out_line = format_token_usage_lines(model_usage)
             assert f"{in_line} / {out_line}" == format_token_usage(model_usage)
+            effort_widget = usage.query_one(
+                f"#{_section_id(f'usage-{provider}-{model_name}-default')}",
+                SelectableStatic,
+            )
+            assert "(default)" in str(effort_widget.render())
             in_widget = usage.query_one(
-                f"#{_section_id(f'usage-in-{provider}-{model_name}')}",
+                f"#{_section_id(f'usage-in-{provider}-{model_name}-default')}",
                 SelectableStatic,
             )
-            assert str(in_widget.render()) == f"        {in_line}"
+            assert in_line in str(in_widget.render())
             out_widget = usage.query_one(
-                f"#{_section_id(f'usage-out-{provider}-{model_name}')}",
+                f"#{_section_id(f'usage-out-{provider}-{model_name}-default')}",
                 SelectableStatic,
             )
-            assert str(out_widget.render()) == f"        {out_line}"
+            assert out_line in str(out_widget.render())
 
 
 async def test_status_panel_divider_closes_the_static_usage_area(
@@ -1754,7 +1761,7 @@ async def test_status_panel_divider_closes_the_static_usage_area(
 
         # No blank text element is left after the last usage row.
         last_usage = usage.query_one(
-            f"#{_section_id('usage-out-anthropic-model-a')}", SelectableStatic
+            f"#{_section_id('usage-out-anthropic-model-a-default')}", SelectableStatic
         )
         usage_widgets = list(usage.query(SelectableStatic))
         assert usage_widgets[-1] is last_usage
@@ -2285,7 +2292,7 @@ async def test_inspector_details_with_brackets_render(fake_backend, make_app):
         await _submit(pilot, app, "hi")
         await _settle(pilot, app)
         app.screen.query_one("#query-input", TextArea).focus()
-        await pilot.press("ctrl+i")
+        await pilot.press("ctrl+t")
         await pilot.pause()
         inspector = app.screen.query_one("#inspector")
         for collapsible in inspector.query(Collapsible):
@@ -2553,6 +2560,147 @@ async def test_model_dialog_use_for_all(fake_backend, make_app):
         await pilot.pause()
         assert app.screen.query_one("#model-model-plan", Input).value == "claude"
         assert app.screen.query_one("#model-provider-plan", Input).value == "anthropic"
+
+
+def _model_info_reasoning() -> dict:
+    """A single chat role whose model advertises reasoning-effort levels."""
+    return {
+        "chat": {
+            "model": "openai:gpt-5.6-sol",
+            "modifiable": True,
+            "model_type": "text_generation",
+            "credential": {"provider": "openai", "requires_key": True},
+        }
+    }
+
+
+async def _open_model_dialog_settled(pilot, app) -> ModelDialog:
+    """Open the model dialog and wait for its capability load to finish.
+
+    The dialog fetches the catalogue and the per-provider capabilities in a
+    worker, so the capability widgets are only shaped once that worker ran.
+    Polling on the dialog's loaded roles keeps the wait bounded.
+    """
+    await _settle(pilot, app)
+    await pilot.press("ctrl+m")
+    await _settle(pilot, app)
+    screen = app.screen
+    assert isinstance(screen, ModelDialog)
+    for _ in range(30):
+        if all(role in screen._capabilities for role in screen._roles):
+            break
+        await pilot.pause()
+    return screen
+
+
+async def test_model_dialog_shows_capability_note(fake_backend, make_app):
+    """A model that rejects temperature shows the capability note."""
+    fake_backend.model_info = _model_info()
+    fake_backend.catalogue_capabilities = {
+        "openai": {"gpt-4o": {"temperature": False, "reasoning": False}}
+    }
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        # The note is only shown when ``capability_note`` returns text, which
+        # it does for a model whose catalogue entry forbids temperature.
+        assert screen.query_one("#model-caps-chat").display
+        # No efforts advertised, so the selector stays hidden.
+        assert not screen.query_one("#model-effort-chat", Select).display
+
+
+async def test_model_dialog_effort_select_saves_variant(fake_backend, make_app):
+    """The effort selector offers the advertised values and saves them."""
+    fake_backend.model_info = _model_info_reasoning()
+    fake_backend.catalogue_capabilities = {
+        "openai": {
+            "gpt-5.6-sol": {
+                "temperature": False,
+                "reasoning": True,
+                "reasoning_options": [
+                    {"type": "effort", "values": ["low", "medium", "high"]}
+                ],
+            }
+        }
+    }
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        effort = screen.query_one("#model-effort-chat", Select)
+        assert effort.display
+        assert [value for _label, value in effort._options] == [
+            "",
+            "low",
+            "medium",
+            "high",
+        ]
+        effort.value = "high"
+        await pilot.pause()
+        screen.query_one("#model-save", Button).press()
+        await _settle(pilot, app)
+
+    assert fake_backend.model_overrides == [
+        {
+            "chat_id": "c1",
+            "role": "chat",
+            "payload": {
+                "model": "openai:gpt-5.6-sol#high",
+                "promote_default": True,
+            },
+        }
+    ]
+
+
+def _model_info_reasoning_saved() -> dict:
+    """A chat role whose saved model already carries the ``#high`` variant."""
+    info = _model_info_reasoning()
+    info["chat"]["model"] = "openai:gpt-5.6-sol#high"
+    return info
+
+
+async def test_model_dialog_effort_restored_on_reopen(fake_backend, make_app):
+    """Reopening the dialog restores the saved effort into the selector."""
+    fake_backend.model_info = _model_info_reasoning_saved()
+    fake_backend.catalogue_capabilities = {
+        "openai": {
+            "gpt-5.6-sol": {
+                "temperature": False,
+                "reasoning": True,
+                "reasoning_options": [
+                    {"type": "effort", "values": ["low", "medium", "high"]}
+                ],
+            }
+        }
+    }
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        effort = screen.query_one("#model-effort-chat", Select)
+        assert effort.display
+        assert effort.value == "high"
+
+
+async def test_model_dialog_effort_restored_without_catalogue(fake_backend, make_app):
+    """An uncatalogued model still restores the saved effort variant."""
+    fake_backend.model_info = _model_info_reasoning_saved()
+    fake_backend.catalogue_capabilities = {}
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        effort = screen.query_one("#model-effort-chat", Select)
+        assert effort.display
+        assert effort.value == "high"
+
+
+async def test_model_dialog_unknown_capabilities_hide_widgets(fake_backend, make_app):
+    """An uncatalogued model shows neither widget and does not raise."""
+    fake_backend.model_info = _model_info()
+    fake_backend.catalogue_capabilities = {}
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        assert not screen.query_one("#model-caps-chat").display
+        assert not screen.query_one("#model-effort-chat", Select).display
 
 
 async def test_model_dialog_blocked_while_streaming(

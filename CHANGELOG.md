@@ -52,6 +52,8 @@
 
 ### Changed
 
+- The terminal and web status panes now group token usage by provider, model and reasoning effort the same way, so a model's variants are listed consistently in both clients.
+- The reasoning effort chosen in the model dialog is now kept and restored when a chat is resumed, in both the web and terminal clients.
 - Eval case files now reject an undefined `validation_rule` and the reserved `binary` output format, and may declare `expected_content` as the text a produced file is compared against.
 - An unknown model-override role now aborts `klea-eval run` before any case runs with exit code 2, instead of failing each case.
 - `klea-eval prune` now archives runs that fall outside the retention window instead of deleting them: an older run keeps its `run.json`, `metrics.jsonl` and index line, and only its workspace tree is removed; pass `--purge` to delete the whole run directory and drop its index line as before.
@@ -80,6 +82,11 @@
 
 ### Fixed
 
+- The plan section heading in the terminal status pane now wraps so the whole truncated goal is readable, while every other section heading stays on a single line.
+- Web UI: the usage block's text now starts flush left with the other status-pane labels.
+- Web UI: the usage collapsible's expand arrow is now right-aligned like the chat-name collapsible's.
+- Web UI: the status pane's sticky top section is no longer overlapped by the content scrolled beneath it.
+- Web UI: token usage entries now render as a list, with the provider shown as a list item.
 - HITL dialogs in the terminal now keep their answer controls at the bottom of the panel with the prompt scrolling above them, so a long ask no longer hides or clips its buttons.
 - Stopping a run while a tool is running now leaves a block in the chat for each running call, saying it may still be running and should be terminated manually, and the block is still there after a reload.
 - The tool-execution status section no longer renders a dispatching round's raw tool-call records: it shows only the grouped per-tool lines, so no JSON blob appears in the pane.

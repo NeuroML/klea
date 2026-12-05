@@ -64,6 +64,9 @@ class FakeBackend:
         #: Catalogue providers and per-provider models.
         self.catalogue_providers: list[str] = []
         self.catalogue_models: dict[str, list[str]] = {}
+        #: Per-provider model capabilities, ``{provider: {model: caps}}``, as
+        #: served by the capability endpoint (``?provider=<id>``).
+        self.catalogue_capabilities: dict[str, dict[str, dict[str, Any]]] = {}
         #: Stored credentials (``GET /credentials``).
         self.credentials: list[dict[str, Any]] = []
         #: Recorded ``set_credential`` calls.
@@ -214,6 +217,22 @@ def fake_backend(monkeypatch: pytest.MonkeyPatch) -> FakeBackend:
 
     monkeypatch.setattr(
         "klea_utils.ui.model_config.fetch_catalogue_models", _fetch_catalogue_models
+    )
+
+    async def _fetch_catalogue_capabilities(
+        server_url: str, user_id: str, provider: str
+    ) -> dict[str, dict[str, Any]]:
+        return backend.catalogue_capabilities.get(provider, {})
+
+    monkeypatch.setattr(
+        "klea_utils.ui.model_config.fetch_catalogue_capabilities",
+        _fetch_catalogue_capabilities,
+    )
+    # The dialogs bind the fetcher at import time, so patch their module
+    # attribute too (patching ``model_config`` alone would not rebind it).
+    monkeypatch.setattr(
+        "klea_utils.ui.tui.components.model_dialog.fetch_catalogue_capabilities",
+        _fetch_catalogue_capabilities,
     )
 
     async def _set_model_override(

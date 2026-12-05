@@ -147,8 +147,9 @@ def apply_stream_event(chat: ChatData, event: dict[str, Any]) -> str | None:
         # so nodes can share one section (e.g. a live plan updated by the
         # Planner and the Evaluator) instead of each owning a duplicate.
         section_key = data.get("key") or node
+        heading = str(data.get("heading", ""))
         section = {
-            "heading": data.get("heading", ""),
+            "heading": heading,
             "display": data.get("display", ""),
             "summary": data.get("summary", ""),
             "details": data.get("details", {}),

@@ -60,6 +60,7 @@ variable and never need paired light/dark rules.
 | `--klea-muted` | `#757575` | `#cfcfcf` | labels and secondary text |
 | `--klea-hint` | `#9e9e9e` | `#bdbdbd` | faintest text (Quasar `text-grey-5`) |
 | `--klea-surface` | `#e0e0e0` | `#161616` | bar surfaces (footer); Quasar sets no footer background |
+| `--klea-pane-surface` | `#ffffff` | `#1d1d1d` | opaque sticky status-pane header surface (matches the `--q-dark` drawer grey in dark mode) |
 | `--klea-bubble-user` | `#e8f0fe` | `#1e2a3a` | user transcript block surface |
 | `--klea-bubble-tool` | `#f0f0f0` | `#262626` | tool transcript block surface |
 | `--klea-bubble-system` | `#eef1f6` | `#23272e` | system transcript block surface (a client command's output) |
@@ -185,8 +186,37 @@ themes:
 - `.status-pane` -- the status/panels drawer surface (`status_pane.py`): the
   drawer follows the built-in `--q-dark` panel grey, replacing the `bg-white`
   utility pair whose unlayered declaration beat its `dark:` variant; the rule
-  is a colour rule in `@layer overrides`.  The pane's sticky header carries no
-  background of its own, so it reads straight over the drawer surface.
+  is a colour rule in `@layer overrides`.  The pane's sticky header paints an
+  opaque `--klea-pane-surface` background, so scrolled state sections no longer
+  show through it.
+- `.status-pane-header` -- the sticky header of the status/panels drawer
+  (`status_pane.py`): it paints the opaque `--klea-pane-surface` token so the
+  scrolling sections beneath it stay hidden while the pane scrolls.  This is a
+  colour rule, so it lives in `@layer overrides`.
+- `.models-group` / `.usage-group` -- the flush-left header rows of the model
+  settings and usage sections (`status_pane.py`): a shared unlayered layout
+  rule (`.q-item { padding: 0 !important; min-height: 0 !important; }`) makes
+  the usage header flush left with labels like `mode:` and puts its chevron at
+  the same right edge as the chat-name / Models chevron.  Both header slots
+  wrap their content in the same full-width row
+  (`ui.row().classes("items-center w-full no-wrap py-1")`), so the slot content
+  fills the header and Quasar's trailing expand chevron is pushed to the right
+  edge; without that row the usage chevron sat immediately after the
+  content-sized label.  The chevron is positioned by the markup, not by an
+  extra CSS rule.
+- `.models-list` -- the bulleted list shared by `.models-group` and
+  `.usage-group` (`status_pane.py`): one unlayered layout rule sets
+  `padding-inline-start: 1rem` so both lists indent their markers identically.
+- `.usage-group .models-sublist` -- the nested lists inside the usage section
+  (`status_pane.py`): the usage tree nests one list per level -- provider >
+  model > reasoning effort > usage lines -- and every nested level reuses the
+  `models-sublist` class, so the rule matches that class at any depth
+  (`.usage-group .models-sublist, .usage-group .models-sublist
+  .models-sublist`).  It drops the marker and adds no extra padding, so the
+  nested labels keep their own `pl-4` (model), `pl-9` (effort) and `pl-12`
+  (usage lines) indentation instead of being indented twice.  A plain
+  (unlayered) layout rule: it sets layout only, so it stays outside
+  `@layer overrides`, which is reserved for colour rules.
 - `.chat-bubble--user` / `.chat-bubble--agent` / `.chat-bubble--tool` /
   `.chat-bubble--system` -- the full-width transcript block surfaces
   (`chat_bubble.py`): user tinted, agent transparent, tool neutral, system (a
@@ -203,7 +233,10 @@ themes:
   scroll; `overscroll-behavior: contain` stops the entry's scroll from
   chaining into the pane.  This is a plain (unlayered) layout rule.
 - `.status-entry-body` -- the body of one status-pane section
-  (`status_pane.py`): each body carries a per-section inline `max-height` in
+  (`status_pane.py`): the plan heading carries the truncated goal (cut at 80
+  characters with a `...` marker) plus the completion metrics, and it sits above
+  this body, so it stays visible while the plan's step list scrolls.  Each body
+  carries a per-section inline `max-height` in
   `rem`, computed from that section's own content by the shared,
   frontend-neutral `section_budget_lines`
   (`klea_utils/ui/status_layout.py`, the same helper the TUI applies through
@@ -214,7 +247,7 @@ themes:
   `overscroll-behavior: contain`, so a long section scrolls inside itself
   instead of growing the drawer; the drawer's own `overflow-y-auto` stays
   authoritative for the pane.  Like `.inspector-entry-body`, these are plain
-  layout declarations, so they stay unlayered.
+  layout declarations, so they stay unlayered.  The status collapsible (`.status-entry`) renders one line of space between its heading/summary and its body: `theme.py` gives `.status-entry-body` a `padding-top: 0.5rem`, so the body starts one blank line below the summary, matching the TUI's one-blank-row convention.
 - `.inspector-hint` -- faint inspector label/annotation text; uses the
   derived `hint` role token (`--klea-hint`), so it stays faint in both
   themes.

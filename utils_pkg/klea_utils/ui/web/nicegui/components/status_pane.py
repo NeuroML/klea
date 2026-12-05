@@ -27,7 +27,6 @@ from klea_utils.ui.linkify import linkify_md
 from klea_utils.ui.state import (
     ChatData,
     chats,
-    format_token_usage_by_model,
     format_token_usage_compact,
     format_token_usage_lines,
     missing_credentials,
@@ -92,7 +91,9 @@ def attach_status_pane(ctx: PageContext) -> None:
             )
 
             # Sticky header: stays visible while the state sections scroll.
-            with ui.column().classes("w-full gap-0 p-2 sticky top-0 z-20"):
+            with ui.column().classes(
+                "w-full gap-0 p-2 sticky top-0 z-20 status-pane-header"
+            ):
                 # App-defined context slots (e.g. operating-mode and
                 # tool-access selectors, ADR-0030/ADR-0037).
                 for render in ctx.status_extras:
@@ -210,43 +211,53 @@ def attach_status_pane(ctx: PageContext) -> None:
                 if any(token_usage.values()):
                     total_line = format_token_usage_compact(token_usage)
                     by_model = current_chat.get("token_usage_by_model") or {}
-                    usage_rows = format_token_usage_by_model(by_model)
-                    if usage_rows:
+                    from klea_utils.ui.state import group_usage_by_model
+
+                    tree = group_usage_by_model(by_model)
+                    if tree:
                         # The usage group mirrors the Models collapsible: the
                         # total line is the header and, in the body, one item
                         # per provider holds the per-model usage entries nested
-                        # beneath it, using the shared list styling.  A model
-                        # string with no provider prefix groups under its own
-                        # name, so a bare (or ``unknown``) key still renders.
-                        # Each model's input and output totals render on their
-                        # own lines, one indent level deeper than the model.
-                        grouped: dict[str, list[tuple[str, tuple[str, str]]]] = {}
-                        for model, _ in usage_rows:
-                            parsed = parse_model_name(model)
-                            provider = parsed.provider or model
-                            grouped.setdefault(provider, []).append(
-                                (
-                                    parsed.model_name or model,
-                                    format_token_usage_lines(by_model[model]),
-                                )
-                            )
+                        # beneath it, using the shared list styling.  The
+                        # grouping (and the ``(default)`` effort label for keys
+                        # without a variant) comes from the shared helper, so
+                        # the web and TUI panes render the same tree.  Each
+                        # model's reasoning effort sits under the model and its
+                        # input and output totals one indent level deeper.
                         with ui.expansion().classes(
                             "w-full text-xs usage-group"
                         ) as usage_expansion:
-                            with usage_expansion.add_slot("header"):
+                            with (
+                                usage_expansion.add_slot("header"),
+                                ui.row().classes("items-center w-full no-wrap py-1"),
+                            ):
                                 ui.label(total_line).classes("text-xs mb-0")
                             with ui.element("ul").classes("models-list"):
-                                for provider, entries in grouped.items():
+                                for provider, models in tree.items():
                                     with ui.element("li"):
                                         ui.label(provider).classes("text-xs")
-                                        with ui.element("ul"):
-                                            for model, (in_line, out_line) in entries:
+                                        with ui.element("ul").classes("models-sublist"):
+                                            for model, efforts in models.items():
                                                 with ui.element("li"):
                                                     ui.label(model).classes(
                                                         "text-xs pl-4"
                                                     )
-                                                    ui.label(in_line).classes("pl-8")
-                                                    ui.label(out_line).classes("pl-8")
+                                                    for effort in efforts:
+                                                        model_usage = efforts[effort]
+                                                        ui.label(effort).classes(
+                                                            "text-xs pl-4"
+                                                        )
+                                                        in_line, out_line = (
+                                                            format_token_usage_lines(
+                                                                model_usage
+                                                            )
+                                                        )
+                                                        ui.label(in_line).classes(
+                                                            "pl-8"
+                                                        )
+                                                        ui.label(out_line).classes(
+                                                            "pl-8"
+                                                        )
                         # A state key distinct from the models group, so the
                         # two expansions toggle independently.
                         usage_expansion.bind_value(ctx, "status_usage_expanded")
@@ -352,7 +363,32 @@ def attach_status_pane(ctx: PageContext) -> None:
                             ),
                             ui.row().classes("w-full flex-nowrap items-center"),
                         ):
-                            ui.label(section.get("heading", node_label))
+                            # ``whitespace-pre-line`` keeps the newline the plan
+                            # heading uses to put the goal on its own line
+                            # (``PlanSchema.status_heading``); HTML would
+                            # otherwise collapse it to a single line.
+                            heading_label = ui.label(
+                                section.get("heading", node_label)
+                            ).classes("whitespace-pre-line")
+                            if node_label == "plan":
+                                # The plan heading carries one metrics row, up
+                                # to three wrapped goal lines (the first seeded
+                                # verbatim by an optional prefix) and one slack
+                                # row for padding: a five-row budget.  The
+                                # explicit ``line-height`` makes that budget
+                                # deterministic (the drawer is a fixed 420px),
+                                # so a pathological heading cannot grow the
+                                # sticky header; the literal ASCII ``...`` from
+                                # the wrapper lands on the last painted row.
+                                # No scroll or overflow element is added inside
+                                # <summary> -- the drawer keeps the only pane
+                                # scroll -- and no browser ellipsis (U+2026, not
+                                # ASCII) is used.
+                                heading_label.style(
+                                    "line-height: 1.25rem;"
+                                    " max-height: 6.25rem;"
+                                    " overflow: hidden"
+                                )
                         # The body is capped from its own content by the shared
                         # helper, so one long section (the plan, a busy tool
                         # round) scrolls inside itself instead of growing the

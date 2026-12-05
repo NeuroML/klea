@@ -222,6 +222,25 @@ layer, not by nodes.
 
 ## More Information
 
+* Token-usage ledger key granularity (deferred hardening): the ledger
+  (`token_usage_ledger`) stays keyed by the full effective model string,
+  exactly as it reaches the API, so a reasoning effort stays implicit as
+  the `#<variant>` suffix of that key (`openai:gpt-4o#high`).  An explicit
+  effort component in the key, or a dedicated `reasoning_effort` field on
+  `TokenUsage`, is deliberately deferred: the model string is already the
+  identity the model resolution layers (ADR-0042) produce and persist, so
+  re-keying would change the `usage` / `usage_by_model` event shape and
+  the stored ledger without a present need.  Both frontends instead
+  derive the provider / model / effort grouping from the existing key
+  through the shared `group_usage_by_model` helper in
+  `klea_utils.ui.state`, so the terminal and web status panes stay
+  consistent, and a future explicit field would only have to change that
+  one helper.  The same encoding is what the model dialogs persist: the
+  reasoning effort chosen in the dialog is stored as the `#variant` of the
+  per-role override model string for both chat and session scope, so it is
+  reloaded by `models/active` when a chat is resumed.  No explicit effort
+  field and no schema change are introduced, and the explicit-effort key
+  hardening above remains deferred.
 * Update (2026-10-15): the "stream-only -> hydrate" principle behind the
   ``context`` endpoint is extended to the rest of the stream-derived UI state.
   The inspection pane (``inspector_entries``) and the status pane

@@ -505,16 +505,15 @@ def attach_autocomplete(ctx: PageContext, text: Any, suggestions: Any) -> None:
     # the right choice for click-triggered context menus (e.g. the chat-list
     # row menu).
     #
-    # NOTE (future reference): keyboard navigation (Up/Down to highlight, Tab
-    # to complete, Escape to close) is deliberately not implemented.  The
-    # command is fully usable by typing it and pressing Enter, so this list is
-    # an enhancement, not the only path.  A Vue key modifier such as
-    # ``keydown.tab.exact.prevent`` is unconditional: it would block plain Tab
-    # (breaking focus order out of the chat box) even while the list is
-    # closed.  Doing it properly needs a client-side ``js_handler`` that
-    # conditionally calls ``preventDefault()``, plus combobox ARIA wiring.
-    # Revisit only if the catalogue grows enough that typing the full command
-    # becomes a chore.
+    # NOTE (future reference): Up/Down highlighting and Escape-to-close are
+    # deliberately not implemented.  The command is fully usable by typing it
+    # and pressing Enter, so this list is an enhancement, not the only path.
+    # Tab *completion* is implemented below (see ``_complete``): it needs a
+    # client-side ``js_handler`` that conditionally calls ``preventDefault()``,
+    # because an unconditional ``keydown.tab.exact.prevent`` would block plain
+    # Tab and break focus order out of the chat box.  Combobox ARIA wiring
+    # remains to do.  Revisit only if the catalogue grows enough that typing
+    # the full command becomes a chore.
 
     #: A suggestion row: ``(insert_text, usage, summary)``.
     def _command_rows(prefix: str) -> list[tuple[str, str, str]]:
@@ -563,6 +562,9 @@ def attach_autocomplete(ctx: PageContext, text: Any, suggestions: Any) -> None:
         # hides the list (the trailing space ends the completion).
         logger.debug(f"autocomplete: chose {insert!r}")
         text.value = insert
+        # The click put the focus on the row and a server-side assignment
+        # leaves the caret where it was, so pin it to the end for typing.
+        _place_caret_at_end(text)
 
     def _refresh(_event: Any = None) -> None:
         value = text.value or ""
@@ -609,6 +611,74 @@ def attach_autocomplete(ctx: PageContext, text: Any, suggestions: Any) -> None:
     # no longer a command prefix, so no blur handler is needed.
     text.on_value_change(_refresh)
     logger.debug("autocomplete: on_value_change registered")
+
+    def _complete() -> bool:
+        """Complete a bare ``/prefix`` to its first match (Tab completion).
+
+        Mirrors the terminal frontend: only a bare ``/prefix`` (no space)
+        completes, to the first matching command's name plus a trailing
+        space, so the next keystroke starts the command's arguments.
+
+        :returns: ``True`` when the value was completed.
+        """
+        value = text.value or ""
+        if not value.startswith("/") or " " in value:
+            return False
+        matches = _matches(value)
+        if not matches:
+            return False
+        insert = matches[0][0]
+        logger.debug(f"autocomplete: Tab completed {value!r} to {insert!r}")
+        text.value = insert
+        _place_caret_at_end(text)
+        return True
+
+    # Tab completes a bare ``/prefix`` (see the note above).  The client-side
+    # ``js_handler`` calls ``preventDefault()`` only for a candidate, so plain
+    # Tab still moves focus out of the chat box; it returns ``true`` to send
+    # the key to Python and ``false`` to keep it local.
+    text.on(
+        "keydown.tab",
+        _complete,
+        js_handler="""
+            (event) => {
+                const value = (event.target && event.target.value) || "";
+            if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+                return false;
+            }
+                if (!value.startsWith("/") || value.includes(" ")) {
+                    return false;
+                }
+                event.preventDefault();
+                return true;
+            }
+        """,
+    )
+    logger.debug("autocomplete: Tab completion registered")
+
+
+def _place_caret_at_end(text: Any) -> None:
+    """Move the browser caret to the end of *text*'s value.
+
+    Assigning ``value`` from the server does not reliably reposition the
+    caret, and a click on a suggestion row leaves the focus on that row, so
+    the caret is pinned explicitly in the next browser tick (once the new
+    value has rendered) and the field regains focus.
+
+    :param text: The chat ``ui.textarea`` element.
+    """
+    ui.run_javascript(
+        f"""
+        setTimeout(() => {{
+            const root = document.getElementById("c{text.id}");
+            const field = root ? root.querySelector("textarea") : null;
+            if (!field) return;
+            field.focus();
+            const end = field.value.length;
+            field.setSelectionRange(end, end);
+        }}, 0);
+        """
+    )
 
 
 def _render(ctx: PageContext, text: str) -> None:

@@ -35,7 +35,7 @@ do
     if [ -d "${d}/tests" ]
     then
         pushd "$d" || exit 1
-        pytest -v -n auto
+        pytest -v -n auto -q -m "not localonly"
         popd || exit 1
     fi
 done

@@ -132,3 +132,103 @@ def section_budget_lines(section: Mapping[str, Any] | None) -> int:
     clamped = max(MIN_LINES, min(MAX_LINES, lines))
     banded = math.ceil(clamped / BAND_LINES) * BAND_LINES
     return max(MIN_LINES, min(MAX_LINES, banded))
+
+
+#: Default maximum number of lines a wrapped plan goal may occupy.
+MAX_PLAN_GOAL_LINES = 3
+
+#: Default wrap width for a plan goal: the status pane's inner width at 80
+#: columns (mirrors ``PermissionPanel.STEP_HEADING_WRAP_CHARS``).
+PLAN_GOAL_WRAP_CHARS = 76
+
+#: Marker appended to a plan goal that had to be cut to the bound.
+PLAN_GOAL_ELLIPSIS = "..."
+
+
+def wrap_plan_goal(
+    text: str,
+    *,
+    prefix: str = "",
+    max_lines: int = MAX_PLAN_GOAL_LINES,
+    width: int = PLAN_GOAL_WRAP_CHARS,
+) -> str:
+    """Return a whitespace-collapsed, bounded plan goal as wrapped lines.
+
+    The plan heading shows the goal on its own line(s) below the completion
+    metrics.  An unbounded goal (a pasted paragraph, a long DOI or URL) would
+    otherwise grow the status pane, so it is collapsed and bounded here: every
+    whitespace run becomes a single space, an optional *prefix* seeds the first
+    line verbatim, the remaining text is space-wrapped to *width* (the words on
+    the prefixed first line only as far as ``width - len(prefix)``), and at
+    most *max_lines* lines are kept.  A cut tail ends in an
+    ASCII ``...`` (trimmed so the last line still fits *width*), and a single
+    token too wide for the room left on its line -- a path, DOI or URL with no
+    space to break on -- moves to a fresh line and, only when it is wider than
+    *width* itself, is cut, so it can never defeat the bound.  Text that fits
+    is returned unchanged apart from the whitespace collapse.
+
+    :param text: The plan goal text (possibly empty or ``None``).
+    :param prefix: Text seeded verbatim at the start of the first line (for
+        example a ``"Goal:"`` label), with its trailing whitespace dropped so
+        the first goal word follows after exactly one separator space.  The
+        words that follow it share line 1
+        only as far as the reduced ``width - len(prefix)`` budget, so the whole
+        line still fits *width*; lines 2..*max_lines* keep the full *width*.  A
+        prefix wider than *width* is still emitted verbatim, but the reduced
+        budget is held to a minimum of one character so the wrapper cannot loop
+        or drop the first line.  The default (no prefix) leaves the wrapping
+        unchanged.
+    :param max_lines: The maximum number of lines to return (at least one).
+    :param width: The wrap width in characters (at least one).
+    :returns: The bounded goal lines, ``"\\n"``-separated; ``""`` when there
+        is no goal text.
+    """
+    # The prefix seeds line 1; its trailing whitespace is dropped so the
+    # first goal word follows after exactly one separator space.
+    prefix = str(prefix or "").rstrip()
+    collapsed = " ".join(str(text or "").split())
+    if not collapsed or max_lines < 1:
+        return ""
+    width = max(1, width)
+    keep = max(1, width - len(PLAN_GOAL_ELLIPSIS))
+    lines: list[str] = []
+    # The prefix seeds line 1 verbatim, so only the words that follow it have to
+    # fit the remaining width.  The guard keeps a pathologically wide prefix
+    # from producing a zero (or negative) budget, which would never let the
+    # over-long-token split below terminate.
+    head = str(prefix or "")
+    current = head
+    budget = max(1, width - len(head)) if head else width
+    for word in collapsed.split():
+        # A token wider than the line it would be placed on is cut itself, so
+        # an unbreakable path/DOI/URL cannot produce one over-long line.  The
+        # first line's reduced budget (the prefix consumes part of it) only
+        # decides the wrap: a token that still fits on a fresh, full-width
+        # line is flushed there whole instead of being cut with a spurious
+        # marker, so ``...`` means the text was actually cut.
+        while len(word) > budget:
+            if current:
+                lines.append(current)
+                current = ""
+                budget = width
+                continue
+            lines.append(word[:keep].rstrip() + PLAN_GOAL_ELLIPSIS)
+            word = word[keep:]
+        if not current:
+            current = word
+        elif len(current) + 1 + len(word) <= width:
+            current = f"{current} {word}"
+        else:
+            lines.append(current)
+            current = word
+            budget = width
+    if current:
+        lines.append(current)
+    if len(lines) <= max_lines:
+        return "\n".join(lines)
+    kept = lines[:max_lines]
+    last = kept[-1]
+    if len(last) + len(PLAN_GOAL_ELLIPSIS) > width:
+        last = last[:keep].rstrip()
+    kept[-1] = f"{last}{PLAN_GOAL_ELLIPSIS}"
+    return "\n".join(kept)

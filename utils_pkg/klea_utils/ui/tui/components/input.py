@@ -162,5 +162,8 @@ class QueryTextArea(TextArea):
         if not matches:
             return False
         self.text = f"/{matches[0].name} "
+        # Assigning the text resets the caret to the start of the buffer; move
+        # it to the end so the user keeps typing after the completed command.
+        self.cursor_position = len(self.text)
         logger.debug("Completed %r to /%s", value, matches[0].name)
         return True

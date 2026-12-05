@@ -37,6 +37,7 @@ from .errors import LLMInvocationErrorCategory
 from .imports import require_extra
 from .models_catalog import (
     MODELS_DEV_PROVIDERS_IGNORED,
+    get_catalog_model_capabilities,
     get_catalog_model_limits,
     get_provider_api_key_env,
     get_provider_endpoint,
@@ -53,13 +54,30 @@ class ParsedModelName(NamedTuple):
     provider: str | None
     model_name: str
     suffix: str | None
-    #: Model variant.  Not supported yet, so ``None`` for now.
+    #: Optional variant, taken from a trailing ``#variant`` segment.
     variant: str | None = None
 
 
 #: Providers where ``model:tag`` is part of the model id itself (not a Klea
 #: suffix).  Example: ``ollama:qwen3:0.6b``, ``openrouter:org/model:free``.
 PROVIDERS_WITH_MODEL_TAG: frozenset[str] = frozenset({"ollama", "openrouter"})
+
+
+def _split_variant(model: str) -> tuple[str, str | None]:
+    """Split a model id into the model name and an optional ``#variant``.
+
+    The split is on the *last* ``#`` so an id that contains one is kept
+    whole; an empty variant (a trailing ``#``) becomes ``None``, and a
+    ``#`` without a model in front of it is left untouched, so the
+    no-variant path is unchanged.
+
+    :param model: Model id, possibly carrying a ``#variant`` segment.
+    :returns: The model id and the variant, or ``None``.
+    """
+    name, sep, variant = model.rpartition("#")
+    if not sep or not name:
+        return model, None
+    return name, (variant or None)
 
 
 def parse_model_name(raw: str) -> ParsedModelName:
@@ -72,6 +90,10 @@ def parse_model_name(raw: str) -> ParsedModelName:
     URL, and so on).  For ``ollama`` and ``openrouter`` it is kept on the
     model name instead, because those providers use ``model:tag`` ids.
 
+    A trailing ``#variant`` on the model part is split off into
+    :attr:`ParsedModelName.variant` (on the last ``#``; an empty variant
+    means no variant).  Without a ``#`` the model part is untouched.
+
     Examples:
 
     * ``ollama:bge-m3:latest`` -> provider=ollama, model=bge-m3:latest, suffix=None
@@ -80,6 +102,7 @@ def parse_model_name(raw: str) -> ParsedModelName:
     * ``custom:model:https://example.com/v1`` -> provider=custom, model=model, suffix=https://example.com/v1
     * ``openai:gpt-4o`` -> provider=openai, model=gpt-4o, suffix=None
     * ``bge-m3`` -> provider=None, model=bge-m3, suffix=None
+    * ``openai:gpt-4o#thinking`` -> provider=openai, model=gpt-4o, variant=thinking
 
     :param raw: Model name with optional provider prefix
     :returns: Parsed model name components
@@ -87,7 +110,10 @@ def parse_model_name(raw: str) -> ParsedModelName:
     parts = raw.split(":", 2)
 
     if len(parts) == 1:
-        return ParsedModelName(provider=None, model_name=raw, suffix=None)
+        model_name, variant = _split_variant(raw)
+        return ParsedModelName(
+            provider=None, model_name=model_name, suffix=None, variant=variant
+        )
 
     provider = parts[0].lower()
     if not provider:
@@ -96,14 +122,21 @@ def parse_model_name(raw: str) -> ParsedModelName:
         raise ValueError(f"Invalid model name {raw!r}: missing model after ':'")
 
     if len(parts) == 2:
-        return ParsedModelName(provider=provider, model_name=parts[1], suffix=None)
-
-    if provider in PROVIDERS_WITH_MODEL_TAG:
+        model_name, variant = _split_variant(parts[1])
         return ParsedModelName(
-            provider=provider, model_name=f"{parts[1]}:{parts[2]}", suffix=None
+            provider=provider, model_name=model_name, suffix=None, variant=variant
         )
 
-    return ParsedModelName(provider=provider, model_name=parts[1], suffix=parts[2])
+    if provider in PROVIDERS_WITH_MODEL_TAG:
+        model_name, variant = _split_variant(f"{parts[1]}:{parts[2]}")
+        return ParsedModelName(
+            provider=provider, model_name=model_name, suffix=None, variant=variant
+        )
+
+    model_name, variant = _split_variant(parts[1])
+    return ParsedModelName(
+        provider=provider, model_name=model_name, suffix=parts[2], variant=variant
+    )
 
 
 #: Providers that do not take a custom URL in the model string.  For
@@ -117,14 +150,19 @@ PROVIDERS_WITHOUT_CUSTOM_URL: frozenset[str] = frozenset(
 
 
 def join_model_string(
-    provider: str | None, model_name: str, suffix: str | None = None
+    provider: str | None,
+    model_name: str,
+    suffix: str | None = None,
+    variant: str | None = None,
 ) -> str:
     """Join model name components back into a model string.
 
     The inverse of :func:`parse_model_name`, used by the model selection
     UIs on save.  Gives ``provider:model_name``, or
     ``provider:model_name:suffix`` when a suffix (e.g. a custom endpoint
-    URL) is set.
+    URL) is set.  A variant is re-appended to the model part as
+    ``model_name#variant``; without one the string is exactly what it
+    would have been before.
 
     Without a provider the model name is returned as it is, so a full
     model string typed straight into the model field still works.
@@ -132,13 +170,17 @@ def join_model_string(
     :param provider: Klea provider id, e.g. ``"openai"``.
     :param model_name: Model id within the provider, e.g. ``"gpt-4o"``.
     :param suffix: Optional third segment.
+    :param variant: Optional variant, appended as ``#variant``.
     :returns: The model string, or ``""`` when no model name is set.
     """
     provider = (provider or "").strip().lower()
     model_name = model_name.strip()
     suffix = (suffix or "").strip()
+    variant = (variant or "").strip()
     if not model_name:
         return ""
+    if variant:
+        model_name = f"{model_name}#{variant}"
     if not provider:
         return model_name
     return f"{provider}:{model_name}:{suffix}" if suffix else f"{provider}:{model_name}"
@@ -1741,6 +1783,178 @@ def apply_provider_overrides(
     overrides["default_headers"] = {**headers, **existing}
 
 
+def _catalog_reasoning_option(caps: Any, option_type: str) -> dict[str, Any] | None:
+    """Return the advertised reasoning option of *option_type*, or ``None``.
+
+    Catalogue entries are raw dicts with a ``type`` and, optionally,
+    ``values``/``max``; anything that is not a dict is ignored.
+
+    :param caps: A ``ModelCapabilities`` record from the catalogue.
+    :param option_type: The option type to look for (``effort``,
+        ``toggle``, ``budget_tokens``).
+    :returns: The matching option dict, or ``None`` when not advertised.
+    """
+    for option in caps.reasoning_options or []:
+        if isinstance(option, dict) and option.get("type") == option_type:
+            return option
+    return None
+
+
+def apply_model_capabilities(overrides: dict[str, Any]) -> None:
+    """Gate sampling parameters and inject reasoning settings (in place).
+
+    Called once at the end of :meth:`LLMModel.build_config`, after the
+    five-layer merge, so node-level temperatures are filtered too.  Models
+    that are missing from the models.dev catalogue (local ollama, an
+    uncatalogued model id, or an offline catalogue) are left completely
+    untouched, so existing behaviour is unchanged.
+
+    * ``temperature`` is removed only when the catalogue says the model
+      does not accept it.
+    * ``reasoning_effort``, ``thinking_budget_tokens`` and
+      ``enable_thinking`` are validated against the model's advertised
+      ``reasoning_options`` and translated into the provider's wire
+      parameter.  These intermediate keys are always popped, so they never
+      reach a provider constructor as unknown kwargs.
+
+    :param overrides: The merged ``config["configurable"]`` dict.
+    """
+    provider = overrides.get("model_provider") or "openai"
+    model = overrides.get("model")
+    if not isinstance(model, str) or not model:
+        return
+
+    caps = get_catalog_model_capabilities(provider, model)
+    if caps is None:
+        # Uncatalogued provider/model or an unavailable catalogue: change
+        # nothing at all.
+        return
+    logger.debug(f"apply_model_capabilities:\n{caps = }")
+
+    if caps.temperature is False and overrides.pop("temperature", None) is not None:
+        logger.debug(
+            "apply_model_capabilities: %s/%s rejects temperature; removed it",
+            provider,
+            model,
+        )
+
+    effort = overrides.pop("reasoning_effort", None)
+    budget = overrides.pop("thinking_budget_tokens", None)
+    enable_thinking = overrides.pop("enable_thinking", None)
+    if effort is None and budget is None and enable_thinking is None:
+        return
+
+    if caps.reasoning is not True:
+        logger.warning(
+            "apply_model_capabilities: %s/%s does not advertise reasoning; "
+            "dropping reasoning parameters",
+            provider,
+            model,
+        )
+        return
+
+    effort_option = _catalog_reasoning_option(caps, "effort")
+    budget_option = _catalog_reasoning_option(caps, "budget_tokens")
+    toggle_option = _catalog_reasoning_option(caps, "toggle")
+
+    effort_value: str | None = None
+    if effort is not None:
+        allowed = effort_option.get("values") if effort_option else None
+        if isinstance(allowed, list) and effort in allowed:
+            effort_value = str(effort)
+        else:
+            logger.warning(
+                "apply_model_capabilities: %s/%s does not support "
+                "reasoning_effort=%r; dropping it",
+                provider,
+                model,
+                effort,
+            )
+
+    budget_value: int | None = None
+    if budget is not None:
+        if budget_option is None:
+            logger.warning(
+                "apply_model_capabilities: %s/%s does not support "
+                "thinking_budget_tokens; dropping it",
+                provider,
+                model,
+            )
+        elif not isinstance(budget, int) or isinstance(budget, bool):
+            logger.warning(
+                "apply_model_capabilities: %s/%s got a non-integer "
+                "thinking_budget_tokens=%r; dropping it",
+                provider,
+                model,
+                budget,
+            )
+        else:
+            max_budget = budget_option.get("max")
+            if isinstance(max_budget, int) and budget > max_budget:
+                logger.warning(
+                    "apply_model_capabilities: %s/%s thinking_budget_tokens=%r "
+                    "exceeds the advertised max %r; dropping it",
+                    provider,
+                    model,
+                    budget,
+                    max_budget,
+                )
+            else:
+                budget_value = budget
+
+    if provider == "anthropic":
+        # Anthropic Messages API: reasoning is expressed as ``thinking``.
+        # ``effort`` is not part of that surface, so it is dropped.
+        thinking: dict[str, Any] = {}
+        if budget_value is not None:
+            thinking = {"type": "enabled", "budget_tokens": budget_value}
+        elif toggle_option is not None and enable_thinking is not False:
+            thinking = {"type": "enabled"}
+        if thinking:
+            overrides["thinking"] = thinking
+            logger.debug(
+                "apply_model_capabilities: %s/%s -> %s",
+                provider,
+                model,
+                thinking,
+            )
+        return
+
+    # Chat Completions surface: everything goes through ``extra_body`` so a
+    # provider class that does not declare the field is not handed an
+    # unknown constructor kwarg.  ``budget_tokens`` has no Chat Completions
+    # wire parameter and is deferred.
+    wire: dict[str, Any] = {}
+    if effort_value is not None:
+        wire["reasoning_effort"] = effort_value
+    elif toggle_option is not None and enable_thinking is not False:
+        ladder = effort_option.get("values") if effort_option else None
+        if isinstance(ladder, list) and "none" in ladder:
+            wire["reasoning_effort"] = "none"
+        else:
+            logger.debug(
+                "apply_model_capabilities: %s/%s toggle reasoning has no "
+                "Chat Completions wire parameter; skipping",
+                provider,
+                model,
+            )
+    if budget_value is not None:
+        logger.debug(
+            "apply_model_capabilities: %s/%s budget_tokens has no "
+            "Chat Completions wire parameter; skipping",
+            provider,
+            model,
+        )
+    if not wire:
+        return
+    extra_body = overrides.get("extra_body")
+    if not isinstance(extra_body, dict):
+        extra_body = {}
+    extra_body.update(wire)
+    overrides["extra_body"] = extra_body
+    logger.debug("apply_model_capabilities: %s/%s -> %s", provider, model, wire)
+
+
 #: Base URL attribute names on the concrete chat model classes returned by
 #: ``_ConfigurableModel._model()``.  Each provider exposes its resolved
 #: endpoint under a different attribute (e.g. ``ChatOpenAI.openai_api_base``,
@@ -2018,6 +2232,13 @@ class LLMModel(BaseModel):
         apply_provider_overrides(
             overrides, session_id=session_id, user_agent=self.user_agent
         )
+
+        # Per-model parameter gating from the models.dev catalogue: drop
+        # ``temperature`` where the model rejects it and translate any
+        # requested reasoning settings into the provider's wire parameter.
+        # Runs on the fully merged dict, so node-level temperatures are
+        # covered too.  Uncatalogued models are left untouched.
+        apply_model_capabilities(overrides)
 
         # Disable model streaming.  ``astream_events`` (the graph runner)
         # forces chat models to stream, and LangChain's streamed

@@ -853,13 +853,14 @@ class ToolsCallerNode(
         plan = getattr(state, "plan", None)
         if plan is None or not hasattr(plan, "render") or not dispatched:
             return None
-        goal = _plan_goal_line(getattr(state, "goal", None))
+        goal_state = getattr(state, "goal", None)
+        goal = _plan_goal_line(goal_state)
         display = plan.render(markdown=True, current_numbers=set(dispatched))
         if goal:
             display = f"{goal}\n\n{display}"
         self.logger.debug(f"{dispatched = }\n{goal = }")
         return NodeStreamData(
-            heading=plan.status_heading(),
+            heading=plan.status_heading(goal=getattr(goal_state, "goal", "") or ""),
             summary=f"{len(plan.step_list)} step(s); status={plan.status}",
             display=display,
             key="plan",

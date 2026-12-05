@@ -568,6 +568,7 @@ async def test_status_pane_renders_no_empty_details_container(fake_backend, util
 async def test_status_pane_shows_per_model_usage(fake_backend, utils_user):
     """The pane shows the thread total plus one row per model."""
     from klea_utils.ui.state import (
+        DEFAULT_EFFORT_LABEL,
         TokenUsage,
         TokenUsageByModel,
         ensure_chat,
@@ -620,10 +621,7 @@ async def test_status_pane_shows_per_model_usage(fake_backend, utils_user):
     # usage entry nested beneath its provider heading and rendered like the
     # total line.
     usage_group.value = True
-    labels = {
-        getattr(label, "text", ""): label
-        for label in utils_user.find(ui.label).elements
-    }
+    labels = list(utils_user.find(ui.label).elements)
 
     def _css_classes(label) -> str:
         """Return a rendered label's CSS classes (version tolerant)."""
@@ -635,24 +633,39 @@ async def test_status_pane_shows_per_model_usage(fake_backend, utils_user):
             return " ".join(str(name) for name in classes)
         return str(classes)
 
+    def _with_text(text: str) -> list:
+        """Return every rendered label whose text is exactly *text*."""
+        return [label for label in labels if getattr(label, "text", "") == text]
+
+    texts = {getattr(label, "text", "") for label in labels}
+
     for model, usage in by_model.items():
         provider, _, model_name = model.partition(":")
-        assert provider in labels
-        assert model_name in labels
+        assert provider in texts
+        assert model_name in texts
         # The single verbose line is split into separate input and output
         # lines, each rendered on its own and together matching the shared
         # verbose format.
         in_line, out_line = format_token_usage_lines(usage)
-        assert in_line in labels
-        assert out_line in labels
+        assert in_line in texts
+        assert out_line in texts
         assert f"{in_line} / {out_line}" == format_token_usage(usage)
-        # The provider heads its own list item; the model is indented by the
-        # shared ``pl-4`` class and each usage line sits one level deeper.
-        assert "pl-4" not in _css_classes(labels[provider])
-        assert "pl-4" in _css_classes(labels[model_name])
-        assert "pl-8" in _css_classes(labels[in_line])
-        assert "pl-8" in _css_classes(labels[out_line])
-    assert not any("{}" in text for text in labels)
+        # The usage tree nests four levels: the provider heads its own list
+        # item, the model is indented by the shared ``pl-4`` class, the
+        # reasoning-effort row (the ``(default)`` bucket, since these ledger
+        # keys carry no ``#variant``) by ``pl-9``, and each usage line one
+        # level deeper again by ``pl-12``.
+        for label in _with_text(provider):
+            assert "pl-4" not in _css_classes(label)
+        for label in _with_text(model_name):
+            assert "pl-4" in _css_classes(label)
+        effort_rows = _with_text(DEFAULT_EFFORT_LABEL)
+        assert effort_rows, f"no {DEFAULT_EFFORT_LABEL} reasoning-effort row"
+        for label in effort_rows:
+            assert "pl-9" in _css_classes(label)
+        for label in _with_text(in_line) + _with_text(out_line):
+            assert "pl-12" in _css_classes(label)
+    assert not any("{}" in text for text in texts)
 
 
 async def test_status_pane_divider_closes_the_static_usage_area(
@@ -836,4 +849,207 @@ async def test_status_pane_renders_the_role_markers(fake_backend, utils_user):
     assert "mb-2" in _label_classes(f"{UNICODE_GLYPHS.marker_ok} first spaced item")
     assert "mb-2" not in _label_classes(
         f"{UNICODE_GLYPHS.marker_ok} second spaced item"
+    )
+
+
+def _request_json(request) -> dict:
+    """Return a recorded request's JSON body (version tolerant)."""
+    import json
+
+    payload = getattr(request, "json", None)
+    if isinstance(payload, dict):
+        return payload
+    if callable(payload):
+        try:
+            body = payload()
+        except (ValueError, TypeError):
+            body = None
+        if isinstance(body, dict):
+            return body
+    raw = getattr(request, "content", b"") or b""
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "replace")
+    if not raw:
+        return {}
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
+def _model_settings_button(user):
+    """Return the status pane's model-settings (gear) button."""
+    buttons = list(user.find(ui.button).elements)
+
+    def _icon(button) -> str:
+        props = getattr(button, "_props", None)
+        if isinstance(props, dict):
+            return str(props.get("icon", "") or "")
+        return ""
+
+    def _haystack(button) -> str:
+        parts = [
+            getattr(button, "_props", ""),
+            getattr(button, "text", ""),
+            getattr(button, "_tooltip", ""),
+        ]
+        return " ".join(str(part or "") for part in parts).lower()
+
+    # The status pane's gear is the only button whose icon is exactly
+    # ``settings``; the header's exit button uses ``power_settings_new``,
+    # which must never be mistaken for it.
+    matches = [
+        button
+        for button in buttons
+        if _icon(button) == "settings" and "power_settings_new" not in _haystack(button)
+    ]
+    if not matches:
+        matches = [
+            button
+            for button in buttons
+            if "choose models" in _haystack(button)
+            and "power_settings_new" not in _haystack(button)
+        ]
+    assert matches, "the status pane must render a model-settings button"
+    return matches[0]
+
+
+def _effort_select(user):
+    """Return the model dialog's reasoning-effort select."""
+    selects = [
+        element
+        for element in user.find(ui.select).elements
+        if str(getattr(element, "label", "") or "") == "Reasoning effort"
+    ]
+    assert selects, "the model dialog must render a reasoning-effort select"
+    return selects[0]
+
+
+def _save_button(user):
+    """Return the model dialog's Save button."""
+    buttons = [
+        button
+        for button in user.find(ui.button).elements
+        if str(getattr(button, "text", "") or "").strip() == "Save"
+    ]
+    assert buttons, "the model dialog must render a Save button"
+    return buttons[0]
+
+
+async def _open_model_dialog(user) -> None:
+    """Open the chat-scope model dialog from the status pane's gear button."""
+    UserInteraction(user, {_model_settings_button(user)}, None).click()
+    await user.should_see("Models for this chat", retries=50)
+
+
+async def _open_chat(user, title: str, marker: str) -> None:
+    """Activate the seeded chat so the model dialog opens in chat scope."""
+    items = [
+        item
+        for item in user.find(ui.item).elements
+        if any(
+            title in str(getattr(node, "text", "") or "")
+            for node in [item, *item.descendants()]
+        )
+    ]
+    assert items, f"the session list must show {title!r}"
+    UserInteraction(user, {items[0]}, None).click()
+    await user.should_see(marker, retries=50)
+
+
+async def _save_and_collect_override(user, backend) -> list[dict]:
+    """Press Save and return the chat-scope override request bodies."""
+    import asyncio
+
+    UserInteraction(user, {_save_button(user)}, None).click()
+
+    def _posts() -> list:
+        found = []
+        for request in backend.requests:
+            path = str(getattr(getattr(request, "url", None), "path", "") or "")
+            method = str(getattr(request, "method", "") or "").upper()
+            if method == "POST" and path.startswith("/chat/") and "/models" in path:
+                found.append(request)
+        return found
+
+    for _ in range(50):
+        if _posts():
+            break
+        await asyncio.sleep(0.1)
+    return [_request_json(request) for request in _posts()]
+
+
+async def test_model_dialog_shows_and_saves_the_reasoning_effort(
+    fake_backend, utils_user
+):
+    """The saved ``#high`` effort is shown on reopen and preserved on save."""
+    fake_backend.chats = [
+        {"chat_id": "c1", "title": "Effort Chat", "created_at": 1_764_000_000.0}
+    ]
+    fake_backend.messages["c1"] = [
+        {
+            "role": "user",
+            "content": "effort chat ready",
+            "metadata": None,
+            "created_at": 1_764_000_000.0,
+        }
+    ]
+    fake_backend.chat_models = {
+        "chat": {
+            "model": "openai:gpt-5.6-sol#high",
+            "modifiable": True,
+            "model_type": "text_generation",
+            "credential": {"provider": "openai", "requires_key": True},
+        }
+    }
+
+    await utils_user.open("/")
+    await utils_user.should_see("Effort Chat", retries=50)
+    await _open_chat(utils_user, "Effort Chat", "effort chat ready")
+    await _open_model_dialog(utils_user)
+
+    assert _effort_select(utils_user).value == "high"
+
+    bodies = await _save_and_collect_override(utils_user, fake_backend)
+    assert any(body.get("model") == "openai:gpt-5.6-sol#high" for body in bodies), (
+        bodies
+    )
+
+
+async def test_model_dialog_keeps_an_uncatalogued_reasoning_effort(
+    fake_backend, utils_user
+):
+    """An effort the catalogue does not advertise still shows and is saved."""
+    fake_backend.catalogue = {"providers": [], "models": [], "capabilities": {}}
+    fake_backend.chats = [
+        {"chat_id": "c1", "title": "Effort Chat", "created_at": 1_764_000_000.0}
+    ]
+    fake_backend.messages["c1"] = [
+        {
+            "role": "user",
+            "content": "effort chat ready",
+            "metadata": None,
+            "created_at": 1_764_000_000.0,
+        }
+    ]
+    fake_backend.chat_models = {
+        "chat": {
+            "model": "openai:gpt-5.6-sol#high",
+            "modifiable": True,
+            "model_type": "text_generation",
+            "credential": {"provider": "openai", "requires_key": True},
+        }
+    }
+
+    await utils_user.open("/")
+    await utils_user.should_see("Effort Chat", retries=50)
+    await _open_chat(utils_user, "Effort Chat", "effort chat ready")
+    await _open_model_dialog(utils_user)
+
+    assert _effort_select(utils_user).value == "high"
+
+    bodies = await _save_and_collect_override(utils_user, fake_backend)
+    assert any(body.get("model") == "openai:gpt-5.6-sol#high" for body in bodies), (
+        bodies
     )

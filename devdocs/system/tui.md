@@ -67,17 +67,26 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   present).  The usage group is the `#status-usage` Collapsible: its title is
   the thread total in the compact abbreviated form (both that title and the
   plain-total fallback route through `_usage_line`), and its expanded body
-  keeps the verbose format: it groups one entry per model under its provider
-  -- a provider heading, with the model name and, one indent level deeper,
-  its input figure (with the cached subset when non-zero) and then its
-  output figure on two separate indented lines.  The entries are seeded from
-  `token_usage_by_model`, keyed by the effective model string; a key carrying
-  no provider namespace falls back to a provider-less group, so no model entry
-  is dropped.  The per-model rows come from the hydrated chat and from the live `usage`
-  event's `by_model` mapping, both accumulated into `token_usage_by_model` as
-  the events arrive, so a live turn fills them without a reload; when there is
-  no breakdown the group shows only
-  the plain total line.  Whether the group was left expanded persists as the
+  keeps the verbose format: it renders a provider > model > reasoning effort >
+  usage tree.  A provider heading comes first, then the model name, then one
+  row per reasoning effort beneath it, and finally that effort's input figure
+  (with the cached subset when non-zero) and its output figure on two separate
+  indented lines.  The tree is built by the shared `group_usage_by_model`
+  helper in `klea_utils.ui.state`, so the terminal and web panes group the
+  ledger identically.  The entries are seeded from `token_usage_by_model`,
+  keyed by the effective model string; a key carrying no provider namespace
+  falls back to a provider-less group, so no model entry is dropped.  The
+  per-model rows come from the hydrated chat and from the live `usage` event's
+  `by_model` mapping, both accumulated into `token_usage_by_model` as the
+  events arrive, so a live turn fills them without a reload; when there is no
+  breakdown the group shows only the plain total line.  A model string
+  carrying a `#<variant>` suffix (for example `openai:gpt-4o#high`) keeps the
+  full string as its ledger key, so the usage keys and the API
+  `usage_by_model` projection are unchanged; the variant names the reasoning
+  effort row, and a key with no variant lands in the `(default)` effort row.
+  Each row's widget id is `usage-{provider}-{model}-{effort}`, and the
+  `usage-in-...` / `usage-out-...` lines carry the same suffix, so two efforts
+  of one model stay distinct.  Whether the group was left expanded persists as the
   `status_usage_expanded` key, alongside `status_models_expanded`.  The models
   group and the usage group follow one another as a single border-free block:
   no separator widget is mounted between them, neither group leaves a blank
@@ -103,7 +112,48 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   `details` for the Stop path and are filtered out of the rendered body by
   `drop_not_displayed`, like the other not-displayed keys.  Each
   section's body is height-budgeted from its own content and scrolls inside
-  itself once it overflows, so one long section never swallows the pane.
+  itself once it overflows, so one long section never swallows the pane.  The
+  plan section's heading is bounded: the completion metrics, then the
+  whitespace-collapsed goal block wrapped to the bound described below.  It
+  sits above that section's own height-budgeted scrolling body, so it stays
+  visible while the
+  plan's step list scrolls beneath it.  The heading preserves its newline and
+  wraps the goal to the bound below; every other section heading stays a
+  single ellipsised line.  The heading is pinned to the pane width with
+  `width: 1fr`, so the wrap rules break the goal across those goal lines;
+  this was measured at 120 and 80 columns.  The rule also sets
+  `text-overflow: fold`, so a goal containing one long unbreakable token (a
+  path, a DOI or a URL) still folds onto the following lines, but the heading
+  no longer wraps to as many lines as the goal needs: `wrap_plan_goal`
+  (`utils_pkg/klea_utils/ui/status_layout.py`) collapses the goal's whitespace
+  and wraps it to at most `MAX_PLAN_GOAL_LINES` lines of
+  `PLAN_GOAL_WRAP_CHARS` characters, charging the `Goal:` prefix against the
+  first line's width.  A cut tail carries the literal ASCII `...` on the last
+  painted row, inside the title clip of five rows (one metrics row, three goal
+  rows and one slack row), so no goal renders in full.  Neither frontend
+  supplies a measured pane width, so the CSS clip is the backstop: a narrower
+  pane re-wraps the pre-wrapped lines and clips the tail.  The plan section's
+  `CollapsibleTitle` is pinned to that height in the status panel's CSS
+  (`max-height: 5`,
+  `overflow-y: hidden`) and the web status pane clamps the same label, so an
+  over-long heading is clipped rather than made scrollable: `#status-scroll` and
+  the web drawer keep the only pane scroll.  A `plan` heading stored or hydrated before the
+  goal was put on its own line is not repaired: the heading comes solely from
+  the live emitter, which formats the metrics and then `Goal:` on its own
+  line, and the agent is unreleased, so no compatibility shim exists for
+  pre-change stored data.  Textual CSS has no
+  `white-space` property, so it must not be reintroduced (attempting it raises
+  `StylesheetParseError`).  The collapsible gap is app-wide:
+  `utils_pkg/klea_utils/ui/tui/app.py` `_CSS` sets `Collapsible > Contents {
+  padding-top: 1; }`, so every collapsible keeps one blank row between its
+  title and its body.  One row is the smallest expressible gap because
+  Textual padding is measured in whole cells.  `status_panel.py` and the model
+  dialog restate that top edge where they override `Contents` padding.
+  The status panel's tool sections mount one plain widget per bullet line with
+  the Markdown markers sanitized, so a Markdown first-block blank line cannot
+  add a second row: the body's first row is content and carries no `**`.  The
+  regression test pins that first row.  `docs/components/tui.rst` needed no
+  edit for this.
 
 The panes update in place rather than re-rendering wholesale.  The status
 panel reconciles its sections by key and stamps a content signature on each
@@ -194,10 +244,24 @@ its own.
 Typing `/` in the composer lists the matching commands, and a command's aliases
 match as well.  `Tab` completes a bare `/prefix` to the first matching
 command's name plus a trailing space, so the next keystroke starts its
-arguments.  Completion covers command names and aliases only: verbs and
-argument values are out of scope, and an input that is not a matching
-`/prefix` (plain text, a value containing a space, a non-matching prefix)
-leaves `Tab` to focus navigation.
+arguments, and it leaves the caret at the end of the completed text.  This
+behaviour is shared with the web composer: both frontends complete a bare
+`/prefix` the same way.  Completion covers command names and aliases only:
+verbs and argument values are out of scope, and an input that is not a
+matching `/prefix` (plain text, a value containing a space, a non-matching
+prefix) leaves `Tab` to focus navigation.  A `Tab` pressed with a modifier
+(Shift, Alt, Ctrl or Meta) is never consumed, so modifier+`Tab` keeps the
+native focus navigation it has by default.
+
+`Ctrl+T` switches the chat panel between the transcript and the inspector
+panes.  The shortcut is bound to `ctrl+t` at the app level
+(`KleaTuiApp.BINDINGS`).
+
+`Tab` is deliberately not used for the toggle: it remains Textual's normal
+focus-movement key, and the composer still consumes it for `/` command
+completion (see above), so binding the pane switch to `tab` would steal both
+behaviours.  `Ctrl+I` cannot be used either: a terminal encodes it as HT
+(0x09), identical to `Tab`, so Textual cannot tell the two keys apart.
 
 ## Event consumption
 
@@ -318,9 +382,43 @@ enforcement point for each:
   the latest selection while an existing chat that has saved its own models
   keeps them.  The dialog and its post-save refresh are pinned to the chat
   they were opened for, so switching sessions while a fetch is in flight
-  cannot copy one chat's models into another (issue 223).
+   cannot copy one chat's models into another (issue 223).
+
+## Model dialog capabilities
+
+The `Ctrl+M` / `/model` dialog reads the selected provider's models.dev
+capabilities through `fetch_catalogue_capabilities` (`api/sse.py`) and uses
+them only to shape what it shows; it never gates on a capability it does not
+know.
+
+* **Capability note.** `capability_note` renders a short note in the role's
+  panel when the chosen model does not accept a custom temperature
+  (`temperature is False`). Any other value -- including a missing key, an
+  uncatalogued model or an unreachable provider -- yields no note, so the
+  widget stays hidden and the panel is unchanged for a model the catalogue
+  does not describe.
+* **Reasoning-effort selector.** `reasoning_effort_options` returns the values
+  of the model's `effort` reasoning option (`low`/`medium`/`high`, ...). The
+  per-role `Select` is shown only when that list is non-empty and offers
+  `(default)` plus those values; the chosen effort is written into the model
+  string as a trailing `#<effort>` (for example `openai:gpt-4o#high`), so it
+  survives a save and reload. Picking `(default)` emits the plain string
+  again, and an effort the model does not advertise falls back to the role's
+  saved variant and then to `(default)`, so a stale value is never sent.
+  The saved effort is restored into the select when the dialog is reopened,
+  including for an uncatalogued model or a variant the model no longer
+  advertises, and it is stored in the per-role override model string for both
+  chat and session scope, so `models/active` returns it when a chat is resumed.
+* **Unknown-capability fallback.** An uncatalogued provider or model, a `{}`
+  answer or a failed fetch leaves both widgets hidden and nothing raises, so
+  the dialog behaves exactly as it did before this feature.
+
+The capabilities are fetched once per provider on load and again when a
+role's provider changes, alongside the existing catalogue-model load; a
+locked role's selector is disabled like its other fields.
 
 ## Commands (ADR-0047)
+
 
 The TUI reuses `klea_utils/commands/common.py`: it validates `/`-input against
 the merge of its client commands and the server catalogue (`GET /commands`),

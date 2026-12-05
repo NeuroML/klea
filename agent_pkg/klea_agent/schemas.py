@@ -18,6 +18,7 @@ from fastmcp.client.client import CallToolResult
 from klea_utils.graph.state import BaseGraphSchema
 from klea_utils.mcp.schemas import ToolCallSchema
 from klea_utils.tools import last_tool_error_text, textualize_tool_results
+from klea_utils.ui.status_layout import wrap_plan_goal
 from langchain_core.messages import AnyMessage
 from pydantic import AliasChoices, BaseModel, Field
 
@@ -468,25 +469,46 @@ class PlanSchema(PlannerPlanSchema):
             default=0,
         )
 
-    def status_heading(self, label: str = "Plan") -> str:
-        """Return ``"<label> (<complete>/<total>, <percent>%)"`` for the plan.
+    def status_heading(self, label: str = "Plan", *, goal: str = "") -> str:
+        """Return the plan's progress heading, with the goal on a second line.
 
+        The first line is ``"<label> (<complete>/<total>, <percent>%)"``.
         *complete* counts the steps whose status is ``done`` or ``skipped``
         (the resolution convention used by :meth:`frontier`); *percent* uses
-        the integer arithmetic ``(100 * complete + total // 2) // total``.  A
-        plan with no steps returns the bare *label*.
+        the integer arithmetic ``(100 * complete + total // 2) // total``.
+
+        The *goal* (when given) is appended as a ``Goal: <goal>`` block below
+        the metrics line, so the status pane's plan heading carries the
+        completion progress and the goal.  The goal is bounded: whitespace
+        runs collapse to single spaces and
+        :func:`klea_utils.ui.status_layout.wrap_plan_goal` wraps it to at most
+        :data:`klea_utils.ui.status_layout.MAX_PLAN_GOAL_LINES` lines at
+        :data:`klea_utils.ui.status_layout.PLAN_GOAL_WRAP_CHARS` characters,
+        marking a cut tail with an ASCII ``...``, so a pasted paragraph, a DOI
+        or a URL cannot grow the heading (and the pane) without limit.
+
+        A plan with no steps returns the bare *label* (plus the goal line when
+        one is given).
 
         :param label: The heading label to prefix.
+        :param goal: The plan goal text; empty leaves the heading unchanged.
         :returns: The progress heading, or *label* when there are no steps.
         """
         total = len(self.step_list)
+        # The ``Goal: `` prefix is passed into the wrapper so it is charged
+        # against the width bound on the first line: wrapping first and
+        # prefixing afterwards would push that line past the bound and the
+        # emitted ``...`` off the clipped tail.
+        wrapped_goal = wrap_plan_goal(goal, prefix="Goal: ")
+        goal_block = wrapped_goal
         if total == 0:
-            return label
+            return f"{label}\n{goal_block}" if goal_block else label
         complete = sum(
             1 for step in self.step_list if step.status in ("done", "skipped")
         )
         percent = (100 * complete + total // 2) // total
-        return f"{label} ({complete}/{total}, {percent}%)"
+        heading = f"{label} ({complete}/{total}, {percent}%)"
+        return f"{heading}\n{goal_block}" if goal_block else heading
 
 
 #: Maximum number of superseded plan versions retained for the Planner and the
