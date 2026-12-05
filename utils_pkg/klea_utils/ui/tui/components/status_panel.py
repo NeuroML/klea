@@ -612,17 +612,14 @@ class StatusPanel(Vertical):
         width: 1fr;
         text-wrap: wrap;
         text-overflow: fold;
-        /* The goal is bounded to three wrapped lines by the emitter
-         * (``PlanSchema.status_heading`` via ``wrap_plan_goal``), and an
-         * optional prefix now seeds the first of them verbatim, so the title
-         * is at most one metrics row plus those three goal rows.  The row
-         * budget adds one slack row for the title padding: 1 + 3 + 1 = 5.
-         * Pin that height and clip the overflow instead of letting the title
-         * scroll: the wrapped ``#status-scroll`` stays the only scrollable
-         * container in the pane, and the literal ASCII ``...`` lands on the
-         * last painted goal row. */
-        max-height: 5;
-        overflow-y: hidden;
+        /* The goal is emitted in full by the emitter
+         * (``PlanSchema.status_heading`` via ``wrap_plan_goal``), so the title
+         * can no longer assume a fixed metrics row plus three goal rows: no
+         * height cap is pinned here, so the whole wrapped goal is painted at
+         * 120 and 80 columns alike instead of being clipped.  The enclosing
+         * ``#status-scroll`` stays the only scrollable container in the pane,
+         * so an unusually long goal scrolls with the section rather than
+         * growing the pane without bound. */
     }
     StatusPanel Collapsible > Contents {
         /* A per-edge padding declaration resets the other edges: restate it. */

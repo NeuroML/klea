@@ -113,30 +113,28 @@ the two (a 3:1 split), so the status panel stays a narrow sidebar:
   `drop_not_displayed`, like the other not-displayed keys.  Each
   section's body is height-budgeted from its own content and scrolls inside
   itself once it overflows, so one long section never swallows the pane.  The
-  plan section's heading is bounded: the completion metrics, then the
-  whitespace-collapsed goal block wrapped to the bound described below.  It
+  plan section's heading carries the completion metrics, then the
+  whitespace-collapsed goal block wrapped to the pane width.  It
   sits above that section's own height-budgeted scrolling body, so it stays
   visible while the
   plan's step list scrolls beneath it.  The heading preserves its newline and
-  wraps the goal to the bound below; every other section heading stays a
-  single ellipsised line.  The heading is pinned to the pane width with
+  wraps the goal across as many lines as it needs; every other section heading
+  stays a single ellipsised line.  The heading is pinned to the pane width with
   `width: 1fr`, so the wrap rules break the goal across those goal lines;
   this was measured at 120 and 80 columns.  The rule also sets
   `text-overflow: fold`, so a goal containing one long unbreakable token (a
-  path, a DOI or a URL) still folds onto the following lines, but the heading
-  no longer wraps to as many lines as the goal needs: `wrap_plan_goal`
+  path, a DOI or a URL) still folds onto the following lines.  `wrap_plan_goal`
   (`utils_pkg/klea_utils/ui/status_layout.py`) collapses the goal's whitespace
-  and wraps it to at most `MAX_PLAN_GOAL_LINES` lines of
+  and wraps it to lines of at most
   `PLAN_GOAL_WRAP_CHARS` characters, charging the `Goal:` prefix against the
-  first line's width.  A cut tail carries the literal ASCII `...` on the last
-  painted row, inside the title clip of five rows (one metrics row, three goal
-  rows and one slack row), so no goal renders in full.  Neither frontend
-  supplies a measured pane width, so the CSS clip is the backstop: a narrower
-  pane re-wraps the pre-wrapped lines and clips the tail.  The plan section's
-  `CollapsibleTitle` is pinned to that height in the status panel's CSS
-  (`max-height: 5`,
-  `overflow-y: hidden`) and the web status pane clamps the same label, so an
-  over-long heading is clipped rather than made scrollable: `#status-scroll` and
+  first line's width.  It applies no line cap, so the whole goal is emitted and
+  a complete goal carries no `...` tail; only a single token wider than the
+  width is cut, and that cut carries the literal ASCII `...` on its line.
+  Neither frontend
+  supplies a measured pane width, so the CSS wrap is the backstop: a narrower
+  pane re-wraps the pre-wrapped lines.  The plan section's
+  `CollapsibleTitle` pins no height cap in the status panel's CSS, so the
+  whole wrapped goal is painted instead of clipped, while `#status-scroll` and
   the web drawer keep the only pane scroll.  A `plan` heading stored or hydrated before the
   goal was put on its own line is not repaired: the heading comes solely from
   the live emitter, which formats the metrics and then `Goal:` on its own
