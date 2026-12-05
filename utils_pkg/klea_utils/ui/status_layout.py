@@ -134,14 +134,16 @@ def section_budget_lines(section: Mapping[str, Any] | None) -> int:
     return max(MIN_LINES, min(MAX_LINES, banded))
 
 
-#: Default maximum number of lines a wrapped plan goal may occupy.
+#: Retained for backward compatibility: the wrapper no longer caps the number
+#: of lines a wrapped plan goal may occupy, so this value does not bound the
+#: output (a long goal occupies as many rows as it needs).
 MAX_PLAN_GOAL_LINES = 3
 
 #: Default wrap width for a plan goal: the status pane's inner width at 80
 #: columns (mirrors ``PermissionPanel.STEP_HEADING_WRAP_CHARS``).
 PLAN_GOAL_WRAP_CHARS = 76
 
-#: Marker appended to a plan goal that had to be cut to the bound.
+#: Marker appended to a single token that is wider than the wrap width.
 PLAN_GOAL_ELLIPSIS = "..."
 
 
@@ -155,17 +157,17 @@ def wrap_plan_goal(
     """Return a whitespace-collapsed, bounded plan goal as wrapped lines.
 
     The plan heading shows the goal on its own line(s) below the completion
-    metrics.  An unbounded goal (a pasted paragraph, a long DOI or URL) would
-    otherwise grow the status pane, so it is collapsed and bounded here: every
-    whitespace run becomes a single space, an optional *prefix* seeds the first
-    line verbatim, the remaining text is space-wrapped to *width* (the words on
-    the prefixed first line only as far as ``width - len(prefix)``), and at
-    most *max_lines* lines are kept.  A cut tail ends in an
-    ASCII ``...`` (trimmed so the last line still fits *width*), and a single
-    token too wide for the room left on its line -- a path, DOI or URL with no
-    space to break on -- moves to a fresh line and, only when it is wider than
-    *width* itself, is cut, so it can never defeat the bound.  Text that fits
-    is returned unchanged apart from the whitespace collapse.
+    metrics.  The goal is whitespace-collapsed and space-wrapped to *width*
+    (the words on the prefixed first line only as far as
+    ``width - len(prefix)``): every whitespace run becomes a single space, an
+    optional *prefix* seeds the first line verbatim, and the wrapped goal is
+    emitted across as many lines as it needs -- there is no line cap and no
+    tail ellipsis on a long goal.  A single token too wide for the room left on
+    its line -- a path, DOI or URL with no space to break on -- moves to a
+    fresh line and, only when it is wider than *width* itself, is cut with an
+    ASCII ``...`` marker, so a ``...`` only ever marks a token wider than the
+    wrap width and the wrapper always terminates.  Text that fits is returned
+    unchanged apart from the whitespace collapse.
 
     :param text: The plan goal text (possibly empty or ``None``).
     :param prefix: Text seeded verbatim at the start of the first line (for
@@ -178,9 +180,10 @@ def wrap_plan_goal(
         budget is held to a minimum of one character so the wrapper cannot loop
         or drop the first line.  The default (no prefix) leaves the wrapping
         unchanged.
-    :param max_lines: The maximum number of lines to return (at least one).
+    :param max_lines: Retained for backward compatibility only; it no longer
+        caps the output, so the goal is wrapped over as many lines as it needs.
     :param width: The wrap width in characters (at least one).
-    :returns: The bounded goal lines, ``"\\n"``-separated; ``""`` when there
+    :returns: The wrapped goal lines, ``"\\n"``-separated; ``""`` when there
         is no goal text.
     """
     # The prefix seeds line 1; its trailing whitespace is dropped so the
@@ -224,11 +227,9 @@ def wrap_plan_goal(
             budget = width
     if current:
         lines.append(current)
-    if len(lines) <= max_lines:
-        return "\n".join(lines)
-    kept = lines[:max_lines]
-    last = kept[-1]
-    if len(last) + len(PLAN_GOAL_ELLIPSIS) > width:
-        last = last[:keep].rstrip()
-    kept[-1] = f"{last}{PLAN_GOAL_ELLIPSIS}"
-    return "\n".join(kept)
+    # The goal is emitted in full: the wrapped lines are returned as-is, with
+    # no line-count bound and no trailing ellipsis, so a long goal simply
+    # occupies as many rows as it needs below the metrics line.  Only a single
+    # token too wide for a whole line is still cut, above, so the wrapper
+    # always terminates.
+    return "\n".join(lines)

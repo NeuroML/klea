@@ -1594,7 +1594,7 @@ class TestPlannerToolDisclosure(unittest.TestCase):
         )
 
     def test_status_heading_bounds_a_long_goal(self):
-        """A long goal is wrapped to the bound and marked with ``...``."""
+        """A long goal wraps over as many lines as it needs, with no cut marker."""
         from klea_utils.ui.status_layout import (
             MAX_PLAN_GOAL_LINES,
             PLAN_GOAL_ELLIPSIS,
@@ -1609,10 +1609,11 @@ class TestPlannerToolDisclosure(unittest.TestCase):
         self.assertEqual(lines[0], "Plan (1/1, 100%)")
         self.assertTrue(lines[1].startswith("Goal:"), lines)
 
-        # The goal block is bounded, and a clipped tail is marked with ``...``.
+        # The goal block is not clipped: every line is within the wrap width.
         goal_lines = lines[1:]
-        self.assertLessEqual(len(goal_lines), MAX_PLAN_GOAL_LINES, lines)
-        self.assertTrue(lines[-1].endswith(PLAN_GOAL_ELLIPSIS), lines)
+        self.assertGreater(len(goal_lines), MAX_PLAN_GOAL_LINES, lines)
+        self.assertEqual(" ".join(goal_lines), "Goal: " + goal, lines)
+        self.assertNotIn(PLAN_GOAL_ELLIPSIS, "\n".join(lines), lines)
 
         # The bound is on the whole goal line, ``Goal: `` prefix included.
         for line in goal_lines:

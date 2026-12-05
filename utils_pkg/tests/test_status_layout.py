@@ -178,7 +178,7 @@ def test_non_mapping_block_counts_one_line_when_truthy() -> None:
 
 
 def test_wrap_plan_goal_clips_a_long_goal_to_the_max_lines() -> None:
-    """A long goal is clipped to the max lines, each within width, with ``...``."""
+    """A long goal wraps over as many lines as it needs, with no cut marker."""
     from klea_utils.ui.status_layout import (
         MAX_PLAN_GOAL_LINES,
         PLAN_GOAL_ELLIPSIS,
@@ -188,11 +188,10 @@ def test_wrap_plan_goal_clips_a_long_goal_to_the_max_lines() -> None:
 
     goal = " ".join(["validate"] * 200)
     lines = wrap_plan_goal(goal).split("\n")
-    assert len(lines) == MAX_PLAN_GOAL_LINES, f"goal must be clipped: {lines!r}"
+    assert len(lines) > MAX_PLAN_GOAL_LINES, f"the goal must not be clipped: {lines!r}"
     assert all(len(line) <= PLAN_GOAL_WRAP_CHARS for line in lines), lines
-    assert lines[-1].endswith(PLAN_GOAL_ELLIPSIS), (
-        f"a clipped goal must be marked with '{PLAN_GOAL_ELLIPSIS}': {lines!r}"
-    )
+    assert " ".join(lines) == goal, lines
+    assert PLAN_GOAL_ELLIPSIS not in "\n".join(lines), lines
 
 
 def test_wrap_plan_goal_returns_a_short_goal_unchanged() -> None:
@@ -205,21 +204,21 @@ def test_wrap_plan_goal_returns_a_short_goal_unchanged() -> None:
 
 
 def test_wrap_plan_goal_cuts_an_unbreakable_token() -> None:
-    """A single token wider than the width is cut, so the bound still holds."""
+    """A single token wider than the width is cut, so the per-line bound holds."""
     from klea_utils.ui.status_layout import (
-        MAX_PLAN_GOAL_LINES,
+        PLAN_GOAL_ELLIPSIS,
         PLAN_GOAL_WRAP_CHARS,
         wrap_plan_goal,
     )
 
     lines = wrap_plan_goal("DOI: " + "x" * 500).split("\n")
-    assert len(lines) <= MAX_PLAN_GOAL_LINES, lines
+    assert len(lines) >= 2, lines
     assert all(len(line) <= PLAN_GOAL_WRAP_CHARS for line in lines), lines
-    assert lines[-1].endswith("..."), lines
+    assert any(line.endswith(PLAN_GOAL_ELLIPSIS) for line in lines), lines
 
 
 def test_wrap_plan_goal_accounts_for_the_prefix_in_the_line_count() -> None:
-    """A prefixed long goal is clipped to the max lines, prefix counted in."""
+    """A prefixed long goal wraps over as many lines as needed, prefix counted in."""
     from klea_utils.ui.status_layout import (
         MAX_PLAN_GOAL_LINES,
         PLAN_GOAL_ELLIPSIS,
@@ -235,13 +234,13 @@ def test_wrap_plan_goal_accounts_for_the_prefix_in_the_line_count() -> None:
         "any way whatsoever for downstream consumers"
     )
     lines = wrap_plan_goal(goal, prefix="Goal: ").split("\n")
-    assert len(lines) == MAX_PLAN_GOAL_LINES, lines
+    assert len(lines) > MAX_PLAN_GOAL_LINES, lines
     # The prefix's trailing whitespace is dropped, so the first goal word
     # follows after exactly one separator space ("Goal: Refactor ...").
-    assert [len(line) for line in lines] == [75, 68, 72], lines
+    assert lines[0].startswith("Goal: "), lines
     assert all(len(line) <= PLAN_GOAL_WRAP_CHARS for line in lines), lines
     assert len(lines[0]) <= PLAN_GOAL_WRAP_CHARS, lines
-    assert lines[-1].endswith(PLAN_GOAL_ELLIPSIS), lines
+    assert PLAN_GOAL_ELLIPSIS not in "\n".join(lines), lines
 
 
 def test_wrap_plan_goal_moves_a_long_word_after_the_prefix_without_cutting() -> None:
@@ -271,15 +270,14 @@ def test_wrap_plan_goal_prefix_is_inside_the_bound() -> None:
     )
 
     width = 40
-    max_lines = 2
     goal = " ".join(["validate"] * 200)
-    lines = wrap_plan_goal(
-        goal, prefix="Goal: ", max_lines=max_lines, width=width
-    ).split("\n")
-    assert len(lines) == max_lines, lines
+    lines = wrap_plan_goal(goal, prefix="Goal: ", width=width).split("\n")
+    # The former two-line local cap is gone; the goal now wraps freely, and
+    # no token is wider than the wrap width, so no ellipsis marker appears.
+    assert len(lines) > 3, lines
     assert lines[0].startswith("Goal: "), lines
     assert all(len(line) <= width for line in lines), lines
-    assert lines[-1].endswith(PLAN_GOAL_ELLIPSIS), lines
+    assert not any(line.endswith(PLAN_GOAL_ELLIPSIS) for line in lines), lines
 
 
 def test_wrap_plan_goal_keeps_a_goal_that_fits_with_the_prefix() -> None:
@@ -305,21 +303,20 @@ def test_wrap_plan_goal_keeps_a_goal_that_fits_with_the_prefix() -> None:
 def test_wrap_plan_goal_cuts_an_over_long_token_after_the_prefix() -> None:
     """A single token wider than the width is cut even with a prefix."""
     from klea_utils.ui.status_layout import (
-        MAX_PLAN_GOAL_LINES,
         PLAN_GOAL_ELLIPSIS,
         PLAN_GOAL_WRAP_CHARS,
         wrap_plan_goal,
     )
 
     lines = wrap_plan_goal("x" * 500, prefix="Goal: ").split("\n")
-    assert len(lines) == MAX_PLAN_GOAL_LINES, lines
-    assert lines[-1].endswith(PLAN_GOAL_ELLIPSIS), lines
+    assert len(lines) >= 2, lines
+    assert any(line.endswith(PLAN_GOAL_ELLIPSIS) for line in lines), lines
     assert all(len(line) <= PLAN_GOAL_WRAP_CHARS for line in lines), lines
     assert len(lines[0]) <= PLAN_GOAL_WRAP_CHARS, lines
 
 
 def test_wrap_plan_goal_default_output_is_unchanged() -> None:
-    """The no-prefix default still wraps the goal to the same exact lines."""
+    """The no-prefix default wraps the whole goal at the same width."""
     from klea_utils.ui.status_layout import (
         PLAN_GOAL_ELLIPSIS,
         PLAN_GOAL_WRAP_CHARS,
@@ -337,9 +334,9 @@ def test_wrap_plan_goal_default_output_is_unchanged() -> None:
     assert lines[0] == (
         "Refactor the status layout helper so that long plan goals wrap across"
     ), lines
-    assert [len(line) for line in lines] == [69, 68, 72], lines
+    assert " ".join(lines) == goal, lines
     assert all(len(line) <= PLAN_GOAL_WRAP_CHARS for line in lines), lines
-    assert lines[-1].endswith(PLAN_GOAL_ELLIPSIS), lines
+    assert PLAN_GOAL_ELLIPSIS not in "\n".join(lines), lines
 
 
 def test_bare_content_block_is_wrapped() -> None:
