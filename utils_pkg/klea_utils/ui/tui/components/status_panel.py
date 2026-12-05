@@ -167,7 +167,7 @@ def _usage_widgets(
             # a model with the same short name and their ids must stay unique.
             widgets.append(
                 SelectableStatic(
-                    f"    {model}",
+                    f"  {model}",
                     id=_section_id(f"usage-{provider}-{model}"),
                     markup=False,
                 )
@@ -178,7 +178,7 @@ def _usage_widgets(
                 # name, so the effort keeps their ids unique.
                 widgets.append(
                     SelectableStatic(
-                        f"        {effort}",
+                        f"  {effort}",
                         id=_section_id(f"usage-{provider}-{model}-{effort}"),
                         markup=False,
                     )
@@ -188,14 +188,14 @@ def _usage_widgets(
                 # indent level deeper than the effort label above them.
                 widgets.append(
                     SelectableStatic(
-                        f"            {in_line}",
+                        f"      {in_line}",
                         id=_section_id(f"usage-in-{provider}-{model}-{effort}"),
                         markup=False,
                     )
                 )
                 widgets.append(
                     SelectableStatic(
-                        f"            {out_line}",
+                        f"      {out_line}",
                         id=_section_id(f"usage-out-{provider}-{model}-{effort}"),
                         markup=False,
                     )
