@@ -1558,7 +1558,7 @@ async def test_exit_command_stops_run_then_quits(fake_backend, make_app, monkeyp
 
 
 async def test_toggle_inspector_view(fake_backend, make_app):
-    """Ctrl+I toggles the inspector view."""
+    """Ctrl+T toggles the inspector view."""
     fake_backend.scripts = [
         [
             {
@@ -1574,25 +1574,25 @@ async def test_toggle_inspector_view(fake_backend, make_app):
         await _submit(pilot, app, "hi")
         await _settle(pilot, app)
         app.screen.query_one("#query-input", TextArea).focus()
-        await pilot.press("ctrl+i")
+        await pilot.press("ctrl+t")
         await pilot.pause()
         inspector = app.screen.query_one("#inspector")
         assert inspector.display is True
         assert list(inspector.query(Collapsible))
         # Toggling back returns to the transcript.
-        await pilot.press("ctrl+i")
+        await pilot.press("ctrl+t")
         await pilot.pause()
         assert inspector.display is False
 
 
-async def test_ctrl_i_toggles_view_from_anywhere(fake_backend, make_app):
-    """Ctrl+I toggles the view even when the query input is not focused."""
+async def test_ctrl_t_toggles_view_from_anywhere(fake_backend, make_app):
+    """Ctrl+T toggles the view even when the query input is not focused."""
     app = make_app()
     async with app.run_test() as pilot:
         await _settle(pilot, app)
         app.screen.query_one("#query-input", TextArea).blur()
         await pilot.pause()
-        await pilot.press("ctrl+i")
+        await pilot.press("ctrl+t")
         await pilot.pause()
         assert app.screen.query_one("#inspector").display is True
 
@@ -1680,7 +1680,7 @@ async def test_status_panel_shows_per_model_usage(fake_backend, make_app):
             model_widget = usage.query_one(
                 f"#{_section_id(f'usage-{provider}-{model_name}')}", SelectableStatic
             )
-            assert str(model_widget.render()) == f"    {model_name}"
+            assert str(model_widget.render()) == f"  {model_name}"
             # The single verbose line is split into separate input and output
             # lines, each one indent level deeper than the model label and
             # together matching the shared verbose format.
@@ -2292,7 +2292,7 @@ async def test_inspector_details_with_brackets_render(fake_backend, make_app):
         await _submit(pilot, app, "hi")
         await _settle(pilot, app)
         app.screen.query_one("#query-input", TextArea).focus()
-        await pilot.press("ctrl+i")
+        await pilot.press("ctrl+t")
         await pilot.pause()
         inspector = app.screen.query_one("#inspector")
         for collapsible in inspector.query(Collapsible):
