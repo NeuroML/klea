@@ -213,8 +213,8 @@ themes:
   `models-sublist` class, so the rule matches that class at any depth
   (`.usage-group .models-sublist, .usage-group .models-sublist
   .models-sublist`).  It drops the marker and adds no extra padding, so the
-  nested labels keep their own `pl-4` (model), `pl-9` (effort) and `pl-12`
-  (usage lines) indentation instead of being indented twice.  A plain
+  nested labels keep their own `pl-4` (model and effort) and `pl-8` (usage
+  lines) indentation instead of being indented twice.  A plain
   (unlayered) layout rule: it sets layout only, so it stays outside
   `@layer overrides`, which is reserved for colour rules.
 - `.chat-bubble--user` / `.chat-bubble--agent` / `.chat-bubble--tool` /
@@ -233,8 +233,9 @@ themes:
   scroll; `overscroll-behavior: contain` stops the entry's scroll from
   chaining into the pane.  This is a plain (unlayered) layout rule.
 - `.status-entry-body` -- the body of one status-pane section
-  (`status_pane.py`): the plan heading carries the truncated goal (cut at 80
-  characters with a `...` marker) plus the completion metrics, and it sits above
+  (`status_pane.py`): the plan heading carries the full goal, wrapped across as
+  many lines as it needs (a `...` marks only a single token wider than the wrap
+  width) plus the completion metrics, and it sits above
   this body, so it stays visible while the plan's step list scrolls.  Each body
   carries a per-section inline `max-height` in
   `rem`, computed from that section's own content by the shared,

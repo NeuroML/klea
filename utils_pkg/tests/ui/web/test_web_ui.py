@@ -650,11 +650,11 @@ async def test_status_pane_shows_per_model_usage(fake_backend, utils_user):
         assert in_line in texts
         assert out_line in texts
         assert f"{in_line} / {out_line}" == format_token_usage(usage)
-        # The usage tree nests four levels: the provider heads its own list
-        # item, the model is indented by the shared ``pl-4`` class, the
-        # reasoning-effort row (the ``(default)`` bucket, since these ledger
-        # keys carry no ``#variant``) by ``pl-9``, and each usage line one
-        # level deeper again by ``pl-12``.
+        # The usage tree nests its rows: the provider heads its own list item,
+        # the model and its reasoning-effort row (the ``(default)`` bucket,
+        # since these ledger keys carry no ``#variant``) both use the shared
+        # ``pl-4`` indent, and each usage line sits one level deeper at
+        # ``pl-8``.
         for label in _with_text(provider):
             assert "pl-4" not in _css_classes(label)
         for label in _with_text(model_name):
@@ -662,9 +662,9 @@ async def test_status_pane_shows_per_model_usage(fake_backend, utils_user):
         effort_rows = _with_text(DEFAULT_EFFORT_LABEL)
         assert effort_rows, f"no {DEFAULT_EFFORT_LABEL} reasoning-effort row"
         for label in effort_rows:
-            assert "pl-9" in _css_classes(label)
+            assert "pl-4" in _css_classes(label)
         for label in _with_text(in_line) + _with_text(out_line):
-            assert "pl-12" in _css_classes(label)
+            assert "pl-8" in _css_classes(label)
     assert not any("{}" in text for text in texts)
 
 
