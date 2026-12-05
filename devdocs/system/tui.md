@@ -236,6 +236,16 @@ prefix) leaves `Tab` to focus navigation.  A `Tab` pressed with a modifier
 (Shift, Alt, Ctrl or Meta) is never consumed, so modifier+`Tab` keeps the
 native focus navigation it has by default.
 
+`Ctrl+T` switches the chat panel between the transcript and the inspector
+panes.  The shortcut is bound to `ctrl+t` at the app level
+(`KleaTuiApp.BINDINGS`).
+
+`Tab` is deliberately not used for the toggle: it remains Textual's normal
+focus-movement key, and the composer still consumes it for `/` command
+completion (see above), so binding the pane switch to `tab` would steal both
+behaviours.  `Ctrl+I` cannot be used either: a terminal encodes it as HT
+(0x09), identical to `Tab`, so Textual cannot tell the two keys apart.
+
 ## Event consumption
 
 The event catalogue and payload shapes are fixed by `system/streams.md`; the
