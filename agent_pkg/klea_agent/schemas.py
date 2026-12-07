@@ -1118,19 +1118,23 @@ class StepOutput(BaseModel):
         return self._compact(detailed=True)
 
 
-class ClaimSource(BaseModel):
-    """The admissible evidence locator a claim is checked against.
+class StoreClaimSource(BaseModel):
+    """The store locator carried only when ``origin == "store"``.
 
-    Holds exactly the locators ``search_stores`` exposes on a hit.  It is a
-    pure admissible locator: ``rank`` and ``score`` are deliberately excluded
-    because they are per-query and unstable, so they are not provenance.  A
-    claim is backed only by a source whose ``domain`` is a configured
-    stores-catalogue domain and whose locator came from that step's own
-    retrieval hit.
+    Holds exactly the locators ``search_stores`` exposes on a hit: the
+    ``domain``, the ``file_name`` within it and the ``headings`` that locate
+    the passage.  It is a pure admissible locator: ``rank`` and ``score`` are
+    deliberately excluded because they are per-query and unstable, so they
+    are not provenance.  A claim is backed only by a source whose ``domain``
+    is a configured stores-catalogue domain and whose locator came from that
+    step's own retrieval hit.
     """
 
+    #: The configured stores-catalogue domain the hit came from.
     domain: str = ""
+    #: The file name of the hit inside that domain.
     file_name: str = ""
+    #: The headings locating the passage inside the file, outermost first.
     headings: list[str] = []
 
 
@@ -1142,14 +1146,26 @@ class ClaimVerification(BaseModel):
     back-reference, mirroring :attr:`KleaAgentState.step_outputs`.  There is
     no ``claim_id`` field and no step-side claim list.  The sole writer of a
     verdict is the ``Verifying claims`` node (ADR-0065).
+
+    Each record also carries its provenance: the ``origin`` class of the
+    claim, plus the ``cited_step`` / ``user_attribution`` / ``source`` that
+    backs the claim for that class.
     """
 
     step_number: int = 0
     #: One atomic, self-contained assertion, so it can be checked against a
     #: single passage.
     claim: str = ""
-    #: The evidence reference the claim is checked against.
-    source: ClaimSource = Field(default_factory=ClaimSource)
+    #: The earlier plan step this claim cites, as a 1-based plan-step number.
+    #: Set when ``origin == "prior_work"``; 0 means it cites no step.
+    cited_step: int = 0
+    #: Free-text attribution for a ``user_supplied`` claim: the user turn or
+    #: document that supplied it.  Empty means no attribution.
+    user_attribution: str = ""
+    #: Admissible store locator, carried only for ``origin == "store"``.
+    #: None when the claim was not located in a store (a non-store claim, or
+    #: a store lookup that found nothing).
+    source: StoreClaimSource | None = None
     #: The verbatim supporting excerpt; empty when the claim is not verified.
     quote: str = ""
     #: ``""`` means not yet checked, mirroring ``Mode.assurance`` and
@@ -1158,7 +1174,7 @@ class ClaimVerification(BaseModel):
     #: Why the source does not support the claim; required when the verdict is
     #: not ``verified``.
     reason: str = ""
-    #: The labelled-exception category.  ``store`` is a normal admissible
+    #: The provenance class of the claim.  ``store`` is a normal admissible
     #: source; ``user_supplied`` is admitted as attributed but not verified;
     #: ``prior_work`` is verified operationally by the Evaluator, never
     #: epistemically here.
@@ -1204,6 +1220,12 @@ class KleaAgentState(BaseGraphSchema):
     #: Same shape as ``step_outputs``; plan-scoped, so it joins the task reset,
     #: and the sole writer is the planned ``Verifying claims`` node (nothing
     #: writes it today).
+    #: Per-claim verdicts keyed by plan step number (ADR-0065).  Each record
+    #: carries its provenance (``origin``, ``cited_step``, ``user_attribution``)
+    #: and an optional ``StoreClaimSource`` locator present only for
+    #: ``origin='store'``; same shape as ``step_outputs``.  Plan-scoped, so it
+    #: joins the task reset.  The sole writer is the planned ``Verifying
+    #: claims`` node; nothing writes it today.
     claim_verification: dict[int, list[ClaimVerification]] = Field(default_factory=dict)
     # per-step re-pick counter for the ADaPT tool-error escalation policy
     tool_retry_counts: dict[int, int] = Field(default_factory=dict)

@@ -153,8 +153,8 @@ Last updated: 2026-12-03.
   verdicts and labels.
 - Independent inline-answer verifier for `chat`-route answers (ADR-0029
   phase).
-- Scientific node implementation: state groundwork done -- `ClaimSource` and
-  `ClaimVerification` models in `agent_pkg/klea_agent/schemas.py`, the msgpack
+- Scientific node implementation: state groundwork done -- `StoreClaimSource`
+  and `ClaimVerification` models in `agent_pkg/klea_agent/schemas.py`, the msgpack
   allow-list registration in `klea_agent.py`, the `claim_verification:
   dict[int, list[ClaimVerification]]` state key, `ResetState` clearing it, the
   round-trip and reset tests, commit 9924dadc.  Still open: build the planned
@@ -177,12 +177,19 @@ Last updated: 2026-12-03.
   and scientific HITL approval
   mapping (`devdocs/system/scientific-mode.md`).
 - Claim record (implemented; `devdocs/system/scientific-mode.md` 9.1-9.3,
-  ADR-0065, accepted 2026-12-03; commit 9924dadc): one `ClaimVerification` per claim -- `step_number`, `claim`, a
-  nested `ClaimSource` (`domain`, `file_name`, `headings`), `quote`, `verdict`
+  ADR-0065, accepted 2026-12-03; commit 9924dadc): one `ClaimVerification` per claim -- `step_number`, `claim`, `origin`, `cited_step`, `user_attribution`, an optional `source` (`StoreClaimSource`: `domain`, `file_name`, `headings`), `quote`, `verdict`
   and `reason` -- stored under the `claim_verification:
   dict[int, list[ClaimVerification]]` state key, with both models registered in
   `get_allowed_msgpack_modules` in `klea_agent.py`; `ResetState` clears the key
   and the round-trip and reset tests cover it.
+- Per-origin claim-record validation (deferred; owned by
+  `Verifying claims._update_state`): a `claim_record_error(record) -> str | None`
+  helper enforces the rules per `origin` -- `store`: a `StoreClaimSource` is
+  present, its `domain` is a configured catalogue domain and equals the step's
+  Retrieving-evidence domain, `file_name`, `headings` and `quote` are non-empty,
+  and it is the only origin that may verify; `user_supplied`: source is `None`,
+  `user_attribution` is non-empty and the record never verifies; `prior_work`:
+  source is `None`, `cited_step > 0` and the verdict is left to `Evaluating`.
 - Unverified claims (settled 9.1-9.3; ADR-0065 accepted 2026-12-03): a bounded re-query loop capped
   at 2 re-retrievals, then an explicit `unverified` verdict -- never a silent
   success.

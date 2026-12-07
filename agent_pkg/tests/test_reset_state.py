@@ -14,7 +14,6 @@ from typing import Literal
 import pytest
 from klea_agent.nodes.reset_state import ResetState
 from klea_agent.schemas import (
-    ClaimSource,
     ClaimVerification,
     ContinuationEvidence,
     EvaluationSchema,
@@ -24,6 +23,7 @@ from klea_agent.schemas import (
     PlanSchema,
     RouteSchema,
     StepSchema,
+    StoreClaimSource,
 )
 
 
@@ -60,7 +60,7 @@ def _state(
                 ClaimVerification(
                     step_number=1,
                     claim="old claim",
-                    source=ClaimSource(
+                    source=StoreClaimSource(
                         domain="code",
                         file_name="old.py",
                         headings=["Old"],

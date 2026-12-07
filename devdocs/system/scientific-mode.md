@@ -9,7 +9,7 @@ citation authorship.  This note records where the design actually stands after
 the general (operational) path landed, so the scientific layer is not mistaken
 for an implemented design: ADR-0065 is ratified, the mode itself is not
 implemented.  The claim-record state groundwork now exists in code -- the
-`ClaimSource` and `ClaimVerification` models in
+`ClaimVerification` model and its optional `StoreClaimSource` locator in
 `agent_pkg/klea_agent/schemas.py`, the `claim_verification` state channel keyed
 by plan step number, its `get_allowed_msgpack_modules` registration and the
 `ResetState` clearing of the channel, covered by
@@ -292,11 +292,12 @@ ADR-0030 stay `accepted`, ADR-0035 and ADR-0036 stay `proposed`.
    `claim_reason`.
 
 6. Curated-source definition and the cannot-ground ask -- admissible evidence
-   is stores-only: a claim is backed only by a source whose `ClaimSource.domain`
+   is stores-only: a claim is backed only by a source whose `StoreClaimSource.domain`
    is a configured stores-catalogue domain and whose locator came from that
    step's own `Retrieving evidence` hit; anything else is context, not evidence.
    Exactly two labelled exceptions are admitted and recorded on the verdict
-   record (`ClaimVerification.origin`) rather than on `ClaimSource`:
+   record (`ClaimVerification.origin`, `cited_step`, `user_attribution`)
+   rather than on `StoreClaimSource`:
    `user_supplied` (a user statement or a user document -- admitted immediately
    as attributed but not verified, and becoming a normal store source only after
    ingestion into a configured domain) and `prior_work` (claims about the run's
@@ -423,7 +424,7 @@ general path keeps every node it has today.
   Which catalogue domain applies, and whether a hit exists, is decided at
   retrieval time.  A step the retrieval node cannot place in any domain is a
   hard case caught by the evaluator, never assumed grounded.
-- `ClaimSource.domain` must equal the domain chosen for the step.  The record's
+- `StoreClaimSource.domain` must equal the domain chosen for the step.  The record's
   source locator and the retrieval decision therefore agree by construction, so
   a record naming a different domain is a defect rather than a variant.
 - The constraint carries no `Field(description=...)`, because an LLM output
@@ -625,14 +626,16 @@ words only in this sense.
   similarity floor never becomes a record.
 - **Evidence** -- the chosen domain, the query and the records for a step,
   authored by `Retrieving evidence`.
-- **Source** -- the admissible `ClaimSource` locator triple (domain, file name,
-  headings) that a claim is checked against, authored by `Verifying claims`.
+- **Source** -- the admissible `StoreClaimSource` locator triple (domain, file
+  name, headings) that a claim is checked against, authored by `Verifying
+  claims`.
 - **Claim** -- the atomic assertion under check, authored by `Verifying
   claims`.
 - **Citation** -- a record -> source pair plus its `step_number`, authored by
   `Verifying claims`.
-- **Verdict** -- the `ClaimVerification` status, `reason` and `origin`
-  (`store`, `user_supplied` or `prior_work`), whose sole writer is `Verifying
+- **Verdict** -- the `ClaimVerification` status, `reason` and provenance
+  fields (`origin` -- `store`, `user_supplied` or `prior_work` -- plus
+  `cited_step` and `user_attribution`), whose sole writer is `Verifying
   claims`.
 
 `Verifying claims` is therefore the sole claim and citation author as well as
@@ -641,8 +644,8 @@ the sole verdict writer; `Retrieving evidence` authors evidence only.
 #### Claim record shape
 
 The shape of the per-step claim record is settled, verdict contract included,
-and it is now declared code with no writer yet: `ClaimSource` and
-`ClaimVerification` live in `agent_pkg/klea_agent/schemas.py`, the
+and it is now declared code with no writer yet: `ClaimVerification` and its optional
+`StoreClaimSource` locator live in `agent_pkg/klea_agent/schemas.py`, the
 `claim_verification` channel is keyed by plan step number on `KleaAgentState`,
 `get_allowed_msgpack_modules` allows both models and `ResetState` clears the
 channel.  The loop rule is in "Bounded re-query loop for an unverified claim" and the
@@ -650,22 +653,29 @@ writer rule is in "Verdict writer and assurance conditions" below.  This
 subsection supplies the concrete field shape, the container keying and the
 `get_allowed_msgpack_modules` registration.
 
-- **Class.** A new `ClaimVerification` model with a nested `ClaimSource`
-  model, both plain `BaseModel`s in `agent_pkg/klea_agent/schemas.py`: every
+- **Class.** A new `ClaimVerification` model with an optional nested
+  `StoreClaimSource` model, both plain `BaseModel`s in `agent_pkg/klea_agent/schemas.py`: every
   field is defaulted, so an older checkpoint still loads, and neither carries
   a `Field(description=...)`, matching `StepSchema` and `StepEvaluation`.
 - **Fields.** `step_number: int = 0` (the related plan step, as requested);
   `claim: str = ""` (one atomic, self-contained assertion, so it can be
-  checked against a single passage); `source: ClaimSource` (the source
-  reference, as requested); `quote: str = ""` (the verbatim supporting
+  checked against a single passage); `origin: Literal["store",
+  "user_supplied", "prior_work"] = "store"` (where the claim came from;
+  only `store` may verify); `cited_step: int = 0` (the earlier plan step a
+  `prior_work` claim cites); `user_attribution: str = ""` (names the user
+  turn or document supplying a `user_supplied` claim);
+  `source: StoreClaimSource | None = None` (the store reference the claim is
+  checked against); `quote: str = ""` (the verbatim supporting
   excerpt, capped in length, empty when the claim is not verified);
   `verdict: Literal["", "verified", "unverified"] = ""` (empty means not yet
   checked, mirroring `Mode.assurance` and `StepEvaluation.verdict`);
   `reason: str = ""` (why the source does not support the claim, required
   when the verdict is not `verified`).
-- **Source reference.** `ClaimSource` holds `domain: str = ""`,
+- **Source reference.** `StoreClaimSource` holds `domain: str = ""`,
   `file_name: str = ""` and `headings: list[str] = []` -- exactly the
-  locators `search_stores` exposes on a hit.  `rank` and `score` are
+  locators `search_stores` exposes on a hit.  It is present only for
+  `origin="store"` and is `None` for a failed store lookup or a non-store
+  claim.  `rank` and `score` are
   deliberately excluded: they are per-query and unstable, so they are not
   provenance.  Identity is positional: there is no `claim_id` field and no
   step-side claim list.  A claim's integer identity is its position in
@@ -676,9 +686,9 @@ subsection supplies the concrete field shape, the container keying and the
   `get_allowed_msgpack_modules` entry are needed.  A stored id would dangle
   across the Planner's plan revision renumbering (planner.py:577-584), which
   is exactly why identity stays positional.  A citation is the record ->
-  `source` pair plus `step_number`; `ClaimSource` carries only domain,
-  file_name and headings because `render_catalogue` exposes no document ids
-  (stores.py:230-254).
+  `source` pair plus `step_number`, meaningful only for a store claim;
+  `StoreClaimSource` carries only domain, file_name and headings because
+  `render_catalogue` exposes no document ids (stores.py:230-254).
 - **Container and keying.** One record per claim, not one per step: a step's
   output usually asserts several independent facts, each needing its own
   verdict, quote and source, and a single record per step could not express a
@@ -688,7 +698,7 @@ subsection supplies the concrete field shape, the container keying and the
   `step_outputs: dict[int, list[StepOutput]]` and `human_input:
   dict[int, list[str]]`.  The state key stays `claim_verification`, as this
   note already names it.
-- **Msgpack allowance.** `ClaimVerification` and `ClaimSource` are both added
+- **Msgpack allowance.** `ClaimVerification` and `StoreClaimSource` are both added
   to the list returned by `KleaAgent.get_allowed_msgpack_modules`
   (klea_agent.py:151-179).  Nested types need their own entry, the same
   precedent as `PlanSchema`/`StepSchema` and
@@ -783,15 +793,25 @@ and when the run-level assurance may become `verified`.
 - **Single verdict writer.** Only the planned `Verifying claims` node writes
   `claim_verification` verdicts: its `_update_state` is the sole writer of that
   state key, and it has two duties -- it attests the claim's validity against
-  the quote, and it attests that the domain recorded in `ClaimSource.domain` is
-  the domain the step's retrieval actually chose.  `Retrieving evidence` writes
-  only the evidence, the chosen domain and the query, never a verdict.
+  the quote, and it attests that the domain recorded in
+  `StoreClaimSource.domain` is the domain the step's retrieval actually chose.
+  `Retrieving evidence` writes only the evidence, the chosen domain and the
+  query, never a verdict.
   `OperationalEvaluator._update_state` writes step statuses and attempt counts
   only (operational_evaluator.py:285, :360-368) and gains no claim writes.
+  The per-origin checks -- `store` needs a present `StoreClaimSource` whose
+  domain is a configured catalogue domain and matches the step's retrieval
+  domain, `user_supplied` needs a `None` source and a non-empty
+  `user_attribution`, `prior_work` needs a `None` source and `cited_step > 0` --
+  land with the `Verifying claims` node and its deferred
+  `claim_record_error(record) -> str | None` helper, not before: no writer of
+  the key exists yet, so no record is validated today.
 - **Ordering.** Pre-planning retrieval -> `Planning` -> mid-plan retrieval ->
   execution -> `Verifying claims` -> `Evaluating`.  `Evaluating` renders the
   records read-only as one optional prompt block in the way it renders the
-  recent-tool-failures block, and never rewrites or authors a verdict.
+  recent-tool-failures block, handles a record whose `source is None` by
+  rendering the claim, its `origin`, its `cited_step` or `user_attribution` and
+  its `reason` with no locator, and never rewrites or authors a verdict.
 - **When `verified` is set.** Only when every claim of every evidence-requiring
   step verifies; otherwise assurance stays the literal `unverified`.
 - **Two values suffice.** Per-claim granularity is carried by the records, so

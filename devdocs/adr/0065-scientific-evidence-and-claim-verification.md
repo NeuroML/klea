@@ -92,8 +92,9 @@ cannot be omitted by the planner. No plan-side marker is added;
 
 **Claim records and state key.** Per-claim verdicts are carried by a
 `ClaimVerification` record (claim identity, verdict, the sources relied on)
-and a `ClaimSource` record (the evidence reference a claim is checked
-against). They are stored under the state key
+and an optional `StoreClaimSource` locator (the admissible store reference a
+claim is checked against; `source: StoreClaimSource | None = None`, absent
+when a store lookup failed or the source is not a store). They are stored under the state key
 `claim_verification: dict[int, list[ClaimVerification]]`, keyed by step index,
 and both models are added to the msgpack registration so a scientific run
 serializes and resumes without losing record types.
@@ -114,15 +115,20 @@ assurance stays two-valued -- `verified` only when every claim of every
 evidence-requiring step verifies, otherwise `unverified`.
 
 **Admissible evidence.** A claim is backed only by a source whose
-`ClaimSource.domain` is a configured stores-catalogue domain and whose locator
-came from that step's own `Retrieving evidence` hit. Anything else is context,
-not evidence, and cannot be cited as support for a claim.
+`StoreClaimSource.domain` is a configured stores-catalogue domain and whose
+locator came from that step's own `Retrieving evidence` hit. Anything else is
+context, not evidence, and cannot be cited as support for a claim. Only a claim
+whose `origin` is `"store"` may reach `verified`.
 
 **Labelled exceptions.** Exactly two categories of non-store source are
 admitted, and they are recorded on the verdict record rather than on
-`ClaimSource`: `ClaimVerification` gains
-`origin: Literal["store", "user_supplied", "prior_work"] = "store"`, while
-`ClaimSource` stays a pure admissible locator. `user_supplied` covers a user
+`StoreClaimSource`: `ClaimVerification` keeps
+`origin: Literal["store", "user_supplied", "prior_work"] = "store"` and gains
+two readable provenance fields, `cited_step: int = 0` (the earlier plan step a
+`prior_work` claim cites) and `user_attribution: str = ""` (names the user turn
+or the document that supplies a `user_supplied` claim), while
+`StoreClaimSource` stays the pure admissible locator, present only for
+`origin="store"`. `user_supplied` covers a user
 statement or a user document: it is admitted immediately as attributed but not
 verified, and becomes a normal store source only after ingestion into a
 configured domain. `prior_work` covers claims about the run's own actions;
@@ -179,9 +185,29 @@ switch to general, cancel). Proceeding without evidence continues to
 * A step whose lookup fails twice terminates with assurance `unverified` and a
   `ClaimVerification` record present for the step, not with a missing record.
 * A msgpack round-trip of a state containing `claim_verification` restores
-  `ClaimVerification` and `ClaimSource` instances rather than plain dicts.
+  `ClaimVerification` and `StoreClaimSource` instances rather than plain dicts.
 * `EvaluationSchema` is unchanged: no groundedness, coverage or confidence
   field was added.
+
+### Amendment 2026-12-07: store locator and provenance field names
+
+This amendment refines the record shape recorded under "Claim records and state
+key" and "Labelled exceptions"; the decision itself is unchanged.
+
+* **Locator renamed to `StoreClaimSource`.** The locator model is
+  `StoreClaimSource` rather than `ClaimSource`, so it stays the typed pure
+  store locator: it carries only `domain`, `file_name` and `headings` and is
+  present only for `origin="store"`.
+* **Optional locator.** `ClaimVerification.source` is
+  `StoreClaimSource | None = None`, so a failed lookup or a non-store origin is
+  an explicit `None` rather than an empty locator with blank strings.
+* **Provenance fields.** `cited_step: int = 0` and `user_attribution: str = ""`
+  are added to `ClaimVerification` for readability; neither field shipped
+  before this amendment.
+* **Deferred validation helper.** Per-origin enforcement remains the duty of
+  the sole writer, `Verifying claims._update_state`. It will be built with a
+  `claim_record_error(record) -> str | None` helper that enforces the rules per
+  `origin`; that helper does not exist yet because no writer does.
 
 ## Pros and Cons of the Options
 

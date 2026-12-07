@@ -59,7 +59,7 @@ Chosen option: **C. General mode MAY ground; Scientific mode MUST ground.**
   execution, independent verification against success criteria, and a closed
   provenance chain (ADR-0029 inv. 1-11).  Its verification runs as two nodes: a
   ``Verifying claims`` node (evidence and claim verification: one
-  ``ClaimVerification`` record per claim with its ``ClaimSource`` locator, a
+  ``ClaimVerification`` record per claim with its optional ``StoreClaimSource`` locator, a
   ``quote``, a ``verdict`` and a ``reason``, so ``EvaluationSchema`` gains no
   coverage or confidence field; ADR-0009)
   followed by the existing ``Evaluating`` (``OperationalEvaluator``), routed on
