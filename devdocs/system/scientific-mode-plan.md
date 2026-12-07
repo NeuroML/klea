@@ -70,6 +70,18 @@ convention rather than merely omit a file.
 
 ### Phase 0 - Documentation hygiene
 
+**Status.** Done.  Commit `60e9f4a3` ratified ADR-0036 by amendment: status
+`accepted`, plus an `Amendment 2026-12-07` section that also rewrote the
+ADR-0030 note and removed the `stated but not enforced` wording.  The same
+closure is recorded in ADR-0065 itself, so its alternatives, open-item and
+status text no longer list the action as open.
+
+**Remaining follow-up (out of scope, tracked).**  This is not pending Phase 0
+work.  `devdocs/adr/0029-agent-correctness-architecture.md:168` still says the
+scientific layer "is not designed" and that every scientific-mode item is
+draft/proposed, which ADR-0065 contradicts.  That sentence lies outside this
+phase's ADR-0036/ADR-0030 scope and is tracked here for a later pass.
+
 **Scope.** Ratify or rewrite ADR-0036 so it no longer describes the
 correctness layer as unenforced, and resolve the `stated but not enforced`
 note at `devdocs/adr/0030` lines 127-128.
@@ -84,6 +96,18 @@ repository-wide search for `stated but not enforced` returns no hit inside
 **Artefacts.** ADR and devdoc text only.  No source, test or prompt change.
 
 ### Phase 1 - Mode monotonicity gate
+
+**Status.** Done.  `Mode.general_locked` records that a session has gone
+general (a fresh session and an already-admitted general session both show
+`resolved == "general"`, so `resolved` alone cannot discriminate them);
+`mode_router.MODE_UPGRADE_REFUSED` (`mode_upgrade_refused`) with its fixed
+`MODE_UPGRADE_REFUSED_MESSAGE` is the stable refusal code and message;
+`/mode scientific` on a locked session writes no `mode` and reports the
+code in its inspect details, while `/mode general` downgrades, records its
+reason on `Mode.note` and writes nothing else, so `claim_verification` and
+earlier scientific labels are untouched.  `ModeDecision` applies the same
+guard at task entry.  Covered by `agent_pkg/tests/test_mode_switch.py`; the
+mode and command suites pass (134 tests).
 
 **Scope.** Implement mode monotonicity: the gate fires at admission of the
 first user task query while the session is in general mode, a later upgrade
@@ -100,7 +124,10 @@ no `Mode` write; a second test asserts that an explicit downgrade records a
 reason and keeps the earlier verdicts and scientific labels.
 
 **Artefacts.** `agent_pkg/klea_agent/nodes/mode_router.py` (`decide_mode` /
-`ModeDecision`), `agent_pkg/klea_agent/commands.py` (`/mode`), and their
+`ModeDecision`, `mode_upgrade_refused`, the refusal code and message),
+`agent_pkg/klea_agent/commands.py` (`/mode`), `agent_pkg/klea_agent/schemas.py`
+(`Mode.general_locked`, the session-level discriminator this phase needed),
+`agent_pkg/tests/test_mode_switch.py`, and the existing mode and command
 tests.
 
 ### Phase 2 - `Retrieving evidence` node and retriever wiring

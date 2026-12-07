@@ -840,6 +840,13 @@ class Mode(BaseModel):
         default="",
         description="Explanation when a requested mode cannot run",
     )
+    #: True once general mode is locked in for the session (ADR-0030
+    #: invariant 5): after a task admitted under general mode, or an explicit
+    #: downgrade, a later scientific upgrade is refused within the session.
+    general_locked: bool = Field(
+        default=False,
+        description="True once general mode is locked in for the session",
+    )
 
 
 class RouteSchema(BaseModel):
