@@ -4,7 +4,7 @@ Consolidated open-work backlog, so deferred items are not lost across dated
 session logs (`.agents/`).  Add items here when a session defers something;
 remove them when implemented (git log records the work).
 
-Last updated: 2026-11-18.
+Last updated: 2026-12-04.
 
 ## Cancellation / concurrency
 
@@ -13,12 +13,6 @@ Last updated: 2026-11-18.
   queued turns after the current one is a possible future UX (opencode
   queues; ChatGPT/Gemini stop-and-disable).  Deferred: adds ordering,
   backpressure, and cancel-interaction complexity.
-- Server-side tool cancellation: cancelling a run stops the node but the
-  MCP server-side tool may keep running (per-call timeout is the backstop).
-  True cancellation needs the FastMCP task API / `Client.cancel(request_id)`
-  (MCP `notifications/cancelled`), which requires capturing the JSON-RPC
-  request id; fold this into the planned FastMCP v4 upgrade
-  (PrefectHQ/fastmcp#1305).  See ADR-0043.
 - Multi-worker deployments: the active-run registry is in-process, so
   cancellation and single-flight only work with one uvicorn worker.  A
   multi-worker setup would need sticky routing or a distributed cancel
