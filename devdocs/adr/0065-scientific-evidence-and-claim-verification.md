@@ -168,8 +168,9 @@ switch to general, cancel). Proceeding without evidence continues to
 * Negative: the plan no longer states which steps will be grounded, so plan
   review (ADR-0051) cannot show it ahead of execution.
 * Neutral: the mechanism leaves the other ADRs' text unchanged; it does not
-  amend ADR-0029, ADR-0030, ADR-0035 or ADR-0036, and the ratify-or-rewrite
-  action on ADR-0036 remains open.
+  amend ADR-0029, ADR-0030, ADR-0035 or ADR-0036.  The ratify-or-rewrite action
+  on ADR-0036 is closed: ADR-0036 records its ratification in its own
+  `Amendment 2026-12-07` section (commit `60e9f4a3`).
 
 ### Confirmation
 
@@ -254,8 +255,9 @@ key" and "Labelled exceptions"; the decision itself is unchanged.
   no-bypass enforcement (scientific-mode.md section 5 row 4); claim and
   citation authorship and the citation schema (rows 6 and 9); plan-approval
   mapping (row 10); the evaluation harness (row 12); frontend scientific UX
-  (row 13); documentation hygiene (row 14); and the ratify-or-rewrite action
-  on ADR-0036 (row 11).
+  (row 13); documentation hygiene (row 14).
 * Status note: accepted and ratified on 2026-12-03; the decisions above were
   settled on 2026-11-30.  Ratification does not move ADR-0029, ADR-0030,
-  ADR-0035 or ADR-0036, and the items listed as still open above remain open.
+  ADR-0035 or ADR-0036.  The ratify-or-rewrite action on ADR-0036 (row 11) was
+  closed by ADR-0036's `Amendment 2026-12-07` section (commit `60e9f4a3`); the
+  remaining items listed as still open above remain open.
