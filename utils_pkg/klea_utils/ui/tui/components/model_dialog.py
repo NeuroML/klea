@@ -494,6 +494,11 @@ class ModelDialog(ModalScreen[ModelResult | None]):
         self._field("backend", role).value = origin.backend
         self._field("inference", role).value = origin.inference_provider
         self._update_capability_widgets(role)
+        # ``_update_capability_widgets`` preserves the target's existing effort,
+        # so a variant propagated by use-for-all would be dropped on a role that
+        # already holds one; assign the origin's effort explicitly.  The rebuild
+        # above appended it to the options, so the value is always valid.
+        self._field("effort", role).value = origin.variant
 
     def on_input_changed(self, event: Input.Changed) -> None:
         """React to a field edit (visibility, credentials, provider models)."""

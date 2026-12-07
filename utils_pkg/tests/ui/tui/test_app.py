@@ -2562,6 +2562,37 @@ async def test_model_dialog_use_for_all(fake_backend, make_app):
         assert app.screen.query_one("#model-provider-plan", Input).value == "anthropic"
 
 
+async def test_model_dialog_use_for_all_propagates_reasoning_effort(
+    fake_backend, make_app
+):
+    """Use-for-all also copies the source role's reasoning effort."""
+    info = _model_info_reasoning()
+    info["plan"] = dict(info["chat"])
+    fake_backend.model_info = info
+    fake_backend.catalogue_capabilities = {
+        "openai": {
+            "gpt-5.6-sol": {
+                "temperature": False,
+                "reasoning": True,
+                "reasoning_options": [
+                    {"type": "effort", "values": ["low", "medium", "high"]}
+                ],
+            }
+        }
+    }
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        screen = await _open_model_dialog_settled(pilot, app)
+        source = screen.query_one("#model-effort-chat", Select)
+        assert source.display
+        source.value = "high"
+        await pilot.pause()
+        screen.query_one("#model-useall-chat", Button).press()
+        await pilot.pause()
+        target = screen.query_one("#model-effort-plan", Select)
+        assert target.value == "high"
+
+
 def _model_info_reasoning() -> dict:
     """A single chat role whose model advertises reasoning-effort levels."""
     return {

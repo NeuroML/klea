@@ -1053,3 +1053,126 @@ async def test_model_dialog_keeps_an_uncatalogued_reasoning_effort(
     assert any(body.get("model") == "openai:gpt-5.6-sol#high" for body in bodies), (
         bodies
     )
+
+
+async def test_model_dialog_use_for_all_propagates_the_reasoning_effort(
+    fake_backend, utils_user
+):
+    """Use-for-all copies the reasoning effort onto the same-kind role."""
+    import asyncio
+
+    # The fake backend serves this whole dict from the catalogue endpoint, so
+    # ``capabilities`` is what ``capabilities_for("openai")`` returns: keyed by
+    # model rather than by provider.  The model list must also carry the entry,
+    # or the model select drops it and the effort select never shows.
+    fake_backend.catalogue = {
+        "providers": ["openai"],
+        "models": ["gpt-5.6-sol"],
+        "capabilities": {
+            "gpt-5.6-sol": {
+                "temperature": False,
+                "reasoning": True,
+                "reasoning_options": [
+                    {"type": "effort", "values": ["low", "medium", "high"]}
+                ],
+            }
+        },
+    }
+
+    fake_backend.chats = [
+        {"chat_id": "c1", "title": "Effort Chat", "created_at": 1_764_000_000.0}
+    ]
+    fake_backend.messages["c1"] = [
+        {
+            "role": "user",
+            "content": "effort chat ready",
+            "metadata": None,
+            "created_at": 1_764_000_000.0,
+        }
+    ]
+    fake_backend.chat_models = {
+        # The chat role is seeded with the restored `#high` variant, so its
+        # "Reasoning effort" select is the only one that already reads "high".
+        # That value - never a set index - identifies the source role below.
+        "chat": {
+            "model": "openai:gpt-5.6-sol#high",
+            "modifiable": True,
+            "model_type": "text_generation",
+            "credential": {"provider": "openai", "requires_key": True},
+        },
+        "plan": {
+            "model": "openai:gpt-5.6-sol",
+            "modifiable": True,
+            "model_type": "text_generation",
+            "credential": {"provider": "openai", "requires_key": True},
+        },
+    }
+
+    await utils_user.open("/")
+    await utils_user.should_see("Effort Chat", retries=50)
+    await _open_chat(utils_user, "Effort Chat", "effort chat ready")
+    await _open_model_dialog(utils_user)
+
+    def _effort_selects():
+        return [
+            element
+            for element in utils_user.find(ui.select).elements
+            if str(getattr(element, "label", "") or "") == "Reasoning effort"
+        ]
+
+    effort_selects = _effort_selects()
+    assert len(effort_selects) == 2, "both same-kind roles ask for an effort"
+
+    sources = [element for element in effort_selects if element.value == "high"]
+    assert len(sources) == 1, (
+        "the restored variant must mark exactly one role as the source, got "
+        f"{[element.value for element in effort_selects]}"
+    )
+    source = sources[0]
+
+    use_all_buttons = [
+        button
+        for button in utils_user.find(ui.button).elements
+        if str(getattr(button, "text", "") or "").strip() == "Use for all roles"
+    ]
+    assert len(use_all_buttons) == 2, "each same-kind role offers a use-for-all button"
+
+    def _parents(element):
+        chain = []
+        node = element
+        while node is not None:
+            chain.append(node)
+            slot = node.parent_slot
+            node = slot.parent if slot is not None else None
+        return chain
+
+    source_depths = {id(node): depth for depth, node in enumerate(_parents(source))}
+
+    def _shared_depth(button):
+        """Depth in the source chain of the container shared with ``button``."""
+        for _depth, node in enumerate(_parents(button)):
+            if id(node) in source_depths:
+                return source_depths[id(node)]
+        return len(source_depths)
+
+    # ``find(...).elements`` is a set, so the buttons cannot be indexed by
+    # position.  The one sharing the deepest container with the source select is
+    # the button of the source role; the other one only meets it at the dialog
+    # root, which is further up the source chain.
+    use_all = min(use_all_buttons, key=_shared_depth)
+    UserInteraction(utils_user, {use_all}, None).click()
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 5.0
+    while True:
+        efforts = [element.value for element in _effort_selects()]
+        if efforts and all(value == "high" for value in efforts):
+            break
+        assert loop.time() < deadline, (
+            f"use-for-all must copy the effort onto both roles, got {efforts}"
+        )
+        await asyncio.sleep(0.02)
+
+    bodies = await _save_and_collect_override(utils_user, fake_backend)
+    assert bodies, "saving must post the model overrides"
+    assert all(str(body.get("model", "")).endswith("#high") for body in bodies), bodies
