@@ -846,6 +846,32 @@ class TestPlanValidation:
 class TestCheckpointMsgpack:
     """Nested state models round-trip through the checkpoint serializer."""
 
+    def test_claim_verification_roundtrip(self):
+        """Claim records round-trip and stay typed (ADR-0065 Confirmation)."""
+        from klea_agent.schemas import ClaimSource, ClaimVerification
+
+        allowed = KleaAgent.__new__(KleaAgent).get_allowed_msgpack_modules()
+        serde = JsonPlusSerializer(allowed_msgpack_modules=allowed)
+        verification = ClaimVerification(
+            step_number=1,
+            claim="Gap junctions pass current",
+            source=ClaimSource(
+                domain="code",
+                file_name="gap_junction.py",
+                headings=["Gap junctions"],
+            ),
+            quote="gap junctions pass current",
+            verdict="verified",
+        )
+        payload = {"claim_verification": {1: [verification]}}
+
+        restored = serde.loads_typed(serde.dumps_typed(payload))
+        restored_verification = restored["claim_verification"][1][0]
+
+        assert restored_verification == verification
+        assert isinstance(restored_verification, ClaimVerification)
+        assert isinstance(restored_verification.source, ClaimSource)
+
     def test_nested_models_roundtrip(self):
         allowed = KleaAgent.__new__(KleaAgent).get_allowed_msgpack_modules()
         serde = JsonPlusSerializer(allowed_msgpack_modules=allowed)

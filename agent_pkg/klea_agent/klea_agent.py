@@ -63,6 +63,8 @@ from .config import AppConfig
 from .schemas import (
     AbandonedPlanEvidence,
     ArtefactSchema,
+    ClaimSource,
+    ClaimVerification,
     CodeSchema,
     ContinuationEvidence,
     ContinuationStepEvidence,
@@ -166,6 +168,8 @@ class KleaAgent(BaseLangGraph):
         """
         base = super().get_allowed_msgpack_modules()
         return base + [
+            ClaimSource,
+            ClaimVerification,
             CodeSchema,
             StepSchema,
             StepOutput,

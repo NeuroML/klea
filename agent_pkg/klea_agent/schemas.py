@@ -1118,6 +1118,53 @@ class StepOutput(BaseModel):
         return self._compact(detailed=True)
 
 
+class ClaimSource(BaseModel):
+    """The admissible evidence locator a claim is checked against.
+
+    Holds exactly the locators ``search_stores`` exposes on a hit.  It is a
+    pure admissible locator: ``rank`` and ``score`` are deliberately excluded
+    because they are per-query and unstable, so they are not provenance.  A
+    claim is backed only by a source whose ``domain`` is a configured
+    stores-catalogue domain and whose locator came from that step's own
+    retrieval hit.
+    """
+
+    domain: str = ""
+    file_name: str = ""
+    headings: list[str] = []
+
+
+class ClaimVerification(BaseModel):
+    """One per-claim verdict record, carried under ``claim_verification``.
+
+    Identity is positional: a claim's integer identity is its position in
+    ``claim_verification[step_number]``, and ``step_number`` is the
+    back-reference, mirroring :attr:`KleaAgentState.step_outputs`.  There is
+    no ``claim_id`` field and no step-side claim list.  The sole writer of a
+    verdict is the ``Verifying claims`` node (ADR-0065).
+    """
+
+    step_number: int = 0
+    #: One atomic, self-contained assertion, so it can be checked against a
+    #: single passage.
+    claim: str = ""
+    #: The evidence reference the claim is checked against.
+    source: ClaimSource = Field(default_factory=ClaimSource)
+    #: The verbatim supporting excerpt; empty when the claim is not verified.
+    quote: str = ""
+    #: ``""`` means not yet checked, mirroring ``Mode.assurance`` and
+    #: ``StepEvaluation.verdict``.
+    verdict: Literal["", "verified", "unverified"] = ""
+    #: Why the source does not support the claim; required when the verdict is
+    #: not ``verified``.
+    reason: str = ""
+    #: The labelled-exception category.  ``store`` is a normal admissible
+    #: source; ``user_supplied`` is admitted as attributed but not verified;
+    #: ``prior_work`` is verified operationally by the Evaluator, never
+    #: epistemically here.
+    origin: Literal["store", "user_supplied", "prior_work"] = "store"
+
+
 class KleaAgentState(BaseGraphSchema):
     """The state of the graph
 
@@ -1153,6 +1200,11 @@ class KleaAgentState(BaseGraphSchema):
     #: not cleared with the active plan; a new task reset clears it.
     continuation_evidence: ContinuationEvidence | None = None
     step_outputs: dict[int, list[StepOutput]] = Field(default_factory=dict)
+    #: Per-claim verification verdicts, keyed by plan step number (ADR-0065).
+    #: Same shape as ``step_outputs``; plan-scoped, so it joins the task reset,
+    #: and the sole writer is the planned ``Verifying claims`` node (nothing
+    #: writes it today).
+    claim_verification: dict[int, list[ClaimVerification]] = Field(default_factory=dict)
     # per-step re-pick counter for the ADaPT tool-error escalation policy
     tool_retry_counts: dict[int, int] = Field(default_factory=dict)
     # per-step non-advancing evaluation counter (semantic loop budget)
