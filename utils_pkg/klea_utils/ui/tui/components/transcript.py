@@ -387,10 +387,9 @@ class Transcript(VerticalScroll):
         The evicted blocks stay in :attr:`_messages`, so nothing is lost.
 
         :param excess: How many blocks to evict; derived from the live widget
-            list when omitted.  A caller that mounted a batch in the same tick
-            must pass it explicitly: the freshly mounted children are not yet
-            reflected in :meth:`_mounted_blocks`, so a derived count would be
-            short and the trim would silently do nothing.
+            list when omitted.  An awaited mount is reflected in
+            :meth:`_mounted_blocks`, so that derived count is authoritative;
+            callers pass an explicit value only to trim a known count.
         """
         blocks = self._mounted_blocks()
         if excess is None:
@@ -464,8 +463,10 @@ class Transcript(VerticalScroll):
             offset = self.scroll_y
             for message in self._messages[start : start + count]:
                 await self.mount(self._block_for(message, tints), before=anchor)
-            self._mounted_start = start
             await self._enforce_cap()
+            # Publish the new window start only once the trim has completed, so
+            # no observer sees a window above ``MAX_MOUNTED``.
+            self._mounted_start = start
 
             def _restore_position() -> None:
                 y = anchor.virtual_region.y + (offset - anchor_top)
@@ -508,13 +509,10 @@ class Transcript(VerticalScroll):
             for message in self._messages[end : end + count]:
                 await self.mount(self._block_for(message, tints))
             # Hold the cap by trimming the oldest end only: enforcing it here
-            # would immediately remove the blocks just restored.  The excess
-            # comes from the mounted window's arithmetic ([_mounted_start,
-            # end + count)), because the batch just mounted is not yet visible
-            # in the widget list that ``_mounted_blocks`` reads.
-            await self._evict_oldest(
-                max(0, end + count - self._mounted_start - self.MAX_MOUNTED)
-            )
+            # would immediately remove the blocks just restored.  The awaited
+            # mounts above are already reflected in ``_mounted_blocks``, so the
+            # live widget list is authoritative for the excess.
+            await self._evict_oldest()
             logger.debug(
                 "mounted %d newer message blocks (%d mounted)",
                 count,
