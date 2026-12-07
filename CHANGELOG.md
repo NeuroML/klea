@@ -11,6 +11,7 @@
 ### Added
 
 - Scientific mode: the claim-verification state groundwork now exists, with claim records per plan step and their reset at a task boundary.
+- Scientific mode: the first `Verifying claims` slice adds the typed `ClaimVerificationSchema` output, the sole-writer `VerifyingClaims._update_state`, and the per-origin `claim_record_error` validator, and is not yet wired into the graph.
 - Skills: discover SKILL.md skills from the project, user and system directories, list/load/unload them with /skills, and let the agent activate them with the activate_skill tool.
 - TUI: pressing Tab in the composer completes a `/command` prefix to the full command name.
 - The plan pane now marks the steps dispatched in the current parallel round, so a fan-out round no longer looks idle.
@@ -53,7 +54,7 @@
 
 ### Changed
 
-- Scientific mode: the claim record's store locator is now `StoreClaimSource` and is optional, and provenance is carried by `origin` plus the new `cited_step` and `user_attribution` fields.
+- Scientific mode: the claim record's store locator is now `StoreClaimSource`, whose `file_name` is compulsory and whose `headings` are best-effort, and provenance is carried by `origin` plus the new `cited_step` and `user_attribution` fields.
 - The terminal and web status panes now group token usage by provider, model and reasoning effort the same way, so a model's variants are listed consistently in both clients.
 - The reasoning effort chosen in the model dialog is now kept and restored when a chat is resumed, in both the web and terminal clients.
 - Eval case files now reject an undefined `validation_rule` and the reserved `binary` output format, and may declare `expected_content` as the text a produced file is compared against.

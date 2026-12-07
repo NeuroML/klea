@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""
+Verifying claims node
+
+The sole writer of ``claim_verification`` (ADR-0065).  It turns the model's
+typed per-claim output into :class:`~klea_agent.schemas.ClaimVerification`
+records and checks every record against the per-``origin`` rules before it is
+stored, failing closed to an explicit ``unverified`` verdict rather than
+silently accepting an unsupported claim.
+
+See ``devdocs/system/scientific-mode.md`` 9.1-9.3 and ADR-0065.  The node is
+not wired into the graph yet: no edge, router or prompt consumes it, so
+``execute`` is never called and only :meth:`VerifyingClaims._update_state`
+(plus the module-level :func:`claim_record_error` helper) carries behaviour
+today.
+
+File: klea_agent/nodes/verifying_claims.py
+
+Copyright 2026 Ankur Sinha
+Author: Ankur Sinha <sanjay DOT ankur AT gmail dot com>
+"""
+
+import logging
+from typing import Any, ClassVar, override
+
+from klea_utils.nodes.base import BaseLLMNode
+from pydantic import BaseModel, Field
+
+from klea_agent.schemas import ClaimVerification, KleaAgentState
+
+logger = logging.getLogger(__name__)
+
+
+class ClaimVerificationSchema(BaseModel):
+    """The verifying-claims node's structured output.
+
+    Holds the claim records judged for the step(s) this invocation covers.
+    Identity is positional -- a claim is identified by its position in
+    ``claim_verification[step_number]`` -- so the records carry no id
+    (ADR-0065).
+    """
+
+    #: One atomic, self-contained claim per record, each already annotated
+    #: with its provenance (``origin`` plus ``source`` / ``cited_step`` /
+    #: ``user_attribution``) and its supporting ``quote``.
+    claims: list[ClaimVerification] = Field(default_factory=list)
+
+
+def claim_record_error(
+    record: ClaimVerification, *, expected_domain: str | None = None
+) -> str | None:
+    """Return why ``record`` breaks the per-origin claim rules, else ``None``.
+
+    This is the per-origin validation helper owned by the sole writer
+    (ADR-0065): ``VerifyingClaims._update_state`` calls it for every record
+    before storing it.  The rules are enforced per ``origin``:
+
+    * all origins: ``step_number > 0``, a non-empty ``claim``, and a reason
+      whenever the verdict is ``unverified`` (``""`` means "not yet checked"
+      and is exempt);
+    * ``store``: a ``StoreClaimSource`` locator is present with non-empty
+      ``domain`` and ``file_name``, a non-empty ``quote``, and -- when
+      ``expected_domain`` is given -- a ``domain`` equal to it.  ``headings``
+      are best-effort: an empty list is accepted.  Only this origin may reach
+      ``verified``.
+    * ``user_supplied``: no locator (``source is None``), a non-empty
+      ``user_attribution``, and it never verifies (admitted as attributed,
+      not as verified).
+    * ``prior_work``: no locator, ``cited_step > 0``, and an empty verdict --
+      operational verification is left to ``Evaluating``.
+
+    Store-catalogue membership is deliberately not checked here: no curated
+    source is configured today, so only the equality with the step's own
+    retrieval domain can be enforced.
+
+    :param record: The claim record to check.
+    :param expected_domain: The retrieving-evidence domain for the step, when
+        known.  ``None`` skips the domain-equality check.
+    :returns: ``None`` when the record is admissible, otherwise a short ASCII
+        reason line.
+    """
+    logger.debug(
+        "claim_record_error: entry step=%s origin=%s verdict=%s has_source=%s",
+        record.step_number,
+        record.origin,
+        record.verdict,
+        record.source is not None,
+    )
+    if record.step_number <= 0:
+        return "step_number must be a positive plan-step number"
+    if not record.claim.strip():
+        return "the claim must not be empty"
+    if record.verdict == "unverified" and not record.reason.strip():
+        return "an unverified claim must carry a reason"
+
+    if record.origin == "store":
+        source = record.source
+        if source is None:
+            return "a store claim must carry a StoreClaimSource locator"
+        if not source.domain.strip():
+            return "a store claim's source.domain must not be empty"
+        if not source.file_name.strip():
+            return "a store claim's source.file_name must not be empty"
+        if not record.quote.strip():
+            return "a store claim must carry a non-empty supporting quote"
+        if expected_domain is not None and source.domain != expected_domain:
+            return (
+                "a store claim's source.domain must be the step's retrieval "
+                f"domain ({expected_domain}), not ({source.domain})"
+            )
+        return None
+
+    if record.origin == "user_supplied":
+        if record.source is not None:
+            return "a user-supplied claim must not carry a StoreClaimSource"
+        if not record.user_attribution.strip():
+            return "a user-supplied claim must name its user attribution"
+        if record.verdict == "verified":
+            return "a user-supplied claim is attributed, never verified"
+        return None
+
+    if record.origin == "prior_work":
+        if record.source is not None:
+            return "a prior-work claim must not carry a StoreClaimSource"
+        if record.cited_step <= 0:
+            return "a prior-work claim must cite a positive earlier plan step"
+        if record.verdict != "":
+            return "a prior-work claim's verdict is left to Evaluating; keep it empty"
+        return None
+
+    return None
+
+
+class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
+    """Verify claim records and write ``claim_verification`` (ADR-0065).
+
+    This node is the sole writer of the ``claim_verification`` state key: no
+    other node sets a verdict, and its two duties are domain correctness (the
+    source belongs to the approved catalogue domain for the step) and claim
+    validity (the source actually supports the claim).
+
+    It is judge-only and additive: :meth:`_update_state` returns a partial
+    update with a single key and leaves every other channel untouched.  A
+    record that breaks the per-origin rules is stored as an explicit
+    ``unverified`` record with the reason, so a step always ends with a record
+    present rather than a silent success.
+
+    The node is not wired into the graph yet, so ``execute`` is never called
+    and no prompt file exists for it.
+    """
+
+    model_role = "chat"
+    model_defaults: ClassVar[dict[str, Any]] = {
+        "temperature": 0.0,
+    }
+
+    def __init__(
+        self,
+        logger: logging.Logger,
+        label: str,
+        llm_models: dict[str, Any],
+        memory: bool = False,
+    ):
+        """Initialise the verifying-claims node.
+
+        :param logger: Logger instance
+        :param label: Human-readable label for UI progress display
+        :param llm_models: ``{role: LLMModel}`` dict (from ``BaseLangGraph.llm_models``)
+        :param memory: Whether to include recent conversation history
+        """
+        super().__init__(
+            logger=logger,
+            label=label,
+            llm_models=llm_models,
+            output_schema=ClaimVerificationSchema,
+            memory=memory,
+        )
+
+    @override
+    def _get_prompt_variables(self, state: KleaAgentState, ctx: Any) -> dict:
+        """Return no prompt variables.
+
+        The node is unwired and ships no prompt file, so ``execute`` never
+        runs.  The override only keeps the node constructible without one.
+        """
+        return {}
+
+    @override
+    def _get_default_error_result(self, ctx: Any) -> ClaimVerificationSchema:
+        """Return an empty claim set when the model produced no usable output.
+
+        Nothing is stored for the failed invocation: an absent record never
+        becomes a silent success, and :meth:`_update_state` stays the only
+        place that writes ``claim_verification``.
+        """
+        self.logger.error(
+            "VerifyingClaims._get_default_error_result: claim verification "
+            "failed; returning an empty claim set"
+        )
+        return ClaimVerificationSchema()
+
+    @override
+    def _update_state(
+        self, result: ClaimVerificationSchema, state: KleaAgentState, ctx: Any
+    ) -> dict[str, Any]:
+        """Store the checked claim records as the sole writer of the key.
+
+        Writes only ``claim_verification``: the state's existing records are
+        copied, and only the step keys present in ``result.claims`` are
+        replaced, so an earlier step's records survive.  No other channel is
+        written (ADR-0065).
+
+        Each record passes :func:`claim_record_error` first.  An inadmissible
+        record is replaced by an explicit ``unverified`` record carrying the
+        rule it broke, so the step still ends with a record present and never
+        with a silent success.
+        """
+        self.logger.debug(
+            "VerifyingClaims._update_state: entry claims=%d steps=%s",
+            len(result.claims),
+            sorted({record.step_number for record in result.claims}),
+        )
+
+        per_step: dict[int, list[ClaimVerification]] = {}
+        for record in result.claims:
+            error = claim_record_error(record, expected_domain=None)
+            if error:
+                self.logger.warning(
+                    "VerifyingClaims._update_state: rejected %s claim for step %d: %s",
+                    record.origin,
+                    record.step_number,
+                    error,
+                )
+                record = ClaimVerification(
+                    step_number=record.step_number,
+                    claim=record.claim,
+                    origin=record.origin,
+                    verdict="unverified",
+                    reason=error,
+                )
+            per_step.setdefault(record.step_number, []).append(record)
+
+        records = dict(state.claim_verification)
+        records.update(per_step)
+        self.logger.debug(
+            "VerifyingClaims._update_state: stored steps=%s total_steps=%d",
+            sorted(per_step),
+            len(records),
+        )
+        return {"claim_verification": records}
