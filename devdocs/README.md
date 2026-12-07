@@ -50,7 +50,7 @@ the updated images alongside the source change.
 
 | File | Topic |
 |------|-------|
-| `backlog.md` | Consolidated open-work backlog (HITL, agent path, tools, scientific mode, infra, UX, testing) |
+| `backlog.md` | Consolidated open-work backlog (HITL, agent path, tools, infra, UX, testing) |
 | `rag-release-checklist.md` | Steps for a `klea_utils` / `klea_rag` PyPI release: version, changelog, TestPyPI smoke, then the tag |
 | `utils-release-checklist.md` | Steps for a `klea_utils` PyPI release: semver / API care, TestPyPI smoke, consumer check, then the tag |
 | `agent-release-checklist.md` | Steps for a `klea_agent` PyPI release: version, changelog, TestPyPI smoke, parallel TUI check, then the tag |
@@ -66,6 +66,7 @@ the updated images alongside the source change.
 | `system/eval-harness-run-guide.md` | Run guide: prerequisites, case JSONL format, validate/run/inspect/prune commands, deterministic run_id and --overwrite, troubleshooting |
 | `system/agent-general-path-control-flow.md` | General-path control flow: nodes, failure triage, evaluator routing and escalation (ADR-0035 mechanics; companion to the C4 Agent component diagram) |
 | `system/scientific-mode.md` | Scientific mode: design/status note -- settled agreements in section 9 (single-graph topology; routing-guaranteed evidence decision inside `Retrieving evidence`; `ClaimVerification` records with an optional `StoreClaimSource` locator and the `claim_verification` state key and their msgpack registration; bounded re-query loop capped at 2 re-retrievals; `Verifying claims` as the sole verdict writer with domain-correctness and claim-validity duties); ADR-0065 records the mechanism; the mode itself remains unimplemented; remaining questions stay ranked in section 5 |
+| `system/scientific-mode-plan.md` | Scientific mode: phased work plan -- ordered phases (docs hygiene, mode monotonicity gate, `Retrieving evidence`, verifier prompt and graph wiring, cannot-ground ask and assurance, frontend UX, `eval_pkg` harness, chat-route verifier) with scope, dependencies and exit criteria for the remaining ADR-0065 work |
 | `system/web-theming.md` | Web UI theming: design tokens, the `@layer overrides` cascade-layer contract, and semantic classes |
 | `system/streams.md` | Streaming event catalogue: channels, event shapes, consumers (web/TUI), and known limitations |
 | `system/api-sse-sequence.md` | API/SSE interaction sequences (C4 dynamic): bootstrap, `POST /query/stream`, and the RAG vs agent lifecycles with HITL/resume/cancel |
