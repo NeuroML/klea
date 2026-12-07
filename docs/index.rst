@@ -104,9 +104,11 @@ They are not production deployments.
 Architecture
 ------------
 
-Klea is a monorepo of four installable packages: ``klea_utils`` (the shared
-framework), ``klea_rag`` (the RAG pipeline), ``klea_agent`` (the research
-agent), and ``neuroml_mcp`` (the NeuroML MCP server).  See
+Klea is a monorepo of three installable packages: ``klea_utils`` (the shared
+framework), ``klea_rag`` (the RAG pipeline), and ``klea_agent`` (the research
+agent).  The NeuroML MCP server (``neuroml_mcp``, the ``nml-mcp`` CLI) is no
+longer part of this monorepo and now lives in its own repository,
+https://github.com/NeuroML/neuroml_mcp.  See
 :doc:`components/index` for what each component does and how they fit
 together.
 

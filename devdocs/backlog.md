@@ -178,16 +178,14 @@ remaining ordered phases and deferred items.
 - Carve-out retained: a case command inherits the harness process environment
   verbatim (there is no `env=`), so a suite author must be trusted and provider
   credentials must not be exported into the harness environment.
-- Root `AGENTS.md` corrections, **deferred** to a later repo-docs pass (repo
-  documentation, no eval-harness code change): two gaps found during the eval
-  work in the root `AGENTS.md`.  (1) The Versioning bullet lists `klea_utils`
-  and `klea_rag` as published and `klea_agent`/`neuroml_mcp` as not, but says
-  nothing about `klea-eval`, so it needs one sentence stating whether
-  `klea-eval` is published.  (2) The `Packages at a glance` intro sentence
-  names only `klea_agent` (the main application) and `klea_rag` (consumed by
-  it) while the table below lists five packages, so the intro omits `mcp_pkg`
-  and `eval_pkg`.  Both are documentation-only fixes to the root `AGENTS.md`
-  and are not applied in this run.
+- Root `AGENTS.md` corrections, **deferred** (repo documentation, no
+  eval-harness code change): the Versioning bullet lists `klea_utils` and
+  `klea_rag` as published and `klea_agent` as not, but says nothing about
+  `klea-eval`, so it needs one sentence stating whether `klea-eval` is
+  published.  (The second gap -- the `Packages at a glance` intro sentence
+  not matching the table -- is resolved: the table now lists the four in-repo
+  packages, since `mcp_pkg`/`neuroml_mcp` moved to its own repository,
+  https://github.com/NeuroML/neuroml_mcp.)
 - Automatic retry on the `409` awaiting-answer state, **deferred** to a later
   pass in the main git worktree (agent-side change, not eval-harness code;
   nothing is changed in this eval worktree).  The observed seed-0 failure

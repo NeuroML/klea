@@ -3,7 +3,7 @@
 Status: procedure for cutting a `klea_agent` release (`agent_pkg`).
 `klea_utils` and `klea_rag` have their own lists
 (`utils-release-checklist.md`, `rag-release-checklist.md`).
-`neuroml_mcp` stays unreleased (see `CHANGELOG.md`).
+`neuroml_mcp` (now in the separate neuroml_mcp repository) stays unreleased (see `CHANGELOG.md`).
 
 `klea_agent` has not shipped to PyPI yet (`agent_pkg/setup.cfg` is still
 on the pre-release line, and there is no `klea_agent-v*` tag). This

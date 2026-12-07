@@ -16,14 +16,14 @@ software systems, not technologies, protocols, or low-level detail.  It is the
 sort of diagram that is meaningful to both technical and non-technical readers.
 
 **System in scope:** the whole Klea product (the entire monorepo: `utils_pkg`,
-`agent_pkg`, `rag_pkg`, `mcp_pkg`).  The individual packages are
+`agent_pkg`, `rag_pkg`).  The individual packages are
 *containers* and are decomposed in the Level 2 container diagram, not here.
 
 ### Domain note (important)
 
 Klea is a general-purpose platform for scientific research; neuroscience is the
 current validation domain (tested as part of the BioFAIR Pathfinder project),
-but apart from the `neuroml_mcp` server (`nml-mcp`) nothing in Klea is
+but apart from the NeuroML MCP server (`nml-mcp`), which lives in its own repository (https://github.com/NeuroML/neuroml_mcp) and is consumed over MCP, nothing in Klea is
 domain-specific:
 
 - `klea_rag` (the RAG pipeline) and `klea_agent` (the agent) are
@@ -100,6 +100,11 @@ project); the agent and RAG code themselves carry no domain assumptions.
 
 ## External software systems
 
+The NeuroML MCP server (`nml-mcp`, package `neuroml_mcp`) comes from its own
+repository (https://github.com/NeuroML/neuroml_mcp; local checkout
+`../neuroml_mcp`) and depends on `klea_utils`; it is consumed over MCP and is
+not part of this monorepo.
+
 | System | Provides | How Klea connects (high level) |
 |--------|----------|--------------------------------|
 | LLM Providers | Chat, planning, guard, and embedding models (Ollama, OpenAI, HuggingFace, custom OpenAI-compatible) | Called by the agent and RAG apps for inference and embeddings. |
@@ -131,6 +136,11 @@ architecture ``ADR-0029`` (``accepted``; supersedes the ``ADR-0025`` topology
 proposal).  The relationship is drawn at Level 2.
 
 ## Out of scope (Level 2+)
+
+The NeuroML MCP server (`nml-mcp`, package `neuroml_mcp`) is no longer part of
+this monorepo: it lives in its own repository
+(https://github.com/NeuroML/neuroml_mcp), so only its container boundary is
+referenced here.
 
 The internal packages -- `klea_agent`, `klea_rag`, `neuroml_mcp` (`nml-mcp`),
 `klea_utils` (shared library: `BaseLangGraph`, API factory,

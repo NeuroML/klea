@@ -140,6 +140,9 @@ a run-time node vs dotted external ``System_Ext`` edges mirror Level 1.
 * Tool servers: the ``Client UI`` auto-spawns them and connects over
   HTTP/SSE/MCP (see Level 2 ``Client UI -> agent/rag -> nml-mcp``);
   external ``MCP Clients`` consume ``nml-mcp`` directly over HTTP/MCP.
+* The ``nml-mcp`` server is installed from the separate ``neuroml_mcp``
+  repository (https://github.com/NeuroML/neuroml_mcp) rather than shipped
+  as an in-repo package.
 * ``.agents/`` session logs + ``devdocs/`` remain the developer view and
   are not deployed.
 

@@ -3,6 +3,5 @@ extra-paths = [
     "./utils_pkg",
     "./agent_pkg",
     "./rag_pkg",
-    "./mcp_pkg",
     "./eval_pkg",
 ]

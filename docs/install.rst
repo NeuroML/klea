@@ -105,13 +105,17 @@ Usage::
 
    pip install klea_rag[full]
 
-klea (WIP: coming soon) and neuroml-mcp (from source)
-------------------------------------------------------
+klea (WIP: coming soon) and neuroml-mcp (from its own repository)
+-----------------------------------------------------------------------
 
 ``klea`` is under active development and not yet ready for general use.
-``neuroml-mcp`` is also in active development.  Neither is on PyPI.
-To install them, clone the repository and follow the
-:doc:`development workflow <contributing>`.
+``neuroml-mcp`` (the NeuroML MCP server, ``neuroml_mcp``) is also in active
+development and lives in its own repository
+(https://github.com/NeuroML/neuroml_mcp) rather than this one.  Neither is on
+PyPI.  ``klea`` is installed by cloning this repository and following the
+:doc:`development workflow <contributing>`; ``neuroml-mcp`` is installed from
+its own repository (for example, clone it and run
+``uv pip install -e ../neuroml_mcp``).
 
 PyTorch / CUDA (optional)
 -------------------------

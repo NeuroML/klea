@@ -44,18 +44,18 @@ See :doc:`../guides/create-and-use-rag` for a full example and the
 Adding your own MCP servers
 ---------------------------
 
-Klea ships two reference servers to copy from:
+Klea ships one bundled reference server to copy from: the common tools
+server in ``klea_utils.mcp.server`` (web fetch, file handling, command
+execution), which applications auto-launch as a stdio subprocess.
 
-* the bundled common tools server in ``klea_utils.mcp.server`` (web
-  fetch, file handling, command execution), which applications
-  auto-launch as a stdio subprocess; and
-* the NeuroML server in the ``mcp_pkg`` package (``neuroml_mcp``),
-  exposed by the :doc:`nml-mcp <../cli/nml-mcp>` CLI.
+The NeuroML server (``neuroml_mcp``, exposed by the ``nml-mcp`` CLI) is
+no longer part of this monorepo; it lives in its own repository,
+https://github.com/NeuroML/neuroml_mcp.
 
 To add your own, implement an MCP server (any language or framework
 works), start it, and point a domain's ``mcp_servers`` entry at it.  The
-tool modules in ``mcp_pkg`` and the bundled server are the worked
-examples of the pattern Klea expects.  Tag filters (below) let you
+NeuroML server in that separate repository and the bundled server are the
+worked examples of the pattern Klea expects.  Tag filters (below) let you
 expose only part of a server's toolset.
 
 Filtering tools by tag

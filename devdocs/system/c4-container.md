@@ -111,7 +111,7 @@ flowchart TB
 | Client UIs | `klea_agent.ui` / `klea_rag.ui` | Per-app NiceGUI pages and CLI wiring composed from `klea_utils` UI components; CLI auto-spawns the server and connects over HTTP/SSE | `klea`, `klea-rag` CLIs |
 | `klea_agent` | `agent_pkg` | General-purpose research agent (`KleaAgent` over `BaseLangGraph`); **WIP** | `klea`, `klea-serve` (HTTP `:8006`) |
 | `klea_rag` | `rag_pkg` | Domain-configurable RAG pipeline (`RAG` over `BaseLangGraph`); mature path | `klea-rag`, `klea-rag-serve` (HTTP `:8005`) |
-| `nml-mcp` | `mcp_pkg` | NeuroML MCP server: model gen, NeuroML-DB/OSB search, sandboxed code exec, web/doc tools | `nml-mcp` (streamable-http `:8542`) |
+| `nml-mcp` | `neuroml_mcp` (https://github.com/NeuroML/neuroml_mcp) | NeuroML MCP server: model gen, NeuroML-DB/OSB search, sandboxed code exec, web/doc tools | `nml-mcp` (streamable-http `:8542`) |
 | bundled `klea-mcp` | `klea_utils.mcp.server.bundled` | Shared tools server (web_fetch, file read/list, download); launched as a stdio subprocess by each app | `klea-mcp` (standalone) |
 | `klea_utils` | `utils_pkg` | Components/helpers library: `BaseLangGraph`, shared graph nodes, FastAPI helpers + generic routers, vector-store + BM25 managers, UI components, biblio/DOI | (imported by all apps) |
 | Vector / BM25 Stores | -- | Retrieval stores (URI-style paths: `chroma:`, `qdrant:`, `pgvector:`, BM25 `.pkl`) | -- |

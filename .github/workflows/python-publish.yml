@@ -15,7 +15,6 @@ on:
           - klea_utils
           - klea_rag
           - klea_agent
-          - neuroml_mcp
   release:
     types: [published]
   push:
@@ -23,7 +22,6 @@ on:
       - 'klea_utils-v*'
       - 'klea_rag-v*'
       - 'klea_agent-v*'
-      - 'neuroml_mcp-v*'
 
 jobs:
   deploy:
@@ -52,7 +50,7 @@ jobs:
         else
           TAG="${{ github.event.release.tag_name || github.ref_name }}"
           echo "Tag: $TAG"
-          if [[ "$TAG" =~ ^(klea_utils|klea_rag|klea_agent|neuroml_mcp)-v(.+)$ ]]; then
+          if [[ "$TAG" =~ ^(klea_utils|klea_rag|klea_agent)-v(.+)$ ]]; then
             PKG_NAME="${BASH_REMATCH[1]}"
             VERSION="${BASH_REMATCH[2]}"
             echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -66,7 +64,6 @@ jobs:
           klea_utils)   PKG_DIR="utils_pkg" ;;
           klea_rag)     PKG_DIR="rag_pkg" ;;
           klea_agent)   PKG_DIR="agent_pkg" ;;
-          neuroml_mcp)  PKG_DIR="mcp_pkg" ;;
         esac
 
         echo "pkg_name=$PKG_NAME" >> "$GITHUB_OUTPUT"

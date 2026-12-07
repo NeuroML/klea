@@ -37,8 +37,6 @@ STABLE_REPO_FILES = {
     "agent_pkg/setup.cfg",
     "rag_pkg/AGENTS.md",
     "rag_pkg/setup.cfg",
-    "mcp_pkg/AGENTS.md",
-    "mcp_pkg/setup.cfg",
 }
 
 

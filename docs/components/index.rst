@@ -25,10 +25,10 @@ works and how they fit together; for the general ideas behind them, see
      - ``klea_agent``
      - ``klea``, ``klea-serve``
      - General-purpose research agent (coding, workflows, analysis, hypotheses)
-   * - ``mcp_pkg``
-     - ``neuroml_mcp``
-     - ``nml-mcp``
-     - MCP server for NeuroML tooling
+
+The NeuroML MCP server (``neuroml_mcp``, the ``nml-mcp`` CLI) is no longer
+part of this monorepo; it lives in its own repository,
+https://github.com/NeuroML/neuroml_mcp.
 
 .. toctree::
    :maxdepth: 1
