@@ -8,7 +8,14 @@ evidence-to-execution provenance with no-bypass enforcement and claim and
 citation authorship.  This note records where the design actually stands after
 the general (operational) path landed, so the scientific layer is not mistaken
 for an implemented design: ADR-0065 is ratified, the mode itself is not
-implemented.  It is internal material: do not link
+implemented.  The claim-record state groundwork now exists in code -- the
+`ClaimSource` and `ClaimVerification` models in
+`agent_pkg/klea_agent/schemas.py`, the `claim_verification` state channel keyed
+by plan step number, its `get_allowed_msgpack_modules` registration and the
+`ResetState` clearing of the channel, covered by
+`agent_pkg/tests/test_schemas.py` and `test_reset_state.py` -- while the
+`Retrieving evidence` and `Verifying claims` nodes remain unbuilt.  It is
+internal material: do not link
 it from `docs/`, and update the public documentation and `CHANGELOG.md` only
 when the design is implemented (see `devdocs/README.md` and `AGENTS.md` for
 the ASCII-only and one-file-per-topic conventions).
@@ -18,8 +25,10 @@ the ASCII-only and one-file-per-topic conventions).
 Scientific mode is the correctness-centred operating mode of ADR-0030: the
 general base plus the ADR-0029 correctness layer (grounding, evidence
 inspection, plan gating, independent verification, provenance).  Only the
-general base exists today; the correctness layer has no graph nodes, no state
-fields; ADR-0065 now ratifies the mechanism, but none of it is implemented.  A scientific-mode design therefore spans:
+general base and the claim-record state groundwork exist today: the correctness
+layer still has no graph nodes, and its only state field is the
+`claim_verification` channel declared on `KleaAgentState`; ADR-0065 now
+ratifies the mechanism, but no node implements it.  A scientific-mode design therefore spans:
 
 - the agent graph: node set, edges, and the state fields the correctness
   layer needs;
@@ -631,8 +640,12 @@ the sole verdict writer; `Retrieving evidence` authors evidence only.
 
 #### Claim record shape
 
-The shape of the per-step claim record is settled, verdict contract included:
-the loop rule is in "Bounded re-query loop for an unverified claim" and the
+The shape of the per-step claim record is settled, verdict contract included,
+and it is now declared code with no writer yet: `ClaimSource` and
+`ClaimVerification` live in `agent_pkg/klea_agent/schemas.py`, the
+`claim_verification` channel is keyed by plan step number on `KleaAgentState`,
+`get_allowed_msgpack_modules` allows both models and `ResetState` clears the
+channel.  The loop rule is in "Bounded re-query loop for an unverified claim" and the
 writer rule is in "Verdict writer and assurance conditions" below.  This
 subsection supplies the concrete field shape, the container keying and the
 `get_allowed_msgpack_modules` registration.

@@ -153,7 +153,11 @@ Last updated: 2026-12-03.
   verdicts and labels.
 - Independent inline-answer verifier for `chat`-route answers (ADR-0029
   phase).
-- Scientific node implementation (not started): build the planned
+- Scientific node implementation: state groundwork done -- `ClaimSource` and
+  `ClaimVerification` models in `agent_pkg/klea_agent/schemas.py`, the msgpack
+  allow-list registration in `klea_agent.py`, the `claim_verification:
+  dict[int, list[ClaimVerification]]` state key, `ResetState` clearing it, the
+  round-trip and reset tests, commit 9924dadc.  Still open: build the planned
   `Retrieving evidence` node (decides necessity, domain and query from the
   runtime catalogue) and the `Verifying claims` node (the only writer of a
   verdict), with their mode-gated routers (ADR-0035/0036, ADR-0065).  This
@@ -172,12 +176,13 @@ Last updated: 2026-12-03.
   classification/resolution,
   and scientific HITL approval
   mapping (`devdocs/system/scientific-mode.md`).
-- Claim record (settled; `devdocs/system/scientific-mode.md` 9.1-9.3,
-  ADR-0065, accepted 2026-12-03): one `ClaimVerification` per claim -- `step_number`, `claim`, a
+- Claim record (implemented; `devdocs/system/scientific-mode.md` 9.1-9.3,
+  ADR-0065, accepted 2026-12-03; commit 9924dadc): one `ClaimVerification` per claim -- `step_number`, `claim`, a
   nested `ClaimSource` (`domain`, `file_name`, `headings`), `quote`, `verdict`
   and `reason` -- stored under the `claim_verification:
   dict[int, list[ClaimVerification]]` state key, with both models registered in
-  `get_allowed_msgpack_modules`.
+  `get_allowed_msgpack_modules` in `klea_agent.py`; `ResetState` clears the key
+  and the round-trip and reset tests cover it.
 - Unverified claims (settled 9.1-9.3; ADR-0065 accepted 2026-12-03): a bounded re-query loop capped
   at 2 re-retrievals, then an explicit `unverified` verdict -- never a silent
   success.
