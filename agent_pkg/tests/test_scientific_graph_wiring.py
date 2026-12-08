@@ -207,3 +207,17 @@ async def test_general_mode_never_routes_into_scientific_nodes(monkeypatch):
     assert await agent._triage_router(state) == "evaluate"
     assert agent._reasoning_router(state) == "evaluate"
     assert agent._evidence_router(state) == "tool"
+
+
+@pytest.mark.asyncio
+async def test_evaluation_router_honours_the_cannot_ground_ask(monkeypatch):
+    """A blocked ``needs_input`` plan reaches the input HITL, not the answer."""
+    agent = await _build_agent(monkeypatch)
+    _stub_routers(agent, monkeypatch, evaluation="plan_done")
+    state = _state("scientific")
+    state.plan = SimpleNamespace(status="needs_input")
+
+    assert await agent._evaluation_execution_router(state) == "needs_input"
+
+    state.plan = SimpleNamespace(status="in_progress")
+    assert await agent._evaluation_execution_router(state) == "plan_done"

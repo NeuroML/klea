@@ -136,6 +136,10 @@ async def test_general_path_work_loop(monkeypatch):
     ) in edges  # step_incomplete/step_done, tool
     assert ("Evaluating", "Reasoning") in edges  # step_incomplete/step_done, reasoning
     assert ("Evaluating", "Preparing review") in edges  # next frontier head is review
+    assert (
+        "Evaluating",
+        "Awaiting input",
+    ) in edges  # cannot-ground ask (ADR-0065 Phase 4)
     assert ("Evaluating", "Planning") in edges  # need_replan
     assert ("Evaluating", "Composing answer") in edges  # plan_done/abort
     assert ("Composing answer", "Preparing response") in edges

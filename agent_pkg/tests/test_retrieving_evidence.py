@@ -17,6 +17,7 @@ from typing import Any, cast
 
 import pytest
 from klea_agent.nodes.retrieving_evidence import MAX_RETRIEVALS, RetrievingEvidence
+from klea_agent.nodes.verifying_claims import CANNOT_GROUND_QUESTION
 from klea_agent.schemas import StepEvidence
 from klea_utils.stores.config import RetrieverConfig
 from pydantic import ValidationError
@@ -322,3 +323,58 @@ def test_domain_schema_rejects_unknown_domain() -> None:
     accepted = schema(evidence_required=True, domain="papers", query="q")
     accepted_domain = getattr(accepted, "domain", None)
     assert getattr(accepted_domain, "value", accepted_domain) == "papers"
+
+
+# ---------------------------------------------------------------------------
+# (7) The cannot-ground ask is raised in code once the cap is spent
+# ---------------------------------------------------------------------------
+
+
+def test_cap_spent_failure_raises_the_cannot_ground_ask() -> None:
+    """Spending the cap blocks the step and sets ``plan.status`` to needs_input."""
+    lookup = _RecordingLookup(hits=[])
+    node = _agent_node(lookup=lookup)
+
+    update = node.retrieve(
+        _state(attempts={1: MAX_RETRIEVALS - 1}),
+        _decision(node, evidence_required=True, domain="docs", query="retry"),
+    )
+
+    assert update["evidence_attempts"] == {1: MAX_RETRIEVALS}
+    plan = update["plan"]
+    assert plan["status"] == "needs_input"
+    step = plan["step_list"][0]
+    assert step["status"] == "failed"
+    assert step["needs_input"] == [CANNOT_GROUND_QUESTION]
+
+    # The evidence record is still the counted failure, never a pass.
+    assert update["evidence"][1][0].failed is True
+    assert "claim_verification" not in update
+
+
+def test_below_cap_failure_raises_no_ask() -> None:
+    """A counted failure below the cap records no plan update."""
+    lookup = _RecordingLookup(hits=[])
+    node = _agent_node(lookup=lookup)
+
+    update = node.retrieve(
+        _state(),
+        _decision(node, evidence_required=True, domain="docs", query="retry"),
+    )
+
+    assert update["evidence_attempts"] == {1: 1}
+    assert "plan" not in update
+
+
+def test_the_cap_spent_ask_fires_only_once() -> None:
+    """The blocked step is no longer pending, so a later pass cannot re-ask."""
+    node = _agent_node(lookup=_RecordingLookup(hits=[]))
+    state = _state(attempts={1: MAX_RETRIEVALS - 1})
+    decision = _decision(node, evidence_required=True, domain="docs", query="retry")
+
+    first = node.retrieve(state, decision)
+    assert "plan" in first
+
+    state["plan"] = first["plan"]
+    second = node.retrieve(state, decision)
+    assert "plan" not in second

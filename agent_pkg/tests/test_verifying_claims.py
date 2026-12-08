@@ -12,16 +12,20 @@ import logging
 from types import SimpleNamespace
 from typing import Any, cast
 
+from klea_agent.nodes.retrieving_evidence import MAX_RETRIEVALS
 from klea_agent.nodes.verifying_claims import (
+    CANNOT_GROUND_QUESTION,
     ClaimVerificationSchema,
     VerifyingClaims,
     claim_record_error,
 )
 from klea_agent.schemas import (
     ClaimVerification,
+    EvaluationSchema,
     GoalSchema,
     KleaAgentState,
     PlanSchema,
+    StepEvidence,
     StepSchema,
     StoreClaimSource,
 )
@@ -392,4 +396,99 @@ def test_prompt_notes_a_failed_lookup_in_the_evidence_block():
 
     assert variables["evidence_block"] == (
         "## Retrieved evidence\n\nThe lookup failed; no source was retrieved."
+    )
+
+
+# --- cannot-ground ask (deterministic, raised in code) ----------------
+
+
+def _cap_spent_state(*, attempts: int = MAX_RETRIEVALS) -> KleaAgentState:
+    """Build a state whose step 2 went through ``Retrieving evidence``."""
+    state = _state()
+    state.evidence = {
+        2: [StepEvidence(query="X causes Y", domain="neuro", failed=True)]
+    }
+    state.evidence_attempts = {2: attempts}
+    return state
+
+
+def _unverified_claim() -> ClaimVerification:
+    """Build an admissible ``store`` record judged ``unverified``."""
+    return _store_record(
+        verdict="unverified", reason="the quote does not support the claim"
+    )
+
+
+def _verify(state: KleaAgentState, *claims: ClaimVerification) -> dict[str, Any]:
+    """Run ``_update_state`` with the given claim records."""
+    return _node()._update_state(
+        ClaimVerificationSchema(claims=list(claims)), state, LLMNodeContext()
+    )
+
+
+def test_a_cap_spent_unverified_step_raises_the_ask():
+    """A cap-spent step gains its question and the plan becomes needs_input."""
+    update = _verify(_cap_spent_state(), _unverified_claim())
+
+    assert set(update) == {"claim_verification", "plan"}
+    plan = update["plan"]
+    assert plan.status == "needs_input"
+    blocked = next(step for step in plan.step_list if step.step_number == 2)
+    assert blocked.status == "failed"
+    assert blocked.needs_input == [CANNOT_GROUND_QUESTION]
+
+    # The record is present and explicit, never a missing record.
+    record = update["claim_verification"][2][0]
+    assert record.verdict == "unverified"
+    assert record.reason == "the quote does not support the claim"
+
+
+def test_the_ask_fires_only_once():
+    """The blocked step is no longer pending, so a second pass asks nothing."""
+    node = _node()
+    state = _cap_spent_state()
+    result = ClaimVerificationSchema(claims=[_unverified_claim()])
+
+    first = node._update_state(result, state, LLMNodeContext())
+    assert "plan" in first
+
+    state.plan = first["plan"]
+    state.claim_verification = first["claim_verification"]
+    second = node._update_state(result, state, LLMNodeContext())
+
+    assert "plan" not in second
+    assert set(second) == {"claim_verification"}
+
+
+def test_a_soft_unverified_claim_raises_no_ask():
+    """Below the cap an unverified claim proceeds to Evaluating with no ask."""
+    state = _cap_spent_state(attempts=MAX_RETRIEVALS - 1)
+
+    update = _verify(state, _unverified_claim())
+
+    assert set(update) == {"claim_verification"}
+    assert state.plan.status == "in_progress"
+
+
+def test_a_verified_claim_at_the_cap_raises_no_ask():
+    """Only a claim that stays unverified blocks the plan."""
+    update = _verify(_cap_spent_state(), _store_record(verdict="verified"))
+
+    assert set(update) == {"claim_verification"}
+
+
+def test_a_step_that_never_retrieved_raises_no_ask():
+    """The ask needs a retrieval attempt record, not only an attempt count."""
+    state = _state()
+    state.evidence_attempts = {2: MAX_RETRIEVALS}
+
+    update = _verify(state, _unverified_claim())
+
+    assert set(update) == {"claim_verification"}
+
+
+def test_evaluation_schema_gains_no_groundedness_field():
+    """Per-claim detail stays in the records; the schema is unchanged."""
+    assert not (
+        {"groundedness", "coverage", "confidence"} & set(EvaluationSchema.model_fields)
     )
