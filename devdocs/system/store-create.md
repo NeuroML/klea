@@ -192,7 +192,9 @@ failing.  The raw `_field_sources` map is internal: it is collapsed into
 internal-metadata keys, so the answer LLM never sees it.  Provenance is
 advisory only: `get_field_provenance` never raises, and `map-lint` reports
 missing, empty or unknown provenance as advisories, never as issues, so a map
-written before the block existed lints exactly as before.
+written before the block existed lints exactly as before.  `map-lint` also
+prints an aggregate `Provenance coverage:` summary over source-file entries
+(see the linters note below).
 
 ### Importing a BibTeX file (`map-bib`)
 
@@ -322,7 +324,11 @@ on structural decisions.
   vs filename-keyed map detection) and exits non-zero for fatal
   conditions.  Both are source-document-aware.  Provenance notes
   (missing, empty or unknown `_provenance`) are printed in a separate
-  advisories section and never affect the exit status.
+  advisories section, alongside an aggregate `Provenance coverage:`
+  line that names how many source-file entries carry a `_provenance`
+  block, how many fields are `unknown` or unlabelled, and the label
+  distribution.  Heading-keyed map entries are excluded from that file
+  count, and none of these notes affect the exit status.
 
 * **Char-budgeted reference material (was 0027).** `max_refs_size`
   (default 20000 chars in `GeneralConfig`) caps the *serialized* reference

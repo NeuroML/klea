@@ -765,3 +765,12 @@ remaining ordered phases and deferred items.
   today.  (The TUI's :kbd:`Ctrl+I` / :kbd:`Tab` toggle now works: a terminal
   sends Ctrl+I as Tab, which `Screen`'s default `focus_next` binding had been
   swallowing, so the toggle is bound at the screen level instead.)
+
+## Metadata map provenance (deferred)
+
+- Backfill `_provenance` blocks for metadata maps written before the block
+  existed, so their fields gain a recorded extraction tier instead of reading
+  as `unknown`.
+- Add finer provenance labels than the current coarse `doi`/`pdfmeta`/`pdftext`/
+  `bibtex`/`unknown` set, behind a `PROVENANCE_VERSION` bump so existing readers
+  keep falling back safely.

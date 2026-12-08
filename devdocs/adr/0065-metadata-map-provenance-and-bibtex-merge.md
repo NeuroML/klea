@@ -126,3 +126,17 @@ year normalisation, the `problems` report contract, and the
   `PROVENANCE_VERSION` without breaking existing readers.
 - `map-bib` must extend `TIER_TO_LABEL` (or fall back to `unknown`) so imported
   fields stay inside the same contract.
+
+### Amendment: Phase 3, surfacing provenance coverage
+
+The first Phase 3 increment is implemented. `klea-stores-create map-lint` now
+renders an advisory `Provenance coverage:` summary -- how many source-file
+entries carry a `_provenance` block, how many fields are `unknown` or
+unlabelled, and an optional label distribution -- computed from a new
+`provenance` report key in `format_metadata_lint_report`. The counts are taken
+over source-file entries only, so heading-keyed map entries cannot inflate the
+total, and the summary never affects the exit status.
+
+Backfilling maps written before the block existed, and finer labels behind a
+`PROVENANCE_VERSION` bump, remain deferred (tracked in
+`devdocs/backlog.md`).
