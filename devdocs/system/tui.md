@@ -452,6 +452,11 @@ key-hints line shows the ask's actions.  The review ask's feedback field is a
 `QueryTextArea` with `submit_on_enter=False`: it starts one line high, wraps
 and grows to a capped height, and submits only through
 **Revise with feedback** (Enter no longer submits; Ctrl+J inserts a newline).
+That button starts disabled -- dimmed and not focusable -- and is enabled only
+once the field holds non-blank text, toggled from the `TextArea.Changed`
+handler.  The always-present hint row between the field and the action buttons
+was removed, so the `Feedback (required to revise)` placeholder is the only
+cue.
 Typing in the field never opens the command suggestions, which only the
 composer drives.  Both the review field and every input ask field keep a
 permanent `$primary` border and a `$primary 15%` fill, so they read as editable

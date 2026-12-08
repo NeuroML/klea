@@ -28,11 +28,20 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from rich.text import Text
+from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
-from textual.widgets import Button, Collapsible, Input, RadioButton, RadioSet, Rule
+from textual.widgets import (
+    Button,
+    Collapsible,
+    Input,
+    RadioButton,
+    RadioSet,
+    Rule,
+    TextArea,
+)
 
 from klea_utils.ui.tui.components.buttons import action_button
 from klea_utils.ui.tui.components.input import QueryTextArea
@@ -135,7 +144,7 @@ class HitlDecisionPanel(Vertical):
         max-height: 8;
         border: tall $primary 40%;
         background: $primary 15%;
-        margin-top: 0;
+        margin-top: 1;
         /* Keep the buttons below the field from sitting flush against it. */
         margin-bottom: 1;
     }
@@ -289,7 +298,6 @@ class HitlPanel(HitlDecisionPanel):
             submit_on_enter=False,
             placeholder="Feedback (required to revise)",
         )
-        yield SelectableStatic("", id="hitl-feedback-hint", classes="hitl-hint")
         with Horizontal(classes="actions"):
             yield action_button(
                 "Continue", id="hitl-approve", variant="primary", compact=True
@@ -327,10 +335,28 @@ class HitlPanel(HitlDecisionPanel):
             )
 
     def on_mount(self) -> None:
-        """Focus the first field: the feedback textarea, else the first input."""
+        """Focus the first field and gate Revise on the initial feedback text."""
         fields = list(self.query(Input)) or list(self.query(QueryTextArea))
         if fields:
             fields[0].focus()
+        # A review ask's Revise button is inert until the feedback field holds
+        # non-blank text: the dimmed disabled state is the "feedback required"
+        # cue (the field's placeholder repeats it), so no always-present hint
+        # row has to reserve space between the field and the buttons.
+        for button in self.query("#hitl-revise"):
+            button.disabled = True
+
+    @on(TextArea.Changed)
+    def on_feedback_changed(self, event: TextArea.Changed) -> None:
+        """Toggle Revise as the review feedback field is filled or emptied.
+
+        :param event: The ``TextArea.Changed`` event.
+        """
+        if event.text_area.id != "hitl-feedback":
+            return
+        feedback = event.text_area.text or ""
+        for button in self.query("#hitl-revise"):
+            button.disabled = not feedback.strip()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Post the decision for the pressed button.
@@ -343,12 +369,10 @@ class HitlPanel(HitlDecisionPanel):
         elif button_id == "hitl-revise":
             field = self.query_one("#hitl-feedback", QueryTextArea)
             feedback = field.text or ""
-            hint = self.query_one("#hitl-feedback-hint", SelectableStatic)
             if not feedback.strip():
-                hint.update("Feedback (required to revise)")
+                # Safety net: the disabled button normally cannot be pressed.
                 field.focus()
                 return
-            hint.update("")
             self.post_message(
                 self.Decided(HitlDecision({"decision": "revise", "feedback": feedback}))
             )

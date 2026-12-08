@@ -597,6 +597,9 @@ async def test_review_feedback_textarea_enter_is_inert_and_revise_submits(
         assert app.screen.query_one(HitlPanel)
         # The button, not the key, submits the field's text.
         feedback.text = "line one"
+        # `.text` posts a queued `TextArea.Changed`; let the panel's handler run
+        # so the (initially disabled) Revise button is enabled before pressing.
+        await pilot.pause()
         app.screen.query_one("#hitl-revise", Button).press()
         await _settle(pilot, app)
 
