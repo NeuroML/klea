@@ -2,14 +2,13 @@
 """
 Tolerant BibTeX parsing for metadata-map imports.
 
-Reads a ``.bib`` file into :class:`BibtexRecord` objects without pulling in a
-BibTeX library -- no BibTeX package is a declared dependency, so the parser
-here is deliberately small and forgiving.  It keeps only what the ``map-bib``
-merge needs: citation key, entry type, DOI, title, first-author family name,
-year, and the ``file`` attachment basenames.  Anything it cannot parse is
-collected in :attr:`BibtexParseResult.problems` instead of raising, so one
-broken entry never aborts a whole import; only a missing or unreadable file
-raises, for the CLI to report.
+Reads a ``.bib`` file into :class:`BibtexRecord` objects on top of
+:mod:`bibtexparser` (2.x API), normalising what the ``map-bib`` merge needs:
+citation key, entry type, DOI, title, first-author family name, year, and the
+``file`` attachment basenames.  Anything that cannot be parsed is collected in
+:attr:`BibtexParseResult.problems` instead of raising, so one broken entry
+never aborts a whole import; only a missing or unreadable file raises, for the
+CLI to report.
 
 See ADR-0065 (Phase 2, ``map-bib``).
 
@@ -24,6 +23,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import bibtexparser
+
 from .normalize import normalize_doi
 
 logger = logging.getLogger(__name__)
@@ -34,12 +35,6 @@ __all__ = [
     "parse_bibtex_file",
     "parse_bibtex_text",
 ]
-
-#: An entry header: ``@type{`` or ``@type(``, with optional whitespace.
-_ENTRY_HEAD_RE = re.compile(r"@\s*([A-Za-z][A-Za-z0-9_-]*)\s*([{(])")
-
-#: Entry types that carry no bibliography record and are skipped silently.
-_SKIP_ENTRY_TYPES = frozenset({"comment", "preamble", "string"})
 
 #: Fields kept verbatim: LaTeX cleanup would mangle Windows paths.
 _RAW_FIELDS = frozenset({"file"})
@@ -117,79 +112,6 @@ class BibtexParseResult:
     problems: list[str] = field(default_factory=list)
 
 
-def _split_top_level(text: str, separator: str) -> list[str]:
-    """Split *text* on *separator*, ignoring braced or quoted regions.
-
-    Used both to split an entry body into fields (separator ``,``) and to
-    join BibTeX ``#`` concatenations (separator ``#``).
-
-    :param text: Text to split
-    :param separator: Single separator character
-    :returns: The split pieces, in order
-    """
-    pieces: list[str] = []
-    current: list[str] = []
-    depth = 0
-    in_quote = False
-    index = 0
-    while index < len(text):
-        char = text[index]
-        if char == "\\" and index + 1 < len(text):
-            current.append(text[index : index + 2])
-            index += 2
-            continue
-        if char == '"' and depth == 0:
-            in_quote = not in_quote
-            current.append(char)
-        elif char == "{":
-            depth += 1
-            current.append(char)
-        elif char == "}":
-            depth = max(0, depth - 1)
-            current.append(char)
-        elif char == separator and depth == 0 and not in_quote:
-            pieces.append("".join(current))
-            current = []
-        else:
-            current.append(char)
-        index += 1
-    pieces.append("".join(current))
-    return pieces
-
-
-def _strip_wrappers(piece: str) -> str:
-    """Strip one layer of ``{}`` or ``""`` wrapping *piece*.
-
-    Braces are only stripped when the first ``{`` matches the last ``}``, so
-    a value like ``{a} and {b}`` is left intact.
-
-    :param piece: A single BibTeX value (or concatenation piece)
-    :returns: The value without its outer delimiters
-    """
-    text = piece.strip()
-    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
-        return text[1:-1]
-    if len(text) < 2 or text[0] != "{" or text[-1] != "}":
-        return text
-    depth = 0
-    index = 0
-    while index < len(text):
-        char = text[index]
-        if char == "\\":
-            index += 2
-            continue
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0:
-                if index == len(text) - 1:
-                    return text[1:-1]
-                return text
-        index += 1
-    return text
-
-
 def _latex_to_text(value: str) -> str:
     """Return *value* with BibTeX/LaTeX markup reduced to plain text.
 
@@ -216,56 +138,6 @@ def _latex_to_text(value: str) -> str:
     text = _LATEX_ESCAPE_RE.sub(r"\1", text)
     text = text.replace("{", "").replace("}", "")
     return re.sub(r"\s+", " ", text).strip()
-
-
-def _parse_field(part: str) -> tuple[str, str] | None:
-    """Parse one ``name = value`` body segment.
-
-    :param part: A non-key body segment
-    :returns: ``(lowercased name, value)``, or ``None`` when unparsable
-    """
-    name, separator, raw = part.partition("=")
-    name = name.strip().lower()
-    if not separator or not name:
-        return None
-    joined = "".join(
-        _strip_wrappers(piece) for piece in _split_top_level(raw.strip(), "#")
-    )
-    value = joined.strip()
-    if name in _RAW_FIELDS:
-        return name, value
-    return name, _latex_to_text(value)
-
-
-def _find_body_end(
-    text: str, start: int, opener: str, closer: str
-) -> tuple[int | None, int]:
-    """Find where the entry body opened at *start* ends.
-
-    :param text: Full BibTeX source
-    :param start: Index just after the opening delimiter
-    :param opener: ``"{"`` or ``"("``
-    :param closer: ``"}"`` or ``")"``
-    :returns: ``(end_index, next_index)``; ``end_index`` is ``None`` when the
-        entry is not terminated
-    """
-    depth = 1 if opener == "{" else 0
-    index = start
-    while index < len(text):
-        char = text[index]
-        if char == "\\":
-            index += 2
-            continue
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth -= 1
-            if depth == 0 and closer == "}":
-                return index, index + 1
-        elif char == ")" and closer == ")" and depth <= 0:
-            return index, index + 1
-        index += 1
-    return None, len(text)
 
 
 def _first_author(value: str) -> str | None:
@@ -329,30 +201,61 @@ def _file_basenames(value: str) -> list[str]:
     return basenames
 
 
-def _build_record(entry_type: str, body: str) -> tuple[BibtexRecord | None, list[str]]:
-    """Build one record from an entry body, collecting problems.
+def _entry_fields(entry: object) -> dict[str, str]:
+    """Return an entry's fields as plain ``{lowercased name: value}`` pairs.
 
-    :param entry_type: Lowercased entry type
-    :param body: Text between the entry's delimiters
+    :mod:`bibtexparser` hands back the raw delimited value, so every field
+    except :data:`_RAW_FIELDS` is run through :func:`_latex_to_text` here --
+    that keeps the normalisation the merge matches on in one place.
+
+    :param entry: A :class:`bibtexparser.model.Entry`
+    :returns: Parsed field values, keys lowercased
+    """
+    fields: dict[str, str] = {}
+    fields_dict = getattr(entry, "fields_dict", None) or {}
+    for name, field_obj in fields_dict.items():
+        raw = getattr(field_obj, "value", field_obj)
+        if raw is None:
+            continue
+        value = raw if isinstance(raw, str) else str(raw)
+        key = str(name).strip().lower()
+        fields[key] = value if key in _RAW_FIELDS else _latex_to_text(value)
+    return fields
+
+
+def _failed_block_problems(library: object) -> list[str]:
+    """Turn :attr:`bibtexparser.Library.failed_blocks` into problem strings.
+
+    A block the parser had to abort (typically an unterminated entry) is
+    reported with its start line and error class instead of raising, so the
+    remaining entries are still imported.
+
+    :param library: A :class:`bibtexparser.Library`
+    :returns: One human-readable note per failed block
+    """
+    problems: list[str] = []
+    for block in getattr(library, "failed_blocks", None) or []:
+        start_line = getattr(block, "start_line", None)
+        error = getattr(block, "error", None)
+        error_name = type(error).__name__ if error is not None else "unknown error"
+        location = f" at line {start_line}" if start_line is not None else ""
+        problems.append(f"block{location} could not be parsed ({error_name})")
+    return problems
+
+
+def _build_record(entry: object) -> tuple[BibtexRecord | None, list[str]]:
+    """Build one record from a parsed entry, collecting problems.
+
+    :param entry: A :class:`bibtexparser.model.Entry`
     :returns: ``(record, problems)``; *record* is ``None`` when unusable
     """
     problems: list[str] = []
-    parts = _split_top_level(body, ",")
-    if not parts:
-        return None, [f"@{entry_type}: empty entry"]
-    citation_key = parts[0].strip()
+    entry_type = str(getattr(entry, "entry_type", "") or "").strip().lower()
+    citation_key = str(getattr(entry, "key", "") or "").strip()
     if not citation_key:
-        return None, [f"@{entry_type}: entry has no citation key"]
-    fields: dict[str, str] = {}
-    for part in parts[1:]:
-        if not part.strip():
-            continue
-        parsed = _parse_field(part)
-        if parsed is None:
-            problems.append(f"{citation_key}: unparsable field {part.strip()!r}")
-            continue
-        name, value = parsed
-        fields[name] = value
+        problems.append(f"@{entry_type}: entry has no citation key")
+        return None, problems
+    fields = _entry_fields(entry)
     if not fields:
         problems.append(f"{citation_key}: entry has no fields")
         return None, problems
@@ -374,11 +277,11 @@ def _build_record(entry_type: str, body: str) -> tuple[BibtexRecord | None, list
 def parse_bibtex_text(text: str) -> BibtexParseResult:
     """Parse BibTeX *text* into normalised records.
 
-    Never raises for malformed input: unterminated entries, entries without
-    a citation key or fields, and unparsable fields are collected in
-    :attr:`BibtexParseResult.problems` and the remaining entries are still
-    returned.  ``@comment``, ``@preamble`` and ``@string`` blocks are
-    skipped silently.
+    Never raises for malformed input: blocks :mod:`bibtexparser` cannot parse
+    are collected in :attr:`BibtexParseResult.problems` (with their start line
+    and error class) along with entries lacking a citation key or fields, and
+    the remaining entries are still returned.  ``@comment``, ``@preamble`` and
+    ``@string`` blocks, and stray prose, are not entries and are ignored.
 
     :param text: Contents of a ``.bib`` file
     :returns: Parsed records alongside any collected problems
@@ -387,30 +290,15 @@ def parse_bibtex_text(text: str) -> BibtexParseResult:
     if not isinstance(text, str):
         result.problems.append(f"expected str, got {type(text).__name__}")
         return result
-    position = 0
-    while position < len(text):
-        at = text.find("@", position)
-        if at == -1:
-            break
-        head = _ENTRY_HEAD_RE.match(text, at)
-        if head is None:
-            position = at + 1
-            continue
-        entry_type = head.group(1).strip().lower()
-        opener = head.group(2)
-        closer = "}" if opener == "{" else ")"
-        end, next_position = _find_body_end(text, head.end(), opener, closer)
-        if end is None:
-            result.problems.append(
-                f"@{entry_type}: entry starting at offset {at} is not terminated"
-            )
-            break
-        body = text[head.end() : end]
-        position = next_position
-        if entry_type in _SKIP_ENTRY_TYPES:
-            logger.debug(f"skipping @{entry_type} block")
-            continue
-        record, problems = _build_record(entry_type, body)
+    try:
+        library = bibtexparser.parse_string(text)
+    except Exception as error:  # noqa: BLE001 - never raise for bad BibTeX
+        result.problems.append(f"could not parse BibTeX text ({type(error).__name__})")
+        logger.debug(f"{error = } while parsing bibtex text")
+        return result
+    result.problems.extend(_failed_block_problems(library))
+    for entry in library.entries:
+        record, problems = _build_record(entry)
         result.problems.extend(problems)
         if record is not None:
             result.records.append(record)

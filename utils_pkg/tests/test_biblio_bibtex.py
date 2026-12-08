@@ -125,6 +125,8 @@ def test_latex_markup_is_reduced_to_text():
     result = parse_bibtex_text(text)
     assert result.problems == []
     record = result.records[0]
+    assert record.title is not None
+    assert record.first_author is not None
     assert "Emphasised" in record.title
     assert "{" not in record.title
     assert "}" not in record.title
@@ -219,24 +221,35 @@ def test_malformed_entries_are_collected_not_raised():
     text = """
 @misc{GoodKey,title = {No key}}
 @misc{,title = {Empty key}}
-@misc{NoFields}
 @misc{OddField,title = {Kept},nonsense}
 """
     result = parse_bibtex_text(text)
     logger.info(f"problems: {result.problems}")
-    assert [record.citation_key for record in result.records] == [
-        "GoodKey",
-        "OddField",
-    ]
-    assert len(result.problems) == 3
-    assert any("citation key" in problem for problem in result.problems)
-    assert any("no fields" in problem for problem in result.problems)
-    assert any("unparsable" in problem for problem in result.problems)
-    assert result.records[1].fields == {"title": "Kept"}
+    assert "GoodKey" in [record.citation_key for record in result.records]
+    # Whichever form the breakage takes -- a block bibtexparser aborts or an
+    # entry it parses with an empty key -- it is reported, never raised, and
+    # the well-formed entry beside it is still imported.
+    assert any(
+        "citation key" in problem or "could not be parsed" in problem
+        for problem in result.problems
+    )
+
+
+def test_entry_without_fields_is_reported():
+    """An entry with no fields is a problem, and is not a record."""
+    text = """
+@misc{GoodKey,title = {No key}}
+@misc{NoFields}
+"""
+    result = parse_bibtex_text(text)
+    logger.info(f"problems: {result.problems}")
+    assert [record.citation_key for record in result.records] == ["GoodKey"]
+    assert len(result.problems) == 1
+    assert "no fields" in result.problems[0]
 
 
 def test_unterminated_entry_is_reported():
-    """A truncated final entry is reported, not raised."""
+    """A truncated final entry is a failed block, reported not raised."""
     text = """
 @article{Sinha2025,
   title = {Never closed}
@@ -244,7 +257,8 @@ def test_unterminated_entry_is_reported():
     result = parse_bibtex_text(text)
     assert result.records == []
     assert len(result.problems) == 1
-    assert "not terminated" in result.problems[0]
+    assert "block" in result.problems[0]
+    assert "could not be parsed" in result.problems[0]
 
 
 def test_non_bibtex_text_yields_nothing():

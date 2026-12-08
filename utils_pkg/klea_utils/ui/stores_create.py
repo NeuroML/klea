@@ -408,7 +408,8 @@ def map_bib(
 
     try:
         # Lazy: the BibTeX parser, matcher and merge live in
-        # klea_utils.biblio (a small in-repo parser, no new dependency), but
+        # klea_utils.biblio (the .bib file is parsed with bibtexparser, see
+        # ADR-0065), but
         # importing them pulls in the biblio normalisers.  Deferring keeps
         # --help fast -- Python only needs the function signature.
         import json
