@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""
+Cache-parity and legacy-payload tests for the metadata provenance block.
+
+A cache hit re-reads the pickled ``(docs, extracted)`` payload and rebuilds
+the metadata-map entry, so the ``_provenance`` block must come out exactly
+as a fresh conversion produced it.  Older caches predate the provenance
+block (and the ``_field_sources`` map behind it), so they must degrade to
+``unknown`` labels or an empty block -- never raise, and never drop the
+key.  Everything here runs off temporary directories; no conversion,
+network or LLM call is made.
+
+File: utils_pkg/tests/test_stores_provenance_cache.py
+
+Copyright 2026 Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
+Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
+"""
+
+import copy
+import importlib
+import inspect
+import logging
+import pickle
+from pathlib import Path
+from types import SimpleNamespace
+
+from klea_utils.biblio.provenance import (
+    FIELD_SOURCE_KEY,
+    PROVENANCE_KEY,
+    PROVENANCE_VERSION,
+    SOURCE_LABELS,
+    get_field_provenance,
+)
+from langchain_core.documents import Document
+
+try:  # The pipeline's real cache directory name.
+    from klea_utils.stores.utils import CACHE_DIR_NAME
+except ImportError:  # pragma: no cover - defensive
+    CACHE_DIR_NAME = ".klea-cache"
+
+logger = logging.getLogger(__name__)
+
+#: Extraction payload as the cascade produces it for a well-resolved DOI.
+#: The ``_field_sources`` map is what ``_merge_tiers`` records.
+FRESH_EXTRACTED = {
+    "title": "A Study of Placeholder Things",
+    "authors": ["Jane Doe", "John Roe"],
+    "year": 2020,
+    "doi": "10.1234/abc.5678",
+    "urls": ["https://example.org/a", "https://example.org/b"],
+    "_metadata_complete": True,
+    "_sources": ["doi-service", "regex"],
+    "_field_sources": {
+        "title": "pdftext",
+        "authors": "pdftext",
+        "year": "pdfmeta",
+        "doi": "doi",
+        "urls": "pdftext",
+    },
+}
+
+#: Extraction payload from a pipeline that predates the provenance block:
+#: there is no ``_field_sources`` map at all.
+LEGACY_EXTRACTED = {
+    "title": "A Legacy Extraction Title",
+    "authors": ["An Author"],
+    "year": 1999,
+    "_metadata_complete": False,
+    "_sources": ["regex"],
+}
+
+
+def _build_entry(file_name, extracted, docs):
+    """Build a metadata-map entry with the real ingestion builder.
+
+    The ingestion class is discovered dynamically so the test never
+    hard-codes its name.  ``_build_file_headings_entry`` only touches
+    ``self.logger``, so a stub stands in for a configured instance and no
+    conversion or store handle is needed.
+
+    :param file_name: Source file name (template key)
+    :param extracted: Flat bibliographic metadata dict for the file
+    :param docs: Chunked documents for the file
+    :returns: The ``{"DEFAULT": {...}, "heading chain": {}, ...}`` entry
+    """
+    module = importlib.import_module("klea_utils.stores.ingestion")
+    for value in vars(module).values():
+        if inspect.isclass(value) and "_build_file_headings_entry" in vars(value):
+            builder = vars(value)["_build_file_headings_entry"]
+            stub = SimpleNamespace(logger=logger)
+            return builder(stub, file_name, extracted, docs)
+    raise AssertionError(
+        "klea_utils.stores.ingestion no longer defines _build_file_headings_entry"
+    )
+
+
+def _docs():
+    """Two chunked documents with heading chains, as the converter emits."""
+    return [
+        Document(page_content="intro", metadata={"headings": ["Introduction"]}),
+        Document(
+            page_content="body",
+            metadata={"headings": ["Introduction", "Methods"]},
+        ),
+    ]
+
+
+def _write_cache(tmp_path, docs, extracted, name):
+    """Persist ``(docs, extracted)`` exactly as the cache writer does."""
+    cache_dir = Path(tmp_path) / CACHE_DIR_NAME
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    path = cache_dir / name
+    with open(path, "wb") as handle:
+        pickle.dump((docs, extracted), handle)
+    return path
+
+
+def _read_cache(path):
+    """Read a cache payload back exactly as the cache loader does."""
+    with open(path, "rb") as handle:
+        return pickle.load(handle)
+
+
+def test_fresh_entry_carries_a_complete_provenance_block():
+    """A fresh conversion labels every user-visible DEFAULT field."""
+    entry = _build_entry("paper.pdf", copy.deepcopy(FRESH_EXTRACTED), _docs())
+    default = entry["DEFAULT"]
+
+    assert FIELD_SOURCE_KEY not in default
+    block = default[PROVENANCE_KEY]
+    logger.info(f"fresh provenance block: {block}")
+    assert block["version"] == PROVENANCE_VERSION
+    fields = block["fields"]
+
+    assert fields["title"] == "pdftext"
+    assert fields["authors"] == "pdftext"
+    assert fields["year"] == "pdfmeta"
+    assert fields["doi"] == "doi"
+    # Derived keys inherit the label of the field they were built from.
+    assert fields["url_doi"] == "doi"
+    assert fields["url_1"] == "pdftext"
+    assert fields["url_2"] == "pdftext"
+    assert set(fields.values()) <= SOURCE_LABELS
+    assert all(not field.startswith("_") for field in fields)
+
+    for field in default:
+        if not field.startswith("_"):
+            assert field in fields, field
+
+    # Heading placeholders are still generated alongside DEFAULT.
+    assert "Introduction" in entry
+    assert "Introduction > Methods" in entry
+
+
+def test_cache_hit_entry_equals_fresh_entry(tmp_path):
+    """A cache round trip rebuilds an identical, non-empty block."""
+    docs = _docs()
+    fresh = _build_entry("paper.pdf", copy.deepcopy(FRESH_EXTRACTED), docs)
+
+    path = _write_cache(tmp_path, docs, copy.deepcopy(FRESH_EXTRACTED), "paper.pkl")
+    cached_docs, cached_extracted = _read_cache(path)
+    assert cached_extracted == FRESH_EXTRACTED
+
+    cached = _build_entry("paper.pdf", cached_extracted, cached_docs)
+
+    assert cached == fresh
+    cached_fields = cached["DEFAULT"][PROVENANCE_KEY]["fields"]
+    assert cached_fields
+    assert cached_fields == fresh["DEFAULT"][PROVENANCE_KEY]["fields"]
+
+
+def test_legacy_extraction_degrades_to_unknown_labels():
+    """A pre-provenance extraction yields unknown labels, never a crash."""
+    entry = _build_entry("legacy.pdf", copy.deepcopy(LEGACY_EXTRACTED), _docs())
+    default = entry["DEFAULT"]
+
+    assert FIELD_SOURCE_KEY not in default
+    block = default[PROVENANCE_KEY]
+    logger.info(f"legacy provenance block: {block}")
+    assert block["version"] == PROVENANCE_VERSION
+    fields = block["fields"]
+
+    assert fields
+    assert set(fields.values()) == {"unknown"}
+    assert "title" in fields
+    for field in default:
+        if not field.startswith("_"):
+            assert field in fields, field
+    assert get_field_provenance(default) == fields
+
+
+def test_legacy_stem_title_is_labelled_unknown():
+    """A stem fallback title carries the unknown label, not a false source."""
+    extracted = {
+        "title": "SinhaEtAl2025",
+        "_metadata_complete": False,
+        "_sources": ["regex"],
+    }
+
+    entry = _build_entry("SinhaEtAl2025.pdf", extracted, _docs())
+    fields = entry["DEFAULT"][PROVENANCE_KEY]["fields"]
+
+    assert fields["title"] == "unknown"
+    assert set(fields.values()) <= SOURCE_LABELS
+
+
+def test_legacy_empty_cache_payload_yields_an_empty_block(tmp_path):
+    """A ``(docs, {})`` cache payload keeps the key with no fields."""
+    docs = _docs()
+    path = _write_cache(tmp_path, docs, {}, "legacy-empty.pkl")
+    cached_docs, cached_extracted = _read_cache(path)
+    assert cached_extracted == {}
+
+    entry = _build_entry("paper.pdf", cached_extracted, cached_docs)
+    default = entry["DEFAULT"]
+
+    assert PROVENANCE_KEY in default
+    assert default[PROVENANCE_KEY] == {"version": PROVENANCE_VERSION, "fields": {}}
+    assert get_field_provenance(default) == {}
+
+
+def test_legacy_map_entry_reader_is_graceful():
+    """A map entry written before this feature has no provenance block."""
+    legacy_default = {"title": "Old Title", "year": 1990}
+
+    assert PROVENANCE_KEY not in legacy_default
+    assert get_field_provenance(legacy_default) == {}

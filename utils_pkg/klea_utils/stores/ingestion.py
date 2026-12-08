@@ -23,6 +23,12 @@ import xxhash
 from langchain_core.documents import Document
 
 from ..biblio.extract import Resolver, extract_metadata, extract_metadata_from_text
+from ..biblio.provenance import (
+    FIELD_SOURCE_KEY,
+    PROVENANCE_KEY,
+    build_provenance_block,
+    label_for_tier,
+)
 from ..llm import setup_embedding
 from .metadata import PERSON_NAME_FILTER_FIELDS, STORE_DROPPED_METADATA_KEYS
 from .utils import (
@@ -451,6 +457,29 @@ class StoresBuilder:
         default_metadata = _ensure_doi_url(split_default)
         if default_metadata != split_default:
             self.logger.debug(f"Derived url_doi for {file_name}")
+        # _field_sources is internal and must never reach the written map;
+        # collapse it into a versioned _provenance block instead.  Two title
+        # labels are applied here because those overrides happen outside the
+        # extraction merge loop: a chunk-heading title is PDF text, and the
+        # filename-stem fallback has no bibliographic source.
+        raw_field_sources = default_metadata.pop(FIELD_SOURCE_KEY, {})
+        if isinstance(raw_field_sources, dict):
+            field_sources = dict(raw_field_sources)
+        else:
+            field_sources = {}
+        title = default_metadata.get("title")
+        if isinstance(title, str):
+            if title == Path(file_name).stem:
+                field_sources["title"] = "unknown"
+            elif field_sources.get("title") in (None, "unknown"):
+                heading_title = _first_heading_title(docs)
+                if heading_title and title == heading_title:
+                    field_sources["title"] = label_for_tier("chunk-heading")
+        # Cover every other non-internal field so the block is complete.
+        for field in default_metadata:
+            if not field.startswith("_"):
+                field_sources.setdefault(field, "unknown")
+        default_metadata[PROVENANCE_KEY] = build_provenance_block(field_sources)
         file_entry: dict[str, dict[str, Any]] = {"DEFAULT": default_metadata}
         for doc in docs:
             headings = doc.metadata.get("headings", [])
@@ -1432,10 +1461,14 @@ class StoresBuilder:
                     f"Title fallback for {file_path.name}: "
                     f"using first chunk heading {heading_title!r}"
                 )
+                from ..biblio.provenance import FIELD_SOURCE_KEY, label_for_tier
+
                 extracted["title"] = heading_title
                 sources = extracted.setdefault("_sources", [])
                 if "chunk-heading" not in sources:
                     sources.append("chunk-heading")
+                field_sources = extracted.setdefault(FIELD_SOURCE_KEY, {})
+                field_sources["title"] = label_for_tier("chunk-heading")
 
         return docs, extracted
 
