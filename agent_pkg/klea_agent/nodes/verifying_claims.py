@@ -8,11 +8,12 @@ records and checks every record against the per-``origin`` rules before it is
 stored, failing closed to an explicit ``unverified`` verdict rather than
 silently accepting an unsupported claim.
 
-See ``devdocs/system/scientific-mode.md`` 9.1-9.3 and ADR-0065.  The node is
-not wired into the graph yet: no edge, router or prompt consumes it, so
-``execute`` is never called and only :meth:`VerifyingClaims._update_state`
-(plus the module-level :func:`claim_record_error` helper) carries behaviour
-today.
+See ``devdocs/system/scientific-mode.md`` 9.1-9.3 and ADR-0065.  The node
+renders its decision prompt from ``prompts/VerifyingClaims_user.md``:
+:meth:`VerifyingClaims._get_prompt_variables` supplies the four placeholders
+that prompt consumes, and :meth:`VerifyingClaims._update_state` (plus the
+module-level :func:`claim_record_error` helper) validates and stores every
+record the model returns.
 
 File: klea_agent/nodes/verifying_claims.py
 
@@ -145,8 +146,10 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
     ``unverified`` record with the reason, so a step always ends with a record
     present rather than a silent success.
 
-    The node is not wired into the graph yet, so ``execute`` is never called
-    and no prompt file exists for it.
+    The node ships its prompt as ``prompts/VerifyingClaims_user.md``.  The
+    base node injects the shared ``validation_feedback`` variable itself, so
+    :meth:`_get_prompt_variables` supplies only the four placeholders that
+    prompt consumes.
     """
 
     model_role = "chat"
@@ -178,12 +181,75 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
 
     @override
     def _get_prompt_variables(self, state: KleaAgentState, ctx: Any) -> dict:
-        """Return no prompt variables.
+        """Build the prompt variables for the single verification call.
 
-        The node is unwired and ships no prompt file, so ``execute`` never
-        runs.  The override only keeps the node constructible without one.
+        Resolves the routed step the way ``RetrievingEvidence`` does (the first
+        pending plan step) and renders the four placeholders
+        ``prompts/VerifyingClaims_user.md`` consumes.  The two optional blocks
+        go through :meth:`_optional_section`, so an absent block renders as the
+        empty string rather than a bare heading.
+
+        :param state: The graph state.
+        :param ctx: Per-run node context; accepted to match the base hook and
+            unused because the prompt reads the state alone.
+        :returns: ``step_block``, ``evidence_block``, ``step_output_block``
+            and ``domain_line``.
         """
-        return {}
+        step = next(
+            (
+                item
+                for item in state.plan.step_list
+                if str(getattr(item, "status", "") or "").strip().lower() == "pending"
+            ),
+            None,
+        )
+        step_number = int(getattr(step, "step_number", 0) or 0)
+        evidence = (state.evidence or {}).get(step_number, [])
+        outputs = state.step_outputs.get(step_number, [])
+
+        domains = getattr(state, "evidence_domain", None)
+        domain = ""
+        if isinstance(domains, dict):
+            domain = str(domains.get(step_number, "") or "")
+        elif domains:
+            domain = str(domains)
+
+        summary = str(getattr(step, "summary", "") or "")
+        step_lines = [f"Step {step_number}: {summary}"]
+        criteria = str(getattr(step, "success_criteria", "") or "")
+        if criteria:
+            step_lines.append(f"Success criteria: {criteria}")
+        kind = str(getattr(step, "kind", "") or "")
+        if kind:
+            step_lines.append(f"Kind: {kind}")
+
+        evidence_lines: list[str] = []
+        for record in evidence:
+            record_domain = str(getattr(record, "domain", "") or "")
+            if record_domain:
+                evidence_lines.append(f"Domain: {record_domain}")
+            file_name = str(getattr(record, "file_name", "") or "")
+            if file_name:
+                raw_headings = getattr(record, "headings", None) or []
+                headings = " / ".join(str(item) for item in raw_headings)
+                line = f"- {file_name}"
+                if headings:
+                    line = f"{line} ({headings})"
+                evidence_lines.append(line)
+            if getattr(record, "failed", False):
+                evidence_lines.append("The lookup failed; no source was retrieved.")
+
+        output_lines = [entry.render() for entry in outputs]
+        return {
+            "step_block": "\n".join(step_lines),
+            "evidence_block": self._optional_section(
+                "Retrieved evidence", "\n".join(evidence_lines)
+            ),
+            "step_output_block": self._optional_section(
+                "Step output", "\n\n".join(output_lines)
+            ),
+            "domain_line": domain or "(none)",
+        }
 
     @override
     def _get_default_error_result(self, ctx: Any) -> ClaimVerificationSchema:
