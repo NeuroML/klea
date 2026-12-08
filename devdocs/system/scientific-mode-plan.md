@@ -12,7 +12,7 @@ place.  The decisions of record stay in the ADR; this plan adds no
 obligation the ADR does not already carry, it only sequences the
 implementation and records what is still open.
 
-Last updated: 2026-12-07.
+Last updated: 2026-12-08.
 
 ## Scope
 
@@ -131,6 +131,24 @@ reason and keeps the earlier verdicts and scientific labels.
 tests.
 
 ### Phase 2 - `Retrieving evidence` node and retriever wiring
+
+**Status.** Done.  The delivery spans `agent_pkg/klea_agent/config.py` (a new
+unblocked deferred `source_available` / `retriever_config`
+wiring, delivered as the domains section plus `PerDomainConfig`), the
+embedding role in `_setup_models`, the `_configure_resources` retriever
+wiring with a real `source_available`,
+`agent_pkg/klea_agent/nodes/retrieving_evidence.py` with its prompt pair,
+`agent_pkg/tests/test_retrieving_evidence.py`, the domains parsing cases in
+`tests/test_config.py`, and ADR-0066.  The node makes a single constrained
+decision call whose catalogue domain is confined by a str-backed enum, and a
+deterministic RRF-fused lookup reusing the `search_stores` pattern.  It
+writes `evidence`, `evidence_domain` and `evidence_attempts` only, never a
+verdict, and a failed lookup is counted as a failure with the cap of 2
+re-retrievals per step enforced rather than treated as a pass.  The node stays
+deliberately unregistered until Phase 3, so no run reaches it yet.
+Verification: 65 tests passed, `ruff` clean, `ty` clean for the touched files
+(the remaining diagnostics are pre-existing in untouched files), and only
+Phase 2 files dirty in the worktree.
 
 **Scope.** Unblock the deferred `source_available` / `retriever_config`
 wiring in `agent_pkg/klea_agent/klea_agent.py` (lines 824-830), then build

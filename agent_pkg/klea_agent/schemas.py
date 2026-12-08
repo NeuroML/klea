@@ -1125,6 +1125,34 @@ class StepOutput(BaseModel):
         return self._compact(detailed=True)
 
 
+class StepEvidence(BaseModel):
+    """One retrieval outcome recorded against a plan step.
+
+    Holds exactly what the ``Retrieving evidence`` node observes when it looks
+    up a step's supporting material: the ``query`` it ran, the catalogue
+    ``domain`` the lookup was confined to, the admissible locator fields of the
+    hit (``file_name`` and ``headings``), and whether the attempt ``failed``.
+    ``rank`` and ``score`` are deliberately excluded because they are per-query
+    and unstable, so they are not provenance (mirroring
+    :class:`StoreClaimSource`).
+
+    This record carries no verdict: the sole verdict writer is the planned
+    ``Verifying claims`` node (ADR-0065).
+    """
+
+    #: The query the ``Retrieving evidence`` node searched for.
+    query: str = ""
+    #: The configured stores-catalogue domain the lookup was confined to.
+    domain: str = ""
+    #: The file name of the hit inside that domain, when one was found.
+    file_name: str = ""
+    #: The headings locating the passage inside the file, outermost first.
+    headings: list[str] = []
+    #: True when the attempt was recorded as an evidence failure (no
+    #: candidate, lookup error, ...) and never as a pass.
+    failed: bool = False
+
+
 class StoreClaimSource(BaseModel):
     """The store locator carried only when ``origin == "store"``.
 
@@ -1234,6 +1262,19 @@ class KleaAgentState(BaseGraphSchema):
     #: joins the task reset.  The sole writer is the planned ``Verifying
     #: claims`` node; nothing writes it today.
     claim_verification: dict[int, list[ClaimVerification]] = Field(default_factory=dict)
+    #: Per-step retrieval evidence, keyed by plan step number (ADR-0065).  The
+    #: sole writer is the ``Retrieving evidence`` node.  Plan-scoped, so it
+    #: joins the task reset.  It carries no verdict (``Verifying claims`` owns
+    #: verdicts) and no groundedness, coverage or confidence figure.
+    evidence: dict[int, list[StepEvidence]] = Field(default_factory=dict)
+    #: The catalogue domain ``Retrieving evidence`` confined each step's lookup
+    #: to, keyed by plan step number.  Sole writer is ``Retrieving evidence``;
+    #: plan-scoped, so it joins the task reset.  Carries no verdict.
+    evidence_domain: dict[int, str] = Field(default_factory=dict)
+    #: The bounded re-retrieval count per plan step, advanced by ``Retrieving
+    #: evidence`` (capped per step).  Sole writer is ``Retrieving evidence``;
+    #: plan-scoped, so it joins the task reset.  Carries no verdict.
+    evidence_attempts: dict[int, int] = Field(default_factory=dict)
     # per-step re-pick counter for the ADaPT tool-error escalation policy
     tool_retry_counts: dict[int, int] = Field(default_factory=dict)
     # per-step non-advancing evaluation counter (semantic loop budget)

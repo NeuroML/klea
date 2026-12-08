@@ -30,6 +30,7 @@ from klea_utils.nodes.tools_picker import MAX_BATCH_STEPS
 from klea_utils.paths import STORAGE_ROOT_ENV
 from klea_utils.skills.errors import SkillValidationError
 from klea_utils.skills.models import DEFAULT_BODY_CHAR_LIMIT, DEFAULT_MAX_LOADED
+from klea_utils.stores.config import RetrieverConfig
 from klea_utils.tools import tool_call_errors
 from langgraph.graph import END, START, StateGraph
 from mcp.types import TextContent
@@ -80,6 +81,7 @@ from .schemas import (
     ReasoningSchema,
     RouteSchema,
     StepEvaluation,
+    StepEvidence,
     StepOutput,
     StepSchema,
     StoreClaimSource,
@@ -155,6 +157,15 @@ class KleaAgent(BaseLangGraph):
                 required=False,
                 modifiable=False,
             ),
+            # Embeddings for querying curated vector stores (ADR-0029).  The
+            # role is optional and read like every other role from the
+            # generated `KLEA_AGENT_EMBEDDING_MODEL` env field; its empty
+            # default leaves it unconfigured, so startup keeps working while
+            # no vector store is wired in.
+            "embedding": LLMModel(
+                instance=model,
+                required=False,
+            ),
         }
 
     @override
@@ -170,6 +181,7 @@ class KleaAgent(BaseLangGraph):
         return base + [
             StoreClaimSource,
             ClaimVerification,
+            StepEvidence,
             CodeSchema,
             StepSchema,
             StepOutput,
@@ -198,9 +210,10 @@ class KleaAgent(BaseLangGraph):
         into a single ``MCPConfig``, and sets up a single domain that includes
         both so tool descriptions are built correctly.  This mirrors the
         per-domain merging in ``rag_pkg/klea_rag/rag.py:_configure_resources``
-        but with the agent's single ``code`` domain.  Retrieval
-        (``RetrieverConfig``/``default_k``/``k_max``) remains deferred
-        until the ADR-0029 retrieval phase.
+        but with the agent's single ``code`` domain.  Retrieval is built from
+        ``AppConfig.domains``: every configured domain contributes its vector
+        and BM25 stores, description and filter fields to ``retriever_config``,
+        which stays ``None`` when no domain is configured.
         """
         all_servers: dict[str, Any] = dict(self.app_config.mcp_servers)
         if bundled := self._bundled_server_config():
@@ -210,6 +223,22 @@ class KleaAgent(BaseLangGraph):
 
         self.mcp_config = MCPConfig(mcpServers=all_servers)
         self.domain_mcp_configs = {"code": MCPConfig(mcpServers=all_servers)}
+
+        domain_stores = {
+            name: inf.model_dump(
+                include={
+                    "vector_stores",
+                    "bm25_stores",
+                    "description",
+                    "filter_fields",
+                }
+            )
+            for name, inf in self.app_config.domains.items()
+        }
+        self.logger.debug(f"{domain_stores = }")
+        self.retriever_config = (
+            RetrieverConfig(domains=domain_stores) if domain_stores else None
+        )
 
     @override
     async def _get_mcp_tools(self) -> None:
@@ -822,12 +851,16 @@ class KleaAgent(BaseLangGraph):
         )
 
         # Operating mode (ADR-0030): decide at task entry, before any work.
-        # Scientific mode requires an approved curated knowledge source; the
-        # agent has none configured yet (``retriever_config``/``stores`` are
-        # deferred until the ADR-0029 retrieval phase), so a scientific
-        # request routes to the informing node instead of silently downgrading
-        # to an unverified answer.
-        source_available = self.retriever_config is not None and self.stores is not None
+        # Scientific mode needs a configured catalogue plus at least one usable
+        # retrieval backend: the vector stores (``stores``) or the BM25 stores.
+        # BM25 needs no embedding model, so a BM25-only deployment still
+        # qualifies; ``getattr`` keeps a build without that attribute working
+        # (it then falls back to the vector-store check alone).  With neither
+        # backend a scientific request routes to the informing node instead of
+        # silently downgrading to an unverified answer.
+        source_available = self.retriever_config is not None and (
+            self.stores is not None or getattr(self, "bm25_stores", None) is not None
+        )
         self._mode_decision_node = ModeDecision(
             logger=self.logger,
             label="Determining mode",
