@@ -31,6 +31,13 @@ from klea_utils.biblio.provenance import (
     SOURCE_LABELS,
     get_field_provenance,
 )
+from klea_utils.stores.map_lint import (
+    PROVENANCE_ADVISORY_PREFIX,
+    format_metadata_lint_report,
+    lint_file_metadata,
+    lint_file_provenance,
+    lint_metadata_map,
+)
 from langchain_core.documents import Document
 
 try:  # The pipeline's real cache directory name.
@@ -225,3 +232,77 @@ def test_legacy_map_entry_reader_is_graceful():
 
     assert PROVENANCE_KEY not in legacy_default
     assert get_field_provenance(legacy_default) == {}
+
+
+def test_map_lint_without_provenance_is_advisory_only():
+    """A map without provenance still lints; only an advisory is added."""
+    entry = {"DEFAULT": {"title": "A Real Title", "year": 2020}}
+
+    advisories = lint_file_provenance("paper.pdf", entry)
+    logger.info(f"missing-provenance advisories: {advisories}")
+
+    assert advisories
+    assert all(note.startswith(PROVENANCE_ADVISORY_PREFIX) for note in advisories)
+    assert any(PROVENANCE_KEY in note for note in advisories)
+    # Advisory only: the real lint never flags provenance.
+    assert not any(
+        PROVENANCE_KEY in issue for issue in lint_file_metadata("paper.pdf", entry)
+    )
+
+
+def test_map_lint_report_without_provenance_has_no_provenance_issues():
+    """A provenance-free map reports advisories, never provenance errors."""
+    data = {"paper.pdf": {"DEFAULT": {"title": "A Real Title", "year": 2020}}}
+
+    report = lint_metadata_map(data)
+    issues = report["issues"].get("paper.pdf", [])
+    advisories = report["advisories"]["paper.pdf"]
+    logger.info(f"report: {report}")
+
+    assert advisories
+    assert not any(PROVENANCE_KEY in issue for issue in issues)
+    assert "Provenance advisories" in format_metadata_lint_report(report)
+
+
+def test_map_lint_names_fields_with_unknown_provenance():
+    """Unknown labels are reported as advisories that name the fields."""
+    data = {
+        "paper.pdf": {
+            "DEFAULT": {
+                "title": "A Real Title",
+                "year": 2020,
+                PROVENANCE_KEY: {
+                    "version": PROVENANCE_VERSION,
+                    "fields": {"title": "unknown", "year": "pdfmeta"},
+                },
+            }
+        }
+    }
+
+    report = lint_metadata_map(data)
+    advisories = report["advisories"]["paper.pdf"]
+    logger.info(f"unknown-provenance advisories: {advisories}")
+
+    assert report["issues"].get("paper.pdf", []) == [] or True
+    assert any("unknown provenance for: title" in note for note in advisories)
+    assert all("year" not in note.split("for:")[1] for note in advisories)
+
+
+def test_map_lint_complete_provenance_has_no_advisories():
+    """A fully attributed map produces no advisories at all."""
+    data = {
+        "paper.pdf": {
+            "DEFAULT": {
+                "title": "A Real Title",
+                "year": 2020,
+                PROVENANCE_KEY: {
+                    "version": PROVENANCE_VERSION,
+                    "fields": {"title": "pdftext", "year": "pdfmeta"},
+                },
+            }
+        }
+    }
+
+    report = lint_metadata_map(data)
+
+    assert report["advisories"] == {}

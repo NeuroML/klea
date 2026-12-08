@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from klea_utils.biblio.provenance import PROVENANCE_KEY, get_field_provenance
 from klea_utils.stores.metadata import SHARED_DOC_METADATA_KEYS
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,16 @@ logger = logging.getLogger(__name__)
 #: shared document fields every chunk inherits.  Derived (not duplicated)
 #: so a change to the stored schema is picked up here.
 CORE_FIELDS = tuple(sorted(SHARED_DOC_METADATA_KEYS))
+
+#: Internal metadata keys the lint understands.  ``_provenance`` is written by
+#: the ingestion pipeline, so it is expected in an entry -- a known key, not an
+#: unexpected extra one, and never reported as a missing core field.
+KNOWN_INTERNAL_KEYS = frozenset({PROVENANCE_KEY})
+
+#: Prefix marking a provenance note as advisory.  Advisories never fail a lint
+#: and never change the outcome of another check; they only tell the reviewer
+#: which fields have no (or an unknown) source.
+PROVENANCE_ADVISORY_PREFIX = "advisory"
 
 #: DEFAULT entries with more than this many ``url*`` keys almost certainly
 #: picked up reference URLs during extraction (a paper typically carries a
@@ -145,6 +156,63 @@ def lint_file_metadata(file_name: str, entry: dict[str, Any]) -> list[str]:
     return issues
 
 
+def lint_file_provenance(file_name: str, entry: dict[str, Any]) -> list[str]:
+    """Return advisory notes about one entry's field-level provenance.
+
+    Provenance is advisory metadata.  A map written before the ``_provenance``
+    block existed, or an entry whose fields could not be attributed, still
+    lints cleanly: these notes never join the issues returned by
+    :func:`lint_file_metadata`, so no existing check changes its outcome.
+    They simply tell the reviewer which fields to double-check.
+
+    :param file_name: Source filename (used for logging only)
+    :param entry: Per-file metadata-map entry
+    :returns: Zero or more advisory strings; empty when provenance is present
+        and complete
+    """
+    if _is_flat_metadata_entry(entry):
+        return []
+
+    default = entry.get("DEFAULT", {})
+    block = default.get(PROVENANCE_KEY)
+    if not isinstance(block, dict):
+        advisory = (
+            f"{PROVENANCE_ADVISORY_PREFIX}: no {PROVENANCE_KEY} block, "
+            "field sources are untracked"
+        )
+        logger.debug(f"{file_name}: {advisory}")
+        return [advisory]
+
+    provenance = get_field_provenance(default)
+    advisories: list[str] = []
+    if not provenance:
+        advisories.append(
+            f"{PROVENANCE_ADVISORY_PREFIX}: {PROVENANCE_KEY} block carries "
+            "no usable field labels"
+        )
+    unknown = sorted(field for field, label in provenance.items() if label == "unknown")
+    if unknown:
+        advisories.append(
+            f"{PROVENANCE_ADVISORY_PREFIX}: unknown provenance for: "
+            f"{', '.join(unknown)}"
+        )
+    unlabelled = sorted(
+        field
+        for field in default
+        if not field.startswith("_")
+        and field not in KNOWN_INTERNAL_KEYS
+        and field not in provenance
+    )
+    if unlabelled:
+        advisories.append(
+            f"{PROVENANCE_ADVISORY_PREFIX}: no provenance recorded for: "
+            f"{', '.join(unlabelled)}"
+        )
+    if advisories:
+        logger.debug(f"{file_name}: provenance advisories: {advisories}")
+    return advisories
+
+
 def lint_metadata_map(
     data: dict[str, dict[str, Any]],
     source_files: Iterable[str] | None = None,
@@ -168,12 +236,15 @@ def lint_metadata_map(
     :returns: dict with ``files`` (total), ``complete`` (count of
         ``_metadata_complete`` DEFAULTs), ``issues`` (``{file_name:
         [issue, ...]}`` for files with at least one issue),
-        ``placeholders`` (``{file_name: int}`` count of empty heading
-        placeholders per file), ``missing_keys`` (source files with no
-        map entry -- store will fail), and ``unknown_keys`` (map keys
-        that are not source files -- stale/heading-keyed)
+        ``advisories`` (``{file_name: [note, ...]}`` provenance notes,
+        informational only -- never errors), ``placeholders``
+        (``{file_name: int}`` count of empty heading placeholders per
+        file), ``missing_keys`` (source files with no map entry -- store
+        will fail), and ``unknown_keys`` (map keys that are not source
+        files -- stale/heading-keyed)
     """
     issues: dict[str, list[str]] = {}
+    advisories: dict[str, list[str]] = {}
     placeholders: dict[str, int] = {}
     complete = 0
 
@@ -181,6 +252,10 @@ def lint_metadata_map(
         file_issues = lint_file_metadata(file_name, entry)
         if file_issues:
             issues[file_name] = file_issues
+
+        file_advisories = lint_file_provenance(file_name, entry)
+        if file_advisories:
+            advisories[file_name] = file_advisories
 
         default = entry.get("DEFAULT", {})
         if default.get("_metadata_complete"):
@@ -205,6 +280,7 @@ def lint_metadata_map(
         "files": len(data),
         "complete": complete,
         "issues": issues,
+        "advisories": advisories,
         "placeholders": placeholders,
         "missing_keys": missing_keys,
         "unknown_keys": unknown_keys,
@@ -216,6 +292,7 @@ def format_metadata_lint_report(report: dict[str, Any]) -> str:
     files = report["files"]
     complete = report["complete"]
     issues = report["issues"]
+    advisories = report.get("advisories", {})
     placeholders = report["placeholders"]
     missing_keys = report.get("missing_keys", [])
     unknown_keys = report.get("unknown_keys", [])
@@ -251,6 +328,17 @@ def format_metadata_lint_report(report: dict[str, Any]) -> str:
             lines.append(f"  {file_name}")
             for issue in issues[file_name]:
                 lines.append(f"    - {issue}")
+
+    if advisories:
+        lines.append("")
+        lines.append(
+            "Provenance advisories (informational only; field sources "
+            "untracked or unknown):"
+        )
+        for file_name in sorted(advisories):
+            lines.append(f"  {file_name}")
+            for advisory in advisories[file_name]:
+                lines.append(f"    - {advisory}")
 
     if placeholders:
         total = sum(placeholders.values())
