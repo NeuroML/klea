@@ -232,6 +232,28 @@ batching under ADR-0041) is recorded here as a named follow-up.
 
 ### Phase 4 - Deterministic cannot-ground ask and assurance
 
+**Status.** Done (2026-12-08).  The ask is raised in code by both nodes named
+below: `VerifyingClaims._cannot_ground_ask` blocks a step whose claims stay
+`unverified` once `evidence_attempts` has spent the `MAX_RETRIEVALS` cap, and
+`RetrievingEvidence._record_failure` raises the same ask for the
+no-candidate/lookup-error case at the cap (through the module-level
+`_blocked_plan_update`).  Each writes the blocked step's question
+(`CANNOT_GROUND_QUESTION`, which carries the three existing options) and
+`plan.status = "needs_input"`; below the cap the counted failure stands alone.
+`agent_pkg/klea_agent/klea_agent.py` gains `_plan_needs_input` and a
+`needs_input` outcome on the evaluation router, so the blocked plan reaches
+`Awaiting input` instead of the answer.  The ask fires once because a blocked
+step is no longer `pending` and both nodes resolve only the first `pending`
+step.  `EvaluationSchema` is unchanged: no groundedness, coverage or
+confidence field.  Verification: 66 targeted tests pass, `ruff` clean, `ty`
+clean for every touched file (the 43 remaining diagnostics are pre-existing in
+untouched files).
+
+**Remaining follow-up (out of scope, tracked).**  This is not pending Phase 4
+work.  Nothing writes `verified`, so `Mode.assurance` stays `unverified` even
+after every claim of every evidence-requiring step verifies: the two-valued
+aggregate's `verified` half is still unimplemented.
+
 **Scope.** Raise the cannot-ground ask in code, not by the model: a blocked
 `needs_input` step plus `plan.status = "needs_input"`, firing once after the
 2-re-retrieval cap is spent and offering the existing three options (supply

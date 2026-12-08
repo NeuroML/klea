@@ -336,6 +336,7 @@
 
 ### Added
 
+- Scientific mode: a step whose evidence lookup spends the 2-re-retrieval cap without a supporting source now raises the cannot-ground ask in code -- the step is blocked with its question and the plan becomes `needs_input`, so the run pauses at the input HITL -- instead of ending silently; a claim that merely stays `unverified` below the cap still proceeds to the answer with no ask.
 - Session command `/mcp` (and `/mcp list`) lists the MCP servers configured for the backend and the tools each exposed at setup (issue 226; enable/disable and runtime add/remove come later).
 - `/mcp disable <server>` and `/mcp enable <server>` switch a configured MCP server off or on for the current chat: its tools are hidden from planning and refused if called, and `/mcp list` marks it disabled (issue 226).
 - The agent's user-facing answer nodes (`RouteDecision` for inline chat, `AnswerFromResults` for task answers) report the effective model that produced the reply, so questions like "which model are you running" are answerable.

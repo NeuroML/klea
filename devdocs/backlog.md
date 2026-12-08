@@ -132,7 +132,13 @@ Last updated: 2026-12-04.
 
 ## Scientific mode / correctness / evaluation
 
-Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation).
+Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-4 are done, Phases 5-7 open).
+
+- Assurance aggregate (ADR-0065 Phase 4 residual): nothing writes
+  `Mode.assurance = "verified"`, so a scientific run that verifies every claim
+  of every evidence-requiring step still reports `unverified`.  The two-valued
+  aggregate over `claim_verification` and the Evaluator's operational verdicts
+  is not implemented.
 
 - Verifier batching (ADR-0065): `Verifying claims` resolves only the first
   `pending` plan step from the plan frontier, so a homogeneous batch that
