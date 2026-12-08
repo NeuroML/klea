@@ -82,7 +82,18 @@ _STREAM_CHUNK_BYTES = 64 * 1024
 _LARGE_FILE_HINT_BYTES = 1024 * 1024
 
 #: Maximum number of converted documents held in the in-memory cache.
-_MAX_CACHE_ENTRIES = 4
+_MAX_CACHE_ENTRIES = 16
+
+#: Default byte budget for the converted-document cache (128 MiB), used when
+#: ``KLEA_READ_FILE_CACHE_MB`` is unset or invalid.
+_DEFAULT_CACHE_MAX_BYTES = 128 * 1024 * 1024
+
+#: A single converted document larger than this (16 MiB) is not admitted to
+#: the cache, so one huge conversion cannot evict the rest.
+_MAX_CACHE_ENTRY_BYTES = 16 * 1024 * 1024
+
+#: Environment variable overriding the cache byte budget, in MiB.
+ENV_CACHE_MB = "KLEA_READ_FILE_CACHE_MB"
 
 #: In-memory cache of converted document text, keyed by
 #: ``(resolved path, mtime_ns, size)`` so edits invalidate automatically.
@@ -91,12 +102,22 @@ _MAX_CACHE_ENTRIES = 4
 #: document is first read again.  Held only for document formats -- plain
 #: text and HTML are read from disk on every call (disk read + split is
 #: cheap, and avoids stale content for frequently edited source files).
-_CONVERT_CACHE: "OrderedDict[tuple[str, int, int], str]" = OrderedDict()
+#:
+#: The cache is bounded by an entry count (:data:`_MAX_CACHE_ENTRIES`) and by
+#: a byte budget (:func:`_cache_max_bytes`, set through ``ENV_CACHE_MB`` /
+#: ``KLEA_READ_FILE_CACHE_MB``, default 128 MiB); each value is stored
+#: together with its text length so the budget can be accounted for.
+_CONVERT_CACHE: "OrderedDict[tuple[str, int, int], tuple[str, int]]" = OrderedDict()
 _CONVERT_CACHE_LOCK = threading.Lock()
 
 #: Cached result of probing whether the anydoc library is importable:
 #: ``True``/``False`` once known, ``None`` before the first probe.
 _ANYDOC_AVAILABLE: bool | None = None
+
+#: Resolved byte budget for the converted-document cache: ``None`` until the
+#: first resolution, then ``KLEA_READ_FILE_CACHE_MB`` (in MiB) or the default.
+#: Memoised like :data:`_ANYDOC_AVAILABLE` so the environment is read once.
+_CACHE_MAX_BYTES: int | None = None
 
 
 def read_file(
@@ -1162,6 +1183,34 @@ def _anydoc_available() -> bool:
     return _ANYDOC_AVAILABLE
 
 
+def _cache_max_bytes() -> int:
+    """Return the converted-document cache byte budget, resolving it once.
+
+    ``KLEA_READ_FILE_CACHE_MB`` overrides the default budget in MiB; an
+    invalid or negative value is logged and the default is used instead.
+
+    :returns: Cache byte budget, in bytes.
+    """
+    global _CACHE_MAX_BYTES
+    if _CACHE_MAX_BYTES is None:
+        import os
+
+        raw = os.environ.get(ENV_CACHE_MB, "")
+        if not raw.strip():
+            _CACHE_MAX_BYTES = _DEFAULT_CACHE_MAX_BYTES
+        else:
+            try:
+                mib = int(raw)
+            except ValueError:
+                mib = -1
+            if mib < 0:
+                logger.warning(f"{ENV_CACHE_MB = }, {raw = }")
+                _CACHE_MAX_BYTES = _DEFAULT_CACHE_MAX_BYTES
+            else:
+                _CACHE_MAX_BYTES = mib * 1024 * 1024
+    return _CACHE_MAX_BYTES
+
+
 def _should_convert(suffix: str) -> bool:
     """Return whether *suffix* should be converted with the anydoc library.
 
@@ -1189,6 +1238,12 @@ def _converted_text(path: Path) -> str:
     anydoc pass never blocks other readers, only the cache dict access is
     locked.
 
+    Admission is bounded: an entry is stored with its converted byte size,
+    a conversion larger than :data:`_MAX_CACHE_ENTRY_BYTES` is not cached at
+    all (it is still returned), and the oldest entries are evicted until the
+    cache is within both :data:`_MAX_CACHE_ENTRIES` entries and
+    :func:`_cache_max_bytes` bytes.
+
     :param path: Document file to convert.
     :returns: Converted Markdown text.
     :raises DocumentConversionError: when the file cannot be converted.
@@ -1200,15 +1255,43 @@ def _converted_text(path: Path) -> str:
         cached = _CONVERT_CACHE.get(key)
         if cached is not None:
             _CONVERT_CACHE.move_to_end(key)
-            return cached
+            return cached[0]
 
     converted = _to_markdown(path.read_bytes(), path.suffix)
+    entry_bytes = len(converted.encode("utf-8"))
 
     with _CONVERT_CACHE_LOCK:
-        _CONVERT_CACHE[key] = converted
-        _CONVERT_CACHE.move_to_end(key)
-        while len(_CONVERT_CACHE) > _MAX_CACHE_ENTRIES:
-            _CONVERT_CACHE.popitem(last=False)
+        # Refuse to admit an entry larger than the per-entry budget: caching
+        # it would evict nearly everything else for little reuse benefit.
+        if entry_bytes > _MAX_CACHE_ENTRY_BYTES:
+            logger.debug(
+                f"read_file cache: not caching {str(path)!r}: "
+                f"{entry_bytes} bytes exceeds the "
+                f"{_MAX_CACHE_ENTRY_BYTES}-byte per-entry budget"
+            )
+            return converted
+        # Running byte total, maintained under the lock.  A concurrent
+        # conversion may already have inserted this key, so drop it first to
+        # avoid counting its bytes twice.
+        total_bytes = sum(size for _text, size in _CONVERT_CACHE.values())
+        previous = _CONVERT_CACHE.pop(key, None)
+        if previous is not None:
+            total_bytes -= previous[1]
+        _CONVERT_CACHE[key] = (converted, entry_bytes)
+        total_bytes += entry_bytes
+        budget = _cache_max_bytes()
+        while _CONVERT_CACHE and (
+            len(_CONVERT_CACHE) > _MAX_CACHE_ENTRIES or total_bytes > budget
+        ):
+            evicted_key, (_evicted_text, evicted_bytes) = _CONVERT_CACHE.popitem(
+                last=False
+            )
+            total_bytes -= evicted_bytes
+            logger.debug(
+                f"read_file cache: evicted {evicted_key[0]!r} "
+                f"({evicted_bytes} bytes); "
+                f"{len(_CONVERT_CACHE)} entries, {total_bytes} bytes remain"
+            )
     return converted
 
 

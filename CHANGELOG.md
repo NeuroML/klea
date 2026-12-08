@@ -10,6 +10,7 @@
 
 ### Added
 
+- The `read_file` conversion cache is now bounded by a total byte budget (default 128 MiB), configurable with the `KLEA_READ_FILE_CACHE_MB` environment variable.
 - Skills: discover SKILL.md skills from the project, user and system directories, list/load/unload them with /skills, and let the agent activate them with the activate_skill tool.
 - TUI: pressing Tab in the composer completes a `/command` prefix to the full command name.
 - The plan pane now marks the steps dispatched in the current parallel round, so a fan-out round no longer looks idle.

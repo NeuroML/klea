@@ -284,7 +284,14 @@ response.  The shared helpers are in
   should tail, grep, or use `run_command`.
 * **Conversions are whole-document.**  HTML (BeautifulSoup) and anydoc convert
   the whole file before paging, so those paths cannot stream; the converted
-  text is cached so re-paging does not re-convert.
+  text is cached so re-paging does not re-convert.  The cache holds at most
+  16 converted documents and is additionally bounded by a total
+  converted-bytes budget (default 128 MiB, overridable with the process
+  environment variable `KLEA_READ_FILE_CACHE_MB`); a single converted document
+  larger than 16 MiB is not cached at all (it is still returned, just
+  re-converted on every read), so one huge file cannot evict everything else.
+  The limit is per bundled MCP subprocess (that is, per frontend session), not
+  shared across sessions.
 * **`run_command` is not a sandbox.**  Its working directory is advisory; it
   has the host user's authority.  See `mcp-permissions.md`.
 * **Third-party MCP servers** ignore Klea's gate; their boundary is whatever
