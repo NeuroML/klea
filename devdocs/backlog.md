@@ -129,6 +129,15 @@ Last updated: 2026-12-04.
   Job Objects on Windows) or a `psutil`-style recursive walk, which adds a
   dependency and stays racy.  Both callers work without it: a timeout is
   reported and never halts the run.  See ADR-0038 and ADR-0062.
+- FastMCP task-based API for tool-call cancellation, **deferred** (investigated
+  but not adopted): replacing `client.cancel` with the MCP tasks extension is
+  deferred because `fastmcp_tasks` is not importable on the pinned stack
+  (fastmcp 4.2.7 / mcp 2.3.0), the bundled server would need
+  `TasksExtension` registered plus `task=True` tools, the Docket `memory://`
+  backend is ephemeral and single-process, and task cancellation is
+  cooperative, so it adds nothing over the existing minted-request-id cancel
+  (`_record_call_ids` + `_cancel_on_server`).  See
+  `system/fastmcp-task-api.md`.
 
 ## Scientific mode / correctness / evaluation
 
@@ -151,14 +160,6 @@ remaining ordered phases and deferred items.
   machine-checkable `criteria` predicate form and the scale-rubric pass
   threshold.  Any future judge must be opt-in, pin and record its model id,
   cache verdicts and be strictly non-gating, under its own ADR.
-- Run diagnostics record (settled), **done** in ``caa71c05``.  Known limit: a
-  handled failure still discards the ``.tmp`` tree (``run_manager.py:355``), so
-  the record survives a completed run or a hard crash only.
-
-- Retention granularity, **done**: deferred known current limitations (recorded
-  in the Retention bullet of `devdocs/system/agent-evaluation-harness.md`):
-  re-hydrating an archived run's artifacts, and a second purge horizon for
-  already-archived runs.
 - Provider credentials are additive only, **accepted**: applying a run's models
   stores one key per provider that needs one and no inverse route exists to
   remove a written credential, so a failed setup path can leave a stored key
