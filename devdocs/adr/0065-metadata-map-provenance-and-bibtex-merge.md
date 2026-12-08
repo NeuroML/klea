@@ -101,9 +101,20 @@ the provenance block stay consistent:
   and `_metadata_complete` are not recomputed -- a BibTeX import is advisory
   and must never silently mark a map complete -- and `_field_sources` is never
   written to the map.
-- The parser is a small in-repo one (`biblio/bibtex.py`): no BibTeX library is
-  a dependency, and a malformed entry is collected in the report instead of
-  aborting the whole import.
+- Parsing is delegated to `bibtexparser` 2.x (`>=2.1,<3`, declared in the
+  `ingest` extra): maintaining a BibTeX parser is not our job, and a malformed
+  entry is still collected in the report instead of aborting the whole import.
+
+### Amendment: the parser is `bibtexparser`, not in-repo
+
+This supersedes the earlier note that `biblio/bibtex.py` was a small in-repo
+parser with no BibTeX library as a dependency. We now depend on
+`bibtexparser` 2.x (`>=2.1,<3`, declared in the `ingest` extra) for parsing the
+`.bib` file; the pin to major 2 keeps the 2.x API that module is written
+against, so a 3.x cannot silently change the parse stack. What stays bespoke in
+`biblio/bibtex.py`: attachment basename extraction (`_file_basenames`), DOI and
+year normalisation, the `problems` report contract, and the
+`FileNotFoundError` behaviour of `parse_bibtex_file`.
 
 ## Consequences
 

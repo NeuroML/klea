@@ -230,9 +230,12 @@ a reviewer can tell an imported value from an extracted one; `_sources` and
 `_metadata_complete` are deliberately not recomputed, because a BibTeX import
 is advisory and must not silently mark a map complete.
 
-The parser is a small in-repo, tolerant reader (`biblio/bibtex.py`): no BibTeX
-library is a dependency, and a malformed entry is collected in the report
-rather than aborting the import.
+The `.bib` file is parsed with `bibtexparser` 2.x (`>=2.1,<3`, declared in the
+`ingest` extra) rather than a hand-written reader. What stays ours in
+`biblio/bibtex.py`: attachment basename extraction (`_file_basenames`), DOI and
+year normalisation, the `problems` report contract and the `FileNotFoundError`
+behaviour of `parse_bibtex_file`, so a malformed entry is still collected in the
+report rather than aborting the import.
 
 ## Store in detail
 

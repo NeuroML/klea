@@ -82,6 +82,7 @@
 - HITL transcript entries now show each question with the user's answer beneath it, and a plan review is recorded as `Continue` or `Revise with feedback:` with the feedback on its own line.
 - The agent now consumes the shared `klea_utils.skills` API for skill discovery and loading, with no change in behaviour.
 - `mcp_pkg` (the `neuroml_mcp` / `nml-mcp` NeuroML MCP server) moved to its own repository (https://github.com/NeuroML/neuroml_mcp) and is no longer part of this monorepo.
+- `klea-stores-create map-bib` now reports an unparsable BibTeX block with its source line number instead of a byte offset into the file.
 
 ### Fixed
 
@@ -135,6 +136,10 @@
 - New chats now show the per-model token usage breakdown live, without needing a reload.
 - A long HITL prompt no longer pushes its answer controls out of view: in every ask, including the path-approval form, only the prompt text scrolls while the answer box and the action buttons stay visible at the bottom.
 - Listing and deleting chat sessions no longer block in-flight queries and streams, so a large session history cannot stall the other clients.
+
+### Dependencies
+
+- `klea_utils`: new `bibtexparser>=2.1,<3` runtime dependency in the `ingest` extra, used to parse `.bib` files for `map-bib` (ADR-0065).
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 
