@@ -654,6 +654,49 @@ class KleaAgent(BaseLangGraph):
             return "retry_picker"
         return "replan"
 
+    def _scientific_mode(self, state) -> bool:
+        """Return True when the resolved mode is scientific."""
+        return (
+            getattr(getattr(state, "mode", None), "resolved", "general") == "scientific"
+        )
+
+    async def _planner_execution_router(self, state) -> str:
+        target = await self._planner_router(state)
+        if target in ("tool", "reasoning") and self._scientific_mode(state):
+            return self._retrieving_evidence_node.label
+        return target
+
+    async def _review_execution_router(self, state) -> str:
+        target = await self._review_router(state)
+        if target in ("tool", "reasoning") and self._scientific_mode(state):
+            return self._retrieving_evidence_node.label
+        return target
+
+    async def _evaluation_execution_router(self, state) -> str:
+        target = await self._evaluation_router(state)
+        if target in ("tool", "reasoning") and self._scientific_mode(state):
+            return self._retrieving_evidence_node.label
+        return target
+
+    def _evidence_router(self, state) -> str:
+        kind = self._step_kind(state)
+        if kind == "reasoning":
+            return "reasoning"
+        return "tool"
+
+    async def _triage_router(self, state) -> str:
+        """Wrap the triage node's router and gate the evaluate outcome."""
+        target = await self._triage_router_node.execute(state)
+        if target == "evaluate" and self._scientific_mode(state):
+            return self._verifying_claims_node.label
+        return target
+
+    def _reasoning_router(self, state) -> str:
+        """Send reasoning output through the claim gate when scientific."""
+        if self._scientific_mode(state):
+            return self._verifying_claims_node.label
+        return "evaluate"
+
     async def _mode_router_node(self, state: KleaAgentState) -> str:
         """Route mode decision: proceed normally or inform (ADR-0030).
 
@@ -958,6 +1001,36 @@ class KleaAgent(BaseLangGraph):
             self._reset_state_node.label, self._reset_state_node.execute
         )
 
+        # Scientific-mode nodes (ADR-0065): ``Retrieving evidence`` decides,
+        # per routed step, whether evidence is required, the catalogue domain
+        # and the query, and performs the lookup; ``Verifying claims`` writes
+        # the per-claim verdicts after execution.  Both are registered once;
+        # the mode gate that routes to them lives on the edges.
+        from klea_agent.nodes.retrieving_evidence import RetrievingEvidence
+        from klea_agent.nodes.verifying_claims import VerifyingClaims
+
+        self._retrieving_evidence_node = RetrievingEvidence(
+            logger=self.logger,
+            label="Retrieving evidence",
+            llm_models=self.llm_models,
+            retriever_config=self.retriever_config,
+            # ``getattr`` keeps a build without retrieval managers compiling.
+            stores=getattr(self, "stores", None),
+            bm25_stores=getattr(self, "bm25_stores", None),
+        )
+        self.workflow.add_node(
+            self._retrieving_evidence_node.label,
+            self._retrieving_evidence_node.execute,
+        )
+        self._verifying_claims_node = VerifyingClaims(
+            logger=self.logger,
+            label="Verifying claims",
+            llm_models=self.llm_models,
+        )
+        self.workflow.add_node(
+            self._verifying_claims_node.label, self._verifying_claims_node.execute
+        )
+
         # Task path brain (ADR-0035): writes the immutable goal and the plan.
         # It reads conversation history so follow-ups and earlier failed plans
         # inform it, and never answers the user directly.
@@ -1179,8 +1252,9 @@ class KleaAgent(BaseLangGraph):
         # conversational turn, not a task).
         self.workflow.add_conditional_edges(
             self._planner_node.label,
-            self._planner_router,
+            self._planner_execution_router,
             {
+                self._retrieving_evidence_node.label: self._retrieving_evidence_node.label,
                 "failure": self._answer_from_results_node.label,
                 "review": self._review_progress_node.label,
                 "needs_input": self._await_input_node.label,
@@ -1201,11 +1275,21 @@ class KleaAgent(BaseLangGraph):
         # HITL (ADR-0046).  Review: an approval dispatches straight into the
         # execution loop (no Planner call), a revision returns to the Planner
         # with the feedback, and a cancel is terminal.  Input: the supplied
+        self.workflow.add_conditional_edges(
+            self._retrieving_evidence_node.label,
+            self._evidence_router,
+            {
+                "tool": self._tool_call_binder_node.label,
+                "reasoning": self._reasoning_node.label,
+            },
+        )
+
         # fact returns to the Planner so it can finalise the plan.
         self.workflow.add_conditional_edges(
             self._await_review_node.label,
-            self._review_router,
+            self._review_execution_router,
             {
+                self._retrieving_evidence_node.label: self._retrieving_evidence_node.label,
                 "planner": self._planner_node.label,
                 "tool": self._tool_call_binder_node.label,
                 "reasoning": self._reasoning_node.label,
@@ -1240,22 +1324,33 @@ class KleaAgent(BaseLangGraph):
         )
         self.workflow.add_conditional_edges(
             self._tools_caller_node.label,
-            self._triage_router_node.execute,
+            self._triage_router,
             {
                 "retry": self._tool_call_binder_node.label,
                 "evaluate": self._op_evaluator_node.label,
+                self._verifying_claims_node.label: self._verifying_claims_node.label,
                 "replan": self._planner_node.label,
             },
         )
         # A reasoning step produces its conclusion and is judged like any other
         # step (no picker/caller).
+        self.workflow.add_conditional_edges(
+            self._reasoning_node.label,
+            self._reasoning_router,
+            {
+                "evaluate": self._op_evaluator_node.label,
+                self._verifying_claims_node.label: self._verifying_claims_node.label,
+            },
+        )
+
         self.workflow.add_edge(
-            self._reasoning_node.label, self._op_evaluator_node.label
+            self._verifying_claims_node.label, self._op_evaluator_node.label
         )
         self.workflow.add_conditional_edges(
             self._op_evaluator_node.label,
-            self._evaluation_router,
+            self._evaluation_execution_router,
             {
+                self._retrieving_evidence_node.label: self._retrieving_evidence_node.label,
                 "tool": self._tool_call_binder_node.label,
                 "reasoning": self._reasoning_node.label,
                 "review": self._review_progress_node.label,
