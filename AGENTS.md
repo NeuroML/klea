@@ -212,6 +212,7 @@ When the code below changes, update the matching devdoc in the same change:
 | `commands/` (`common.py`, `graph.py`, `nodes/command.py`), `api/commands.py`, the web command component, node prompts | `system/session-commands.md`, `docs/components/commands.rst`, ADR-0047 |
 | `utils_pkg/klea_utils/ui/tui/`, `{agent,rag}_pkg/*/ui/tui/`, `klea_utils/ui/{state,stream_events,client}.py` | `system/tui.md` (ADR-0050) |
 | `utils_pkg/klea_utils/skills/` (`models.py`, `errors.py`, `frontmatter.py`, `discovery.py`, `loading.py`, `rendering.py`, `state.py`) | `system/skills.md`, ADR-0063 |
+| `utils_pkg/klea_utils/stores/{ingestion,map_lint}.py`, `utils_pkg/klea_utils/biblio/{extract,provenance}.py` | `system/store-create.md`, ADR-0065 |
 
 Web UI theming (design tokens, the `@layer overrides` cascade-layer contract,
 semantic classes): `devdocs/system/web-theming.md`.
