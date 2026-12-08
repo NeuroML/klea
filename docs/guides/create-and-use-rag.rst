@@ -436,6 +436,13 @@ Once the basic pipeline works, here are natural next steps:
    (e.g. a map keyed by heading titles) are flagged as stale or
    heading-keyed.
 
+   To fill the map from an existing bibliography, enrich it from a BibTeX
+   ``.bib`` file with ``klea-stores-create map-bib <file.bib> <source_dir>``:
+   each record is matched to a source file by citation key, attachment
+   basename, DOI, or author/year/title agreement, and the matched, ambiguous
+   and unmatched counts are reported.  See :doc:`../cli/klea-stores-create`
+   for the exact options.
+
 **Different embedding models**
    Swap ``ollama:bge-m3:latest`` for a HuggingFace embedding model
    (see :doc:`../install` for model naming conventions).

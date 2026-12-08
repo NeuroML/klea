@@ -310,6 +310,16 @@ fatal (the ``store`` step would fail), so ``map-lint`` prints the full
 report first and then exits non-zero; a map keyed by heading titles
 instead of filenames is flagged as stale/heading-keyed.
 
+The companion command ``klea-stores-create map-bib <file.bib> <source_dir>``
+enriches an existing map from a BibTeX file: each record is matched to a
+source file by citation key, attachment basename, DOI, or a fuzzy match on
+title, first author and year, and its fields are gap-filled into the
+``DEFAULT`` entry with a ``bibtex`` provenance label.  ``map-lint`` also
+reports provenance gaps -- a missing or empty block, and fields labelled
+``unknown`` or with no label at all -- as advisory notes in a separate
+section of the report.  These notes never become errors, so a map written
+before the ``_provenance`` block still lints exactly as it did before.
+
 DOI resolution uses the APIs' polite pool when ``KLEA_INGEST_MAILTO``
 is set to an email address (higher rate limits).  It is skipped
 entirely when no DOI is found in the document.  Optical character
