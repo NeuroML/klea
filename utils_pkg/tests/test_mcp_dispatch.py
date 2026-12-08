@@ -927,3 +927,38 @@ async def test_cancel_only_stops_the_cancelled_call():
         results = await kept
         assert results[0].is_error is False
         assert cancelled == ["a"]
+
+
+async def test_cancel_send_failure_still_returns_timeout_result():
+    """A failing cancel send must not hide the synthetic timeout result.
+
+    Guards the failing-cancel branch of ``_cancel_on_server``: when the
+    ``notifications/cancelled`` send itself raises (it is best effort, only
+    logged), the caller must still receive the non-halting timeout error
+    rather than an exception from the cancel attempt.
+    """
+    started: list[str] = []
+    cancelled: list[str] = []
+    client = Client(_slow_server(started, cancelled))
+    attempts: list = []
+
+    async def failing_cancel(request_id, reason=None):
+        attempts.append(request_id)
+        raise RuntimeError("cancel send failed")
+
+    async with client:
+        # The tool call times out (ids recorded by _record_call_ids), then the
+        # cancel notification send itself fails.
+        client.cancel = failing_cancel
+        results = await dispatch_tool_calls(
+            client, [("slow", {"tag": "a"})], call_timeout=0.2
+        )
+
+        # The cancel was attempted even though sending it failed.
+        await _wait_for(lambda: len(attempts) == 1)
+        assert len(attempts) == 1
+        assert results[0].is_error is True
+        text = results[0].content[0]
+        assert isinstance(text, TextContent)
+        assert "timed out" in text.text
+        assert "slow" in text.text
