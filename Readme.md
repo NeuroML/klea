@@ -85,7 +85,7 @@ The packages included, one in each folder are:
 
 - agent_pkg: the main Klea agent, a general-purpose research agent (coding, workflows, analysis, hypothesis generation)
 - rag_pkg: a generic RAG implementation, primarily consumed by the agent
-- mcp_pkg: MCP server for NeuroML
+- neuroml_mcp (nml-mcp): NeuroML MCP server, maintained in its own repository (https://github.com/NeuroML/neuroml_mcp)
 - utils_pkg: common utility functions used by other packages
 
 Please see the individual Readme files for more information.

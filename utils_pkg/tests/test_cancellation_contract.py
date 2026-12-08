@@ -30,7 +30,6 @@ PACKAGE_ROOTS = (
     "utils_pkg/klea_utils",
     "agent_pkg/klea_agent",
     "rag_pkg/klea_rag",
-    "mcp_pkg/neuroml_mcp",
 )
 
 #: Inline marker that exempts a handler from the contract.

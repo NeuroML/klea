@@ -234,7 +234,7 @@ graph TD;
 | Preparing response | ``klea_rag/nodes/answer_user.py`` | ``AnswerUser`` | ``message_for_user`` |
 | Summarizing history | ``klea_utils/nodes/summarise_memory.py`` | ``SummariseMemoryNode`` | ``BaseMessage``-object memory (ADR-0018) + ``context_summary`` |
 | Vector / BM25 Stores | ``klea_utils/stores/retrieval/*`` | Stores + ingestion | ``store-create.md`` cache layout; ``.klea-cache/*.pkl`` |
-| Bundled / nml-mcp | ``klea_utils/mcp/server/bundled*`` + ``mcp_pkg`` | MCP servers | ``bundled`` stdio per app (ADR-0004), tag-filterable |
+| Bundled / nml-mcp | ``klea_utils/mcp/server/bundled*`` + separate ``neuroml_mcp`` repo (https://github.com/NeuroML/neuroml_mcp) | MCP servers | ``bundled`` stdio per app (ADR-0004), tag-filterable |
 | Session / Checkpoint | ``klea_utils/api/sessions_db.py`` + ``graph/base.py`` | ``AsyncSqliteSaver`` | ``checkpoints.db``, ``sessions.db`` (ADR-0023) |
 
 ## How the components interact (mirrors Level 2)

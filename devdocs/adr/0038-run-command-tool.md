@@ -7,6 +7,7 @@ informed: ""
 ---
 
 # General shell command tool (`run_command`): full-mode only, advisory path checking
+> Note: the mcp_pkg/ package moved to the separate neuroml_mcp repository (https://github.com/NeuroML/neuroml_mcp); mcp_pkg/... paths below are historical.
 
 ## Context and Problem Statement
 

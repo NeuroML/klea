@@ -353,7 +353,7 @@ field-level details.
 | Running command | ``klea_utils/nodes/command.py`` | ``CommandNode`` (shared): dispatches a server-side ``/command`` | parses/resolves/dispatches; emits ``inspect``; may hand off via ``GraphCommandResult.route`` (ADR-0047) |
 | Compacting memory | ``klea_utils/nodes/summarise_memory.py`` | ``SummariseMemoryNode`` instance (``chat``, shared): forced compaction for ``/compact`` | threshold ``0``; optional chat confirmation; reports via ``inspect`` (ADR-0018/0047) |
 | LLM Providers | external | chat, plan and guard inference | provider/model resolution via ``klea_utils.llm`` including catalog ``provider:<model>``; per-request model switching (ADR-0014) |
-| MCP servers (``nml-mcp`` + configured) | ``mcp_pkg`` + operator config | domain tools over streamable-http/stdio | ``MCPConfig`` + tag filtering; reached only by ``Running tools`` |
+| MCP servers (``nml-mcp`` + configured) | ``neuroml_mcp`` (https://github.com/NeuroML/neuroml_mcp) + operator config | domain tools over streamable-http/stdio | ``MCPConfig`` + tag filtering; reached only by ``Running tools`` |
 | bundled ``klea-mcp`` | ``klea_utils.mcp.server.bundled`` | shared file/web tools, stdio subprocess per app | ``BaseLangGraph._bundled_server_config()`` (ADR-0004) |
 | Session / Checkpoint | ``klea_utils/api/sessions_db.py`` + ``graph/base.py`` | ``AsyncSqliteSaver`` | ``checkpoints.db``, ``sessions.db`` (ADR-0023) |
 | Inspection stream | ``klea_utils`` node stream + SSE | per-node ``inspect``/``state``/``usage`` events | ``NodeStreamData`` via ``_CustomChannelEnabler`` (ADR-0013/0040) |

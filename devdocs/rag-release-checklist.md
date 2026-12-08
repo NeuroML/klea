@@ -1,7 +1,7 @@
 # RAG release checklist
 
 Status: procedure for cutting a `klea_utils` and `klea_rag` release.
-`klea_agent` and `neuroml_mcp` stay unreleased (see `CHANGELOG.md`).
+`klea_agent` and `neuroml_mcp` (now in the separate neuroml_mcp repository) stay unreleased (see `CHANGELOG.md`).
 
 Scope of this note: the procedure, plus a short comment in
 `.github/workflows/python-publish.yml` that marks which trigger goes

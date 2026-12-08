@@ -52,13 +52,14 @@ Verification in step 2 covers:
 | `utils_pkg/` | `klea_utils` | -- (shared lib) |
 | `agent_pkg/` | `klea_agent` | `klea`, `klea-serve` |
 | `rag_pkg/` | `klea_rag` | `klea-rag`, `klea-rag-serve` |
-| `mcp_pkg/` | `neuroml_mcp` | `nml-mcp` |
 | `eval_pkg/` | `klea-eval` | `klea-eval` |
 
 `klea_agent` is the main application: a general-purpose research agent
 (coding, workflows, analysis, hypothesis generation).  `klea_rag` is
 primarily consumed by `klea_agent` (as a retrieval/RAG service).
-`neuroml_mcp` is the NEURON/NML MCP server (`nml-mcp`).
+The NeuroML MCP server (`neuroml_mcp`, CLI `nml-mcp`) now lives in its own
+repository (`../neuroml_mcp`, https://github.com/NeuroML/neuroml_mcp) and
+depends on `klea_utils`.
 `klea_eval` is a Klea-only evaluation harness; its scope exclusions are
 recorded in `devdocs/adr/0062-klea-only-scope-exclusions.md`.
 
@@ -81,11 +82,9 @@ bash scripts/run_tests.sh        # pytest -v -n auto in each *_pkg/tests
 
 # Single package test
 # NOTE: pytest must be run from within a package directory, never from the
-# repo root. Each package's pyproject.toml sets asyncio_mode="auto" (and
-# mcp_pkg adds -n 1); a root-level run skips that config, so async tests and
-# fixtures error out. Only bash scripts/run_tests.sh is meant to be run from
-# the repo root.
-cd mcp_pkg && pytest -v          # uses -n 1 (mcp tools are asyncio)
+# repo root. Each package's pyproject.toml sets asyncio_mode="auto"; a
+# root-level run skips that config, so async tests and fixtures error out.
+# Only bash scripts/run_tests.sh is meant to be run from the repo root.
 cd utils_pkg && pytest -v
 
 # Run only tests that do NOT need an LLM (from within a package)
@@ -173,7 +172,6 @@ cross-package imports.
 ## Key references
 
 Copyright format: `# Copyright 2026 Ankur Sinha <sanjay DOT ankur AT gmail DOT com>`
-(`mcp_pkg` additionally requires `#!/usr/bin/env python3` shebang on every `.py` file.)
 
 MCP tool auto-discovery: any function ending `_tool` is registered.
 
@@ -240,8 +238,8 @@ Git log has the step-by-step edits. Omit routine work.
 ## Versioning
 
 - Version is tracked in each package's ``setup.cfg`` (``version`` field).
-- ``klea_utils`` and ``klea_rag`` are published to PyPI; ``klea_agent``,
-  ``neuroml_mcp`` and ``klea-eval`` are not yet published.
+- ``klea_utils`` and ``klea_rag`` are published to PyPI; ``klea_agent``
+  and ``klea-eval`` are not yet published.
 - Pre-1.0 (0.x.y) releases: bump minor for new features, patch for bug fixes.
 - When cutting a release:
   1. ``git tag v<version>`` and ``git push --tags``

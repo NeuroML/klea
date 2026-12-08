@@ -8,7 +8,6 @@ on:
       - 'agent_pkg/**'
       - 'rag_pkg/**'
       - 'utils_pkg/**'
-      - 'mcp_pkg/**'
       - '.github/workflows/docs.yml'
 
 concurrency:

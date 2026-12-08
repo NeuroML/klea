@@ -7,6 +7,7 @@ informed: ""
 ---
 
 # Shared abstract node hierarchy (Template Method for nodes)
+> Note: the mcp_pkg/ package moved to the separate neuroml_mcp repository (https://github.com/NeuroML/neuroml_mcp); mcp_pkg/... paths below are historical.
 
 ## Context and Problem Statement
 

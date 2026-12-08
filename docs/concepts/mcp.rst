@@ -20,6 +20,8 @@ How Klea uses it
 
 Klea acts as an MCP client.  It configures MCP servers per domain, filters
 their tools by tag, and enforces tool access levels; it also ships a
-bundled tools server and the NeuroML-specific ``nml-mcp`` server.  See
+bundled tools server.  The NeuroML-specific ``nml-mcp`` server is a
+separate project, https://github.com/NeuroML/neuroml_mcp, outside this
+monorepo.  See
 :doc:`../components/mcp-servers` for how Klea configures and uses MCP
 servers and how to write tools for Klea.

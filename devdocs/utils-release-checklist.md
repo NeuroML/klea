@@ -2,7 +2,7 @@
 
 Status: procedure for cutting a `klea_utils` release (`utils_pkg`).
 `klea_rag` has its own list (`rag-release-checklist.md`). `klea_agent`
-and `neuroml_mcp` stay unreleased (see `CHANGELOG.md`).
+and `neuroml_mcp` (now in the separate neuroml_mcp repository) stay unreleased (see `CHANGELOG.md`).
 
 `klea_utils` is the shared library for the other packages, so this
 checklist puts more weight on API / ABI care than the RAG list. The

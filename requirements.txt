@@ -1,5 +1,4 @@
 ./utils_pkg[full]
 ./rag_pkg[full]
 ./agent_pkg[full]
-./mcp_pkg
 ./eval_pkg

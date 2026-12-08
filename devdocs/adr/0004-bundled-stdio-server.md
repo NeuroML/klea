@@ -7,6 +7,7 @@ informed: ""
 ---
 
 # Bundled stdio MCP server and tag-filterable tool filtering
+> Note: the mcp_pkg/ package moved to the separate neuroml_mcp repository (https://github.com/NeuroML/neuroml_mcp); mcp_pkg/... paths below are historical.
 
 ## Context and Problem Statement
 

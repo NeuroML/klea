@@ -7,6 +7,7 @@ informed: ""
 ---
 
 # Declarative path permissions with dual-layer check and deferred interactive policy
+> Note: the mcp_pkg/ package moved to the separate neuroml_mcp repository (https://github.com/NeuroML/neuroml_mcp); mcp_pkg/... paths below are historical.
 
 > **Update (2026-10-14):** the per-path decision set now includes **`not a
 > path`** -- a per-dispatch dismissal for a heuristic false positive (the call

@@ -90,10 +90,8 @@ Run tests
    bash scripts/run_tests.sh   # pytest -v -n auto in each *_pkg/tests
 
    # Single package -- pytest MUST run from inside the package directory,
-   # never from the repository root (each pyproject.toml sets asyncio_mode="auto"
-   # and mcp_pkg adds -n 1).
-   cd utils_pkg && pytest -v   # mcp tools are asyncio, single-process via addopts = -n 1
-   cd mcp_pkg && pytest -v
+   # never from the repository root (each pyproject.toml sets asyncio_mode="auto").
+   cd utils_pkg && pytest -v
 
    # Exclude tests that need an LLM
    cd utils_pkg && pytest -m "not localonly"
@@ -101,8 +99,7 @@ Run tests
 Notes: tests marked ``localonly`` require an LLM (some also need
 docling/HF downloads).  CI runs them against ``ollama pull qwen3:0.6b
 bge-m3`` and they self-skip when the backend is unreachable; use
-``-m "not localonly"`` for a quick offline run.  MCP tests are
-asyncio + single-process (``-n 1``).  ``utils_pkg/tests/test_stores_retrieval.py``
+``-m "not localonly"`` for a quick offline run.  ``utils_pkg/tests/test_stores_retrieval.py``
 reads ``STORES_TEST_CONFIG`` (default ``stores-tests.json``).
 
 Pre-commit
