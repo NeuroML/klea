@@ -498,9 +498,12 @@ Inside a panel only the prompt text scrolls.  Every ask puts its payload in a
 `Vertical(classes="hitl-footer")` beneath it leaves, and is the only region
 that scrolls; the panel itself does not scroll, so the reader's place is kept
 while the payload scrolls internally.  The footer -- the Submit/Cancel or
-Save/Cancel row, with the review feedback box and the input answer boxes
-composed inside it -- stays pinned to the panel bottom, so a long ask never
-pushes its answer controls out of view.  `PermissionPanel` previously
+Save/Cancel row -- stays pinned to the panel bottom, so a long ask never
+pushes its action buttons out of view.  An input ask puts each answer field
+inside the scrolling payload directly under its own question, so the fields
+scroll with their questions while only the Answer/Cancel buttons stay in the
+footer; the review ask keeps its feedback box in the footer, and the other ask
+types keep their layout.  `PermissionPanel` previously
 overrode the text rule in its `DEFAULT_CSS` to the same `1fr` / `100%`; that
 override was removed because the base rule now covers it.  `StateEditPanel`
 is the exception: only its Save/Cancel row is pinned, while its per-field

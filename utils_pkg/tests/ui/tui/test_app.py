@@ -1045,6 +1045,28 @@ async def test_input_ask_separates_multiple_questions(fake_backend, make_app):
         assert len(panel.query("Rule.hitl-question-divider")) == 1
         assert len(panel.query("#hitl-answer-0")) == 1
         assert len(panel.query("#hitl-answer-1")) == 1
+        # Each answer field rides in the scrolling payload directly beneath its
+        # own question, in question order; the footer holds only the buttons.
+        payload = panel.query_one(".hitl-text")
+        widgets = list(payload.children)
+        questions = ["Which file?", "How should I proceed?"]
+        for index, question in enumerate(questions):
+            field = payload.query_one(f"#hitl-answer-{index}", Input)
+            position = widgets.index(field)
+            above = widgets[position - 1]
+            # Only a question after the first is preceded by a divider.
+            if above.has_class("hitl-question-divider"):
+                above = widgets[position - 2]
+            assert isinstance(above, Static)
+            assert str(above.render()) == question
+        assert [field.id for field in payload.query(Input)] == [
+            "hitl-answer-0",
+            "hitl-answer-1",
+        ]
+        footer = panel.query_one(".hitl-footer")
+        assert len(footer.query(Input)) == 0
+        assert footer.query_one("#hitl-answer", Button)
+        assert footer.query_one("#hitl-cancel", Button)
         app.screen.query_one("#hitl-answer-0", Input).value = "a.txt"
         app.screen.query_one("#hitl-answer-1", Input).value = "try again"
         app.screen.query_one("#hitl-answer", Button).press()

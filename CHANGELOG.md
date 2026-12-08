@@ -78,6 +78,7 @@
 - Web UI: startup now loads only the open chat's messages and inspection history; other chats load when first opened, so startup no longer slows down as the session history grows (issue 248).
 - Plain needs-input HITL prompts show only the blocked step and its question, without the abandoned plan versions, while the budget-exhausted guidance ask again shows the plan history.
 - HITL transcript entries now show each question with the user's answer beneath it, and a plan review is recorded as `Continue` or `Revise with feedback:` with the feedback on its own line.
+- Terminal UI: in the multi-question HITL prompt, the answer fields now sit under their questions while the Answer/Cancel buttons stay pinned, matching the web form.
 - In the multi-question HITL prompt, the answer fields now sit under their questions while the Answer/Cancel buttons stay pinned.
 - The agent now consumes the shared `klea_utils.skills` API for skill discovery and loading, with no change in behaviour.
 - `mcp_pkg` (the `neuroml_mcp` / `nml-mcp` NeuroML MCP server) moved to its own repository (https://github.com/NeuroML/neuroml_mcp) and is no longer part of this monorepo.

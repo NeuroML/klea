@@ -85,7 +85,7 @@ class HitlDecisionPanel(Vertical):
     app removes it and resumes the run.  It is a sibling of the transcript (not
     a modal), so the chat stays scrollable while the ask is open.  It is
     bounded (``max-height``); only the prompt text scrolls, inside the inner
-    ``.hitl-text`` region, while the answer controls stay pinned in the
+    ``.hitl-text`` region, while the action buttons stay pinned in the
     ``.hitl-footer`` row so a long plan/digest cannot hide them.
     """
 
@@ -212,8 +212,9 @@ class HitlPanel(HitlDecisionPanel):
     def compose(self) -> ComposeResult:
         """Compose the review or input form.
 
-        Only the prompt text lives in the scrolling ``.hitl-text`` region; the
-        answer fields and the action buttons are composed into the pinned
+        Only the prompt text lives in the scrolling ``.hitl-text`` region,
+        together with an input ask's answer fields, which sit under their own
+        questions; only the action buttons are composed into the pinned
         ``.hitl-footer`` row so a long plan/digest cannot push them off screen.
         """
         kind = self.ask.get("kind", "input")
@@ -308,7 +309,11 @@ class HitlPanel(HitlDecisionPanel):
             )
 
     def _compose_input_text(self) -> ComposeResult:
-        """Compose the input ask's prompt text (sections and questions)."""
+        """Compose the input ask's prompt text (sections and questions).
+
+        Each answer field is emitted directly under its own question, so it
+        stays inside the scrolling payload and moves with that question.
+        """
         yield from self._compose_sections()
         questions = self.ask.get("questions")
         if not isinstance(questions, list) or not questions:
@@ -321,11 +326,12 @@ class HitlPanel(HitlDecisionPanel):
             if index:
                 yield Rule(classes="hitl-question-divider")
             yield SelectableStatic(str(question.get("question", "")))
+            # The answer field sits inside the scrolling payload directly under
+            # its question; only the action buttons stay pinned in the footer.
+            yield Input(id=f"hitl-answer-{index}")
 
     def _compose_input_controls(self) -> ComposeResult:
-        """Compose the input ask's answer fields and action buttons."""
-        for index in range(len(self._questions)):
-            yield Input(id=f"hitl-answer-{index}")
+        """Compose the input ask's action buttons (the fields live with their questions)."""
         with Horizontal(classes="actions"):
             yield action_button(
                 "Answer", id="hitl-answer", variant="primary", compact=True
