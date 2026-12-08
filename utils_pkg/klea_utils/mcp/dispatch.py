@@ -334,7 +334,7 @@ def _record_call_ids(client: Any) -> None:
 
     async def recording_send_request(request: Any, *args: Any, **kwargs: Any) -> Any:
         ids = _sent_call_ids.get()
-        if ids is not None and isinstance(request.root, CallToolRequest):
+        if ids is not None and request.method == "tools/call":
             # send_request takes this id before its first await, so no
             # other call can take it in between.
             ids.append(session._request_id)

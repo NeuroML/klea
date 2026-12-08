@@ -41,7 +41,7 @@ phase verification command both pass.
 | 8 | lifespan module | `utils_pkg/klea_utils/mcp/lifespan.py:16,39-53` (lifespan generator, context exposure) | [ ] |
 | 9 | client construction | `utils_pkg/klea_utils/graph/base.py:27-28` (client imports) | [ ] |
 | 10 | client call sites | `utils_pkg/klea_utils/graph/base.py:619,974-1027,1049-1074` (call / result handling) | [ ] |
-| 11 | request-id capture | `utils_pkg/klea_utils/mcp/dispatch.py:322-326` (request id capture) | [ ] |
+| 11 | request-id capture | `utils_pkg/klea_utils/mcp/dispatch.py:322-326` (request id capture) | [ ] commit 4440073e: `mode="auto"` decides the protocol era (no kwarg passed to the client); on mcp 2 a tool request is `request.method == "tools/call"`, not a `CallToolRequest` instance; request-id capture is still unverified (`_request_id` missing on `VersionAwareClientSession`). |
 | 12 | timeout handling | `utils_pkg/klea_utils/mcp/dispatch.py:103-107` (timeout / deadline read) | [ ] |
 
 ## 3. Risks
@@ -95,7 +95,7 @@ command passes on a clean checkout.
 | P2 | annotations and middleware | `uv run pytest tests -k "registry or annotations or middleware"` |
 | P3 | lifespan and wrapper meta access | `uv run pytest tests -k "lifespan or bundled_tools"` |
 | P4 | graph client construction and call sites | `uv run pytest tests -k "graph or client"` |
-| P5 | request-id capture and timeout handling | `uv run pytest tests -k "dispatch or request_id or timeout"` |
+| P5 | request-id capture and timeout handling | `uv run pytest tests -k "dispatch or request_id or timeout"` commit 4440073e: `mode="auto"` decides the protocol era (no kwarg passed to the client); on mcp 2 a tool request is `request.method == "tools/call"`, not a `CallToolRequest` instance; request-id capture is still unverified (`_request_id` missing on `VersionAwareClientSession`). |
 | P6 | import cleanup and full suite | `uv run pytest` |
 
 ## 5. Progress
@@ -110,7 +110,7 @@ short SHA of the phase commit.
 | P2 | done | `4d7da6de` |
 | P3 | pending | - |
 | P4 | pending | - |
-| P5 | pending | - |
+| P5 | partial: the `.root` probe is replaced by `request.method == "tools/call"`, but request-id capture still fails with "AttributeError: VersionAwareClientSession object has no attribute _request_id"` and needs the middleware/`_request_id` replacement | commit 4440073e |
 | P6 | pending | - |
 
 ## 6. camelCase-read inventory
