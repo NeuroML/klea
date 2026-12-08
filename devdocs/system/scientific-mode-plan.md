@@ -133,8 +133,9 @@ tests.
 ### Phase 2 - `Retrieving evidence` node and retriever wiring
 
 **Status.** Done.  The delivery spans `agent_pkg/klea_agent/config.py` (a new
-unblocked deferred `source_available` / `retriever_config`
-wiring, delivered as the domains section plus `PerDomainConfig`), the
+`domains` section plus `PerDomainConfig`, which replaces the deferred retriever
+wiring with a `RetrieverConfig` built from it, so `source_available` reflects
+the configured stores rather than staying `False`, per ADR-0066), the
 embedding role in `_setup_models`, the `_configure_resources` retriever
 wiring with a real `source_available`,
 `agent_pkg/klea_agent/nodes/retrieving_evidence.py` with its prompt pair,
