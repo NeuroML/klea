@@ -344,9 +344,10 @@ def _merge_tiers(
     order, highest authority first** (``doi-service`` > ``pdf-info`` >
     ``docling``/``layout-regex`` > ``regex``).  Each tier only fills
     fields not already set (gap-fill), so the most authoritative tier
-    that has a value for a field wins.  Also applies the filename-stem
-    title fallback and computes the ``_metadata_complete`` /
-    ``_sources`` internal keys.
+    that has a value for a field wins, and records the winning tier's
+    coarse label per field in the ``_field_sources`` provenance map.  Also
+    applies the filename-stem title fallback and computes the
+    ``_metadata_complete`` / ``_sources`` internal keys.
 
     :param tiers: Ordered ``(label, fields)`` tier list, precedence order
     :param record: Resolved DOI record, or ``None``
@@ -355,14 +356,19 @@ def _merge_tiers(
     :param file_path: Source file path (for the stem title fallback)
     :returns: Flat metadata dict with the internal keys
     """
+    from .provenance import FIELD_SOURCE_KEY
+
     metadata: dict = {}
     sources: list[str] = []
+    field_sources: dict[str, str] = {}
 
     for label, fields in tiers:
-        _gap_fill(metadata, fields, label, sources)
+        _gap_fill(metadata, fields, label, sources, field_sources)
 
     if "title" not in metadata:
         metadata["title"] = Path(file_path).stem
+        # Last resort: the filename stem has no bibliographic source.
+        field_sources["title"] = "unknown"
 
     if record is not None:
         complete = bool(record.title and record.authors and record.year)
@@ -372,8 +378,10 @@ def _merge_tiers(
             and pdf_fields.get("authors")
             and pdf_fields.get("keywords")
         )
+    _label_derived_metadata_fields(metadata, field_sources)
     metadata["_metadata_complete"] = complete
     metadata["_sources"] = sources
+    metadata[FIELD_SOURCE_KEY] = field_sources
 
     if not complete:
         logger.warning(
@@ -394,17 +402,37 @@ def _merge_tiers(
     return metadata
 
 
-def _gap_fill(metadata: dict, source: dict, label: str, sources: list[str]) -> None:
+def _gap_fill(
+    metadata: dict,
+    source: dict,
+    label: str,
+    sources: list[str],
+    field_sources: dict[str, str],
+) -> None:
     """Fill unset *metadata* fields from *source*, recording *label*.
 
     Fields already present in *metadata* are never overwritten, which is
-    what gives the cascade its most-authoritative-first precedence.
+    what gives the cascade its most-authoritative-first precedence.  The
+    tier that wins a field is also recorded in *field_sources*, mapping the
+    field to its coarse label (see
+    :func:`~klea_utils.biblio.provenance.label_for_tier`), so a field is
+    labelled exactly once, by the most authoritative tier that set it.
+
+    :param metadata: Merged metadata dict (mutated in place)
+    :param source: The tier's field dict
+    :param label: Tier label, e.g. ``"doi-service"``
+    :param sources: Ordered contributing tier labels (mutated in place)
+    :param field_sources: ``{field: coarse label}`` provenance map (mutated)
     """
+    from .provenance import label_for_tier
+
     added = False
     for key, value in source.items():
         if key in metadata or not value:
             continue
         metadata[key] = value
+        if not key.startswith("_"):
+            field_sources[key] = label_for_tier(label)
         added = True
     if added and label not in sources:
         sources.append(label)
@@ -413,3 +441,39 @@ def _gap_fill(metadata: dict, source: dict, label: str, sources: list[str]) -> N
 def _split_terms(value: str) -> list[str]:
     """Split a comma/semicolon-separated term list."""
     return [term.strip() for term in re.split(r"[,;]", value) if term.strip()]
+
+
+def _label_derived_metadata_fields(
+    metadata: dict, field_sources: dict[str, str]
+) -> None:
+    """Record the source labels of derived metadata keys in *field_sources*.
+
+    ``url_doi`` is derived from ``doi`` and the ``url_<n>`` keys are derived
+    by splitting the ``urls`` list (see
+    :func:`~klea_utils.stores.ingestion._ensure_doi_url` and
+    :func:`~klea_utils.stores.ingestion._split_url_list`), so they inherit
+    the label of the field they were built from instead of appearing
+    unlabelled.  Internal keys (those starting with ``_``, e.g.
+    ``_metadata_complete``/``_sources``) are dropped: they carry no
+    bibliographic meaning for the answer LLM.
+
+    :param metadata: Merged metadata dict (used for the ``urls`` list)
+    :param field_sources: ``{field: coarse label}`` map (mutated in place)
+    """
+    for field in list(field_sources):
+        if field.startswith("_"):
+            field_sources.pop(field)
+
+    doi_label = field_sources.get("doi")
+    if doi_label is not None and field_sources.get("url_doi") in (None, "unknown"):
+        field_sources["url_doi"] = doi_label
+
+    urls_label = field_sources.get("urls")
+    urls = metadata.get("urls")
+    if urls_label is None or not isinstance(urls, list):
+        return
+
+    for index in range(1, len(urls) + 1):
+        field = f"url_{index}"
+        if field_sources.get(field) in (None, "unknown"):
+            field_sources[field] = urls_label
