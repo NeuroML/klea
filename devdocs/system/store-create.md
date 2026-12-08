@@ -276,7 +276,9 @@ on structural decisions.
   (missing `DEFAULT`, suspicious titles/DOIs, year/filename
   mismatches, `venue` staleness, excess `url*` keys, heading-keyed
   vs filename-keyed map detection) and exits non-zero for fatal
-  conditions.  Both are source-document-aware.
+  conditions.  Both are source-document-aware.  Provenance notes
+  (missing, empty or unknown `_provenance`) are printed in a separate
+  advisories section and never affect the exit status.
 
 * **Char-budgeted reference material (was 0027).** `max_refs_size`
   (default 20000 chars in `GeneralConfig`) caps the *serialized* reference
@@ -302,4 +304,7 @@ on structural decisions.
 * `utils_pkg/klea_utils/stores/chunk_worker.py` — workers
 * `utils_pkg/klea_utils/biblio/doi.py` — `DoiResolver`
 * `utils_pkg/klea_utils/ui/stores_create.py` — `chunk`/`store`/`build`
-* ADR: `../adr/chunk-workers.md`
+* `utils_pkg/klea_utils/biblio/extract.py` -- extraction cascade (tier merge)
+* `utils_pkg/klea_utils/biblio/provenance.py` -- the `_provenance` block
+* `utils_pkg/klea_utils/stores/map_lint.py` -- map-lint, incl. provenance advisories
+* ADR: `../adr/chunk-workers.md`, `../adr/0065-metadata-map-provenance-and-bibtex-merge.md`
