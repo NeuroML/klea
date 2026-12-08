@@ -36,10 +36,11 @@ phase itself is done when those artefacts exist and their tests pass.
 - `VerifyingClaims` in `agent_pkg/klea_agent/nodes/verifying_claims.py`: an
   LLM-backed node whose `_update_state` is the only code that writes the
   key, validating every record with the module-level `claim_record_error`
-  helper and failing closed to an explicit `unverified` record.  The node
-  is **not** wired into the graph, ships **no** prompt file, and overrides
-  `_get_prompt_variables` to return `{}` only so it stays constructible
-  (module docstring lines 148-149 and the override at lines 179-186).
+  helper and failing closed to an explicit `unverified` record.  It is now
+  wired into the graph and ships the prompt pair
+  `prompts/VerifyingClaims_{system,user}.md`, with a real
+  `_get_prompt_variables` supplying its four placeholders (Phase 3;
+  ADR-0065).
 
 ## The verifier's prompt is a deliverable, not an afterthought
 
@@ -204,6 +205,30 @@ lines 187-195).
 `_get_prompt_variables` implementation in
 `agent_pkg/klea_agent/nodes/verifying_claims.py`, the node and router
 registration in `agent_pkg/klea_agent/klea_agent.py`, and tests.
+
+**Status.** Done (2026-12-08).  Both prompt files ship under
+`agent_pkg/klea_agent/nodes/prompts/`, and `_get_prompt_variables` supplies
+its four placeholders (`step_block`, `evidence_block`, `step_output_block`,
+`domain_line`), with the two optional blocks composed through
+`_optional_section` so an absent block renders empty.  `Retrieving evidence`
+and `Verifying claims` are each registered once in
+`agent_pkg/klea_agent/klea_agent.py`, reached only through the scientific-mode
+gates on the planner, review and evaluation edges (`Planning` -> `Retrieving
+evidence` -> execution entry -> `Verifying claims` -> `Evaluating`), while
+general mode keeps the pre-ADR-0065 transitions.  `tests/test_scientific_graph_wiring.py`
+covers the one-per-node registration, the mode-keyed traversal and the
+untouched general path; the general-path and verifier prompt-rendering
+assertions are updated in place (`tests/test_general_path_graph.py`,
+`tests/test_verifying_claims.py`).  Verification: the targeted suite passes
+62/62, the general-path suite 12/12, and the touched files are clean under
+`ruff check`, `ruff format --check` and `ty check` (the remaining 43 `ty`
+diagnostics all sit in pre-existing, untouched files).
+
+**Follow-up.** The verifier resolves the first `pending` plan step from the
+plan frontier, so a homogeneous batch that dispatches several steps in one
+round is verified only for that single step.  Batching the verifier over the
+whole round (a per-step claim map, mirroring the deferred `Reasoning`
+batching under ADR-0041) is recorded here as a named follow-up.
 
 ### Phase 4 - Deterministic cannot-ground ask and assurance
 
