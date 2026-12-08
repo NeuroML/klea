@@ -682,8 +682,8 @@ class BaseLangGraph(ABC):
                 # configured ``general.tool_access`` override takes precedence.
                 annotations = getattr(t, "annotations", None)
                 read_only, destructive = resolve_capability(
-                    getattr(annotations, "readOnlyHint", None),
-                    getattr(annotations, "destructiveHint", None),
+                    getattr(annotations, "read_only_hint", None),
+                    getattr(annotations, "destructive_hint", None),
                     access_overrides.get(t.name),
                 )
                 domain_tools_info[t.name] = ToolInfo(

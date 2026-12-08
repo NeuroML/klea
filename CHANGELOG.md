@@ -8,6 +8,11 @@
 
 - The graph state's cumulative `usage_metrics` token totals are replaced by `token_usage_ledger`, which reports the thread total (`total()`) and a per-model breakdown (`total_by_model()`); the context endpoint still returns the flat `usage` total, and a thread checkpointed before the change reports no token totals.
 
+### Dependencies
+
+- `klea_utils` now requires `fastmcp>=4`, resolving the MCP SDK v2 stack (`mcp` 2.3.0); `ToolAnnotations` are built and read with the snake_case `read_only_hint` / `destructive_hint` / `idempotent_hint` / `open_world_hint` fields, and the camelCase spellings keep working only through the MCP SDK v2 deprecation shim.
+- The same bump resolves `langchain-mcp-adapters` to 0.3.1, down from 0.3.2, the release that tracks MCP SDK v2; no call-site change was needed for it.
+
 ### Added
 
 - Skills: discover SKILL.md skills from the project, user and system directories, list/load/unload them with /skills, and let the agent activate them with the activate_skill tool.

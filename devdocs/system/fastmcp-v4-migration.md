@@ -1,6 +1,6 @@
 # FastMCP v4 migration (tracked plan)
 
-Status: tracked plan, not yet executed.
+Status: in progress; P0 (dependency pin) and P2 (tool annotations) landed in 4d7da6de, remaining phases tracked below.
 Owner surface: `utils_pkg` MCP server, registry, lifespan, dispatch and the
 Graph client.
 All line references below are the pre-migration baseline (commit before
@@ -31,10 +31,10 @@ phase verification command both pass.
 
 | # | guide item | file:symbol | done |
 | --- | --- | --- | --- |
-| 1 | dependency pin | `utils_pkg/setup.cfg:34` (fastmcp pin in `install_requires`) | [ ] |
+| 1 | dependency pin | `utils_pkg/setup.cfg:34` (fastmcp pin in `install_requires`) | [x] |
 | 2 | server constructor | `utils_pkg/klea_utils/mcp/server/bundled.py:35-39` (`FastMCP(...)` construction) | [ ] |
 | 3 | CLI run / transport argument | `utils_pkg/klea_utils/mcp/server/bundled.py:77-80` (`mcp.run(transport=...)` entrypoint) | [ ] |
-| 4 | tool annotations | `utils_pkg/klea_utils/mcp/registry.py:182-192` (`ToolAnnotations` build in the registration path) | [ ] |
+| 4 | tool annotations | `utils_pkg/klea_utils/mcp/registry.py:182-192` (`ToolAnnotations` build in the registration path) | [x] |
 | 5 | middleware | `utils_pkg/klea_utils/mcp/registry.py:67-85` (middleware registration / construction) | [ ] |
 | 6 | wrapper lifespan and meta access | `utils_pkg/klea_utils/mcp/server/bundled_tools.py:81,161,203,899` (server meta / context attribute access) | [ ] |
 | 7 | wrapper lifespan body | `utils_pkg/klea_utils/mcp/server/bundled_tools.py:331-341` (lifespan setup/teardown) | [ ] |
@@ -105,9 +105,9 @@ short SHA of the phase commit.
 
 | phase | status | commit |
 | --- | --- | --- |
-| P0 | pending | - |
+| P0 | done | `4d7da6de` |
 | P1 | pending | - |
-| P2 | pending | - |
+| P2 | done | `4d7da6de` |
 | P3 | pending | - |
 | P4 | pending | - |
 | P5 | pending | - |
@@ -135,6 +135,15 @@ problem.
 Comment/docstring-only mentions, no code change: `mcp/schemas.py:19-24,34`,
 `mcp/access.py:5-6`, `mcp/tool_result.py:3,27-28`,
 `nodes/tools_caller.py:525`, `mcp/tool_impls/run_command.py:412-416`.
+
+P2 record (annotation cleanup landed): `registry.py:184-190` now builds
+`ToolAnnotations` with `read_only_hint` / `destructive_hint` / `idempotent_hint`
+/ `open_world_hint`, and `graph/base.py:685-686` reads `read_only_hint` /
+`destructive_hint`. `mcp/access.py` is skipped: its only camelCase hits are the
+docstring at `:5-6` naming the MCP hints for readers, not an attribute read.
+`registry.py:67-85` (middleware registration) is skipped: the probe showed
+`CallNext`/`Middleware`/`MiddlewareContext` import unchanged and its tests pass.
+
 
 ### 6.2 Tests
 
