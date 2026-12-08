@@ -295,6 +295,12 @@ def map_lint(
     source filenames) -- no LLM is needed.  Useful after editing the
     map by hand, and printed automatically at the end of 'chunk'.
 
+    The advisory provenance findings are printed alongside these: the
+    per-file notes from the report, plus one short coverage summary of how
+    many files carry a ``_provenance`` block and how many fields are
+    ``unknown`` or unlabelled.  They are informational only and never
+    change the exit status.
+
     A source file with no map entry is fatal (the store step raises), so
     the full report is printed first and the command then exits non-zero
     when any such file is found.
@@ -344,6 +350,7 @@ def map_lint(
         }
         report = lint_metadata_map(data, source_files=source_files)
         print(format_metadata_lint_report(report))
+
         if report["missing_keys"]:
             raise typer.Exit(1)
     except typer.Exit:

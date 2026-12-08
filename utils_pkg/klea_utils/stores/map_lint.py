@@ -237,7 +237,10 @@ def lint_metadata_map(
         ``_metadata_complete`` DEFAULTs), ``issues`` (``{file_name:
         [issue, ...]}`` for files with at least one issue),
         ``advisories`` (``{file_name: [note, ...]}`` provenance notes,
-        informational only -- never errors), ``placeholders``
+        informational only -- never errors), ``provenance`` (aggregate
+        coverage of the same advisory data: ``files``, ``with_block``,
+        ``unknown_fields``, ``unlabelled_fields`` and the ``labels``
+        distribution -- also informational only), ``placeholders``
         (``{file_name: int}`` count of empty heading placeholders per
         file), ``missing_keys`` (source files with no map entry -- store
         will fail), and ``unknown_keys`` (map keys that are not source
@@ -247,6 +250,13 @@ def lint_metadata_map(
     advisories: dict[str, list[str]] = {}
     placeholders: dict[str, int] = {}
     complete = 0
+    # Provenance coverage counters.  Advisory only: they summarise what the
+    # per-file advisories already report and never join ``issues``.
+    provenance_blocks = 0
+    provenance_files = 0
+    unknown_fields = 0
+    unlabelled_fields = 0
+    label_counts: dict[str, int] = {}
 
     for file_name, entry in data.items():
         file_issues = lint_file_metadata(file_name, entry)
@@ -261,11 +271,37 @@ def lint_metadata_map(
         if default.get("_metadata_complete"):
             complete += 1
 
+        # Coverage is advisory, so a flat (pre-map) entry -- one with no
+        # DEFAULT block at all -- is skipped rather than counted as a
+        # missing provenance block.  Reading the block never raises.
+        if not _is_flat_metadata_entry(entry):
+            provenance_files += 1
+            field_provenance = get_field_provenance(default)
+            if isinstance(default.get(PROVENANCE_KEY), dict):
+                provenance_blocks += 1
+            for label in field_provenance.values():
+                label_counts[label] = label_counts.get(label, 0) + 1
+            unknown_fields += sum(
+                1 for label in field_provenance.values() if label == "unknown"
+            )
+            unlabelled_fields += sum(
+                1
+                for field in default
+                if not field.startswith("_")
+                and field not in KNOWN_INTERNAL_KEYS
+                and field not in field_provenance
+            )
+
         heading_placeholders = sum(
             1 for key, value in entry.items() if key != "DEFAULT" and value == {}
         )
         if heading_placeholders:
             placeholders[file_name] = heading_placeholders
+
+    logger.debug(f"{provenance_blocks = }")
+    logger.debug(f"{unknown_fields = }")
+    logger.debug(f"{unlabelled_fields = }")
+    logger.debug(f"{label_counts = }")
 
     if source_files is None:
         missing_keys: list[str] = []
@@ -281,6 +317,13 @@ def lint_metadata_map(
         "complete": complete,
         "issues": issues,
         "advisories": advisories,
+        "provenance": {
+            "files": provenance_files,
+            "with_block": provenance_blocks,
+            "unknown_fields": unknown_fields,
+            "unlabelled_fields": unlabelled_fields,
+            "labels": dict(sorted(label_counts.items())),
+        },
         "placeholders": placeholders,
         "missing_keys": missing_keys,
         "unknown_keys": unknown_keys,
@@ -328,6 +371,22 @@ def format_metadata_lint_report(report: dict[str, Any]) -> str:
             lines.append(f"  {file_name}")
             for issue in issues[file_name]:
                 lines.append(f"    - {issue}")
+
+    provenance = report.get("provenance")
+    if provenance:
+        coverage = (
+            f"Provenance coverage: {provenance.get('with_block', 0)} of "
+            f"{provenance.get('files', 0)} files carry a {PROVENANCE_KEY} block, "
+            f"{provenance.get('unknown_fields', 0)} unknown field(s), "
+            f"{provenance.get('unlabelled_fields', 0)} unlabelled field(s)"
+        )
+        labels = provenance.get("labels")
+        if labels:
+            coverage += "; labels: " + ", ".join(
+                f"{label}={count}" for label, count in labels.items()
+            )
+        lines.append("")
+        lines.append(coverage)
 
     if advisories:
         lines.append("")
