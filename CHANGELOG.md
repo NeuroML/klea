@@ -11,6 +11,7 @@
 ### Added
 
 - Metadata maps written by `klea-stores-create chunk` now carry a per-field `_provenance` block (coarse `doi`/`pdfmeta`/`pdftext`/`unknown` labels naming the extraction tier that won each field), advisory only: a map without it still lints and loads unchanged, and legacy chunk caches read as `unknown` without re-conversion.
+- `klea-stores-create map-bib <file.bib> <dir>` merges a BibTeX file into an existing metadata map by citation key, BibTeX `file` basename, DOI or a fuzzy title/author/year match; it writes `DEFAULT` entries only, skips and reports ambiguous matches rather than guessing, keeps and reports a conflicting value unless `--overwrite`, supports `--dry-run`, and labels every imported field `bibtex` in `_provenance`.
 - Skills: discover SKILL.md skills from the project, user and system directories, list/load/unload them with /skills, and let the agent activate them with the activate_skill tool.
 - TUI: pressing Tab in the composer completes a `/command` prefix to the full command name.
 - The plan pane now marks the steps dispatched in the current parallel round, so a fan-out round no longer looks idle.

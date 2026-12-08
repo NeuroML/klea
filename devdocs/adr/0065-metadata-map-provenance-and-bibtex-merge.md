@@ -77,21 +77,33 @@ Older cache entries have no `_field_sources`: they degrade to `unknown` labels
 (or an empty block for a `(docs, {})` payload) and never raise, so no cache
 invalidation or re-conversion is required.
 
-### Phase 2: BibTeX merge (`map-bib`)
+### Phase 2: BibTeX merge (`map-bib`) -- implemented
 
-A future `map-bib` command will merge a BibTeX file into an existing metadata
-map under the constraints recorded here, so the merge and the provenance block
-stay consistent:
+`klea-stores-create map-bib <file.bib> <source_dir>` merges a BibTeX file into
+an existing metadata map under the constraints recorded here, so the merge and
+the provenance block stay consistent:
 
-- Matching ladder: try the citation key first, then the BibTeX `file` field
-  basename, then the DOI; only after those fall back to fuzzy matching on
-  title and authors.
-- Ambiguity is never resolved by guessing: a fuzzy match that is not clearly
-  better than the runner-up is skipped and reported.
-- Writes are `DEFAULT`-only. Heading-keyed entries stay untouched, and a
+- Matching ladder: the citation key first, then the BibTeX `file` field
+  basename, then the normalised DOI; only after those fall back to fuzzy
+  matching, which needs at least two of {title, first-author family name,
+  year} to agree.
+- Ambiguity is never resolved by guessing: a rule that yields more than one
+  candidate, or a fuzzy match that is not clearly better than the runner-up,
+  is skipped and reported.
+- Writes are `DEFAULT`-only. Heading-keyed entries stay untouched. Gap fill is
+  the default: a field is written only when it is absent or empty, and a
   conflicting existing value is reported rather than silently overwritten.
-- Merged fields get an `unknown` label unless the merge can name a source
-  tier, keeping the advisory contract intact.
+  `--overwrite` is the explicit opt-in that lets BibTeX win, still reporting
+  every replaced value; `--dry-run` prints the same report without writing.
+- Merged fields get a `bibtex` label: `bibtex` is added to `SOURCE_LABELS` and
+  to `TIER_TO_LABEL` (so `label_for_tier("bibtex") == "bibtex"`) without
+  bumping `PROVENANCE_VERSION`, since the block shape is unchanged. `_sources`
+  and `_metadata_complete` are not recomputed -- a BibTeX import is advisory
+  and must never silently mark a map complete -- and `_field_sources` is never
+  written to the map.
+- The parser is a small in-repo one (`biblio/bibtex.py`): no BibTeX library is
+  a dependency, and a malformed entry is collected in the report instead of
+  aborting the whole import.
 
 ## Consequences
 

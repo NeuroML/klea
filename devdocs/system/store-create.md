@@ -183,6 +183,7 @@ gap-fill merge in `biblio/extract.py`:
 * `pdftext` -- text/layout extraction, including the chunk-heading title
   fallback (`docling`, `layout-regex`, `regex`, `chunk-heading`)
 * `unknown` -- no attributable source, e.g. the filename-stem title fallback
+* `bibtex` -- a field imported from a BibTeX file by `map-bib`
 
 Derived keys inherit their source (`url_doi` from `doi`, `url_<n>` from
 `urls`), and an unrecognised tier or label collapses to `unknown` instead of
@@ -192,6 +193,46 @@ internal-metadata keys, so the answer LLM never sees it.  Provenance is
 advisory only: `get_field_provenance` never raises, and `map-lint` reports
 missing, empty or unknown provenance as advisories, never as issues, so a map
 written before the block existed lints exactly as before.
+
+### Importing a BibTeX file (`map-bib`)
+
+`klea-stores-create map-bib <file.bib> <source_dir>` merges the entries of a
+BibTeX file into an existing metadata map (Phase 2 of ADR-0065).  The map is
+resolved exactly as `map-lint` resolves it: `--metadata-map`/`-M` when given,
+otherwise `metadata-map.template.json` in the source directory's cache folder.
+
+Each record is placed with the documented matching ladder, tried in order:
+
+1. `citation_key` -- the record's citation key against a map key or that key's
+   stem (casefolded, punctuation-insensitive).
+2. `file` -- a BibTeX `file` attachment basename against a map key.
+3. `doi` -- the normalised DOI (URL/`doi:` wrapper stripped, casefolded)
+   against the entry's `doi`/`url_doi`.
+4. `fuzzy` -- at least two of {normalised title, first-author family name,
+   year} agree.
+
+The first rule that yields a candidate decides the outcome, and an exact rule
+with more than one candidate is `ambiguous`.  Ambiguity is never resolved by
+guessing: an ambiguous or unmatched record is skipped and reported.
+
+Writes are `DEFAULT`-only -- heading-keyed entries are never touched.  The
+default is gap fill: a field is written only when it is absent or empty in
+`DEFAULT`, while a differing existing value is kept and listed as a conflict.
+`--overwrite` flips this to BibTeX-wins for the matched entry, still reporting
+every replaced value.  `--dry-run` computes and prints the same report without
+writing the map, and `--report <path>` also saves the rendered report.
+
+The report has a matched, an ambiguous, an unmatched, a conflicts and a
+malformed section plus a one-line summary; skips are reported, not failures,
+and the command exits non-zero only when it could not place any record it read.
+Every field the merge writes gets the `bibtex` provenance label (see above), so
+a reviewer can tell an imported value from an extracted one; `_sources` and
+`_metadata_complete` are deliberately not recomputed, because a BibTeX import
+is advisory and must not silently mark a map complete.
+
+The parser is a small in-repo, tolerant reader (`biblio/bibtex.py`): no BibTeX
+library is a dependency, and a malformed entry is collected in the report
+rather than aborting the import.
 
 ## Store in detail
 
@@ -303,8 +344,11 @@ on structural decisions.
 * `utils_pkg/klea_utils/stores/ingestion.py` — `StoresBuilder`
 * `utils_pkg/klea_utils/stores/chunk_worker.py` — workers
 * `utils_pkg/klea_utils/biblio/doi.py` — `DoiResolver`
-* `utils_pkg/klea_utils/ui/stores_create.py` — `chunk`/`store`/`build`
+* `utils_pkg/klea_utils/ui/stores_create.py` — `chunk`/`store`/`build`/`map-bib`
 * `utils_pkg/klea_utils/biblio/extract.py` -- extraction cascade (tier merge)
 * `utils_pkg/klea_utils/biblio/provenance.py` -- the `_provenance` block
+* `utils_pkg/klea_utils/biblio/bibtex.py` -- tolerant BibTeX parser
+* `utils_pkg/klea_utils/biblio/bib_match.py` -- BibTeX -> map matching ladder
+* `utils_pkg/klea_utils/biblio/bib_merge.py` -- BibTeX merge, conflicts, report
 * `utils_pkg/klea_utils/stores/map_lint.py` -- map-lint, incl. provenance advisories
 * ADR: `../adr/chunk-workers.md`, `../adr/0065-metadata-map-provenance-and-bibtex-merge.md`
