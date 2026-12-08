@@ -30,7 +30,7 @@ FIELD_SOURCE_KEY = "_field_sources"
 PROVENANCE_VERSION = 1
 
 #: The only labels a field's provenance may carry.
-SOURCE_LABELS = frozenset({"doi", "pdfmeta", "pdftext", "unknown"})
+SOURCE_LABELS = frozenset({"doi", "pdfmeta", "pdftext", "bibtex", "unknown"})
 
 #: Extraction tier label (as recorded in ``_sources``) -> coarse source label.
 TIER_TO_LABEL: dict[str, str] = {
@@ -40,6 +40,7 @@ TIER_TO_LABEL: dict[str, str] = {
     "layout-regex": "pdftext",
     "regex": "pdftext",
     "chunk-heading": "pdftext",
+    "bibtex": "bibtex",
 }
 
 #: A ``url_<n>`` key produced by splitting a ``urls`` list.

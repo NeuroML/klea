@@ -29,7 +29,9 @@ def test_constants():
     assert PROVENANCE_KEY == "_provenance"
     assert FIELD_SOURCE_KEY == "_field_sources"
     assert PROVENANCE_VERSION == 1
-    assert SOURCE_LABELS == frozenset({"doi", "pdfmeta", "pdftext", "unknown"})
+    assert SOURCE_LABELS == frozenset(
+        {"doi", "pdfmeta", "pdftext", "bibtex", "unknown"}
+    )
 
 
 def test_label_for_tier_maps_known_tiers():
@@ -40,6 +42,7 @@ def test_label_for_tier_maps_known_tiers():
     assert label_for_tier("pdf-info") == "pdfmeta"
     for tier in ("docling", "layout-regex", "regex", "chunk-heading"):
         assert label_for_tier(tier) == "pdftext"
+    assert label_for_tier("bibtex") == "bibtex"
 
 
 def test_label_for_tier_unknown_default():
@@ -48,6 +51,19 @@ def test_label_for_tier_unknown_default():
         logger.info(f"label for {tier!r}: {label_for_tier(tier)!r}")
         assert label_for_tier(tier) == "unknown"
     assert "unknown" in SOURCE_LABELS
+    assert "bibtex" in SOURCE_LABELS
+
+
+def test_bibtex_label_round_trips_through_provenance():
+    """A bibtex-labelled field survives block building and reading."""
+    block = build_provenance_block({"title": "bibtex", "year": "bibtex"})
+    logger.info(f"bibtex block: {block}")
+    assert block["version"] == PROVENANCE_VERSION
+    assert block["fields"] == {"title": "bibtex", "year": "bibtex"}
+    metadata = {"title": "A title", PROVENANCE_KEY: block}
+    provenance = get_field_provenance(metadata)
+    assert provenance["title"] == "bibtex"
+    assert provenance["year"] == "bibtex"
 
 
 def test_build_provenance_block_happy_path():
