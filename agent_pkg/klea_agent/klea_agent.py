@@ -660,6 +660,18 @@ class KleaAgent(BaseLangGraph):
             getattr(getattr(state, "mode", None), "resolved", "general") == "scientific"
         )
 
+    def _plan_needs_input(self, state) -> bool:
+        """Return True when the plan is blocked awaiting a user-supplied fact.
+
+        ``Verifying claims`` and ``Retrieving evidence`` raise the
+        deterministic cannot-ground ask by writing ``plan.status =
+        "needs_input"`` (ADR-0065).  The status must survive to the input HITL
+        instead of being read as a finished plan.
+        """
+        plan = getattr(state, "plan", None)
+        status = str(getattr(plan, "status", "") or "")
+        return status == "needs_input"
+
     async def _planner_execution_router(self, state) -> str:
         target = await self._planner_router(state)
         if target in ("tool", "reasoning") and self._scientific_mode(state):
@@ -676,6 +688,8 @@ class KleaAgent(BaseLangGraph):
         target = await self._evaluation_router(state)
         if target in ("tool", "reasoning") and self._scientific_mode(state):
             return self._retrieving_evidence_node.label
+        if target != "needs_input" and self._plan_needs_input(state):
+            return "needs_input"
         return target
 
     def _evidence_router(self, state) -> str:
@@ -1354,6 +1368,7 @@ class KleaAgent(BaseLangGraph):
                 "tool": self._tool_call_binder_node.label,
                 "reasoning": self._reasoning_node.label,
                 "review": self._review_progress_node.label,
+                "needs_input": self._await_input_node.label,
                 "need_replan": self._planner_node.label,
                 "plan_done": self._answer_from_results_node.label,
                 "abort": self._answer_from_results_node.label,

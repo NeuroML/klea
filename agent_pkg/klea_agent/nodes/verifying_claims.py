@@ -31,6 +31,16 @@ from klea_agent.schemas import ClaimVerification, KleaAgentState
 
 logger = logging.getLogger(__name__)
 
+#: The question the deterministic cannot-ground ask puts to the user once a
+#: step's evidence lookup has spent its re-retrieval cap and its claims stay
+#: ``unverified``.  The ask is raised in code, not by the model (ADR-0065), and
+#: offers the existing three options: supply a source, switch to general
+#: explicitly, or cancel.
+CANNOT_GROUND_QUESTION = (
+    "No supporting source was found for this step after 2 re-retrievals. "
+    "Supply a source, switch to general explicitly, or cancel the run."
+)
+
 
 class ClaimVerificationSchema(BaseModel):
     """The verifying-claims node's structured output.
@@ -141,8 +151,10 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
     validity (the source actually supports the claim).
 
     It is judge-only and additive: :meth:`_update_state` returns a partial
-    update with a single key and leaves every other channel untouched.  A
-    record that breaks the per-origin rules is stored as an explicit
+    update and leaves every other channel untouched, writing only
+    ``claim_verification`` plus -- when the bounded re-retrieval cap is spent
+    without a verified claim -- the deterministic cannot-ground ``plan``
+    update.  A record that breaks the per-origin rules is stored as an explicit
     ``unverified`` record with the reason, so a step always ends with a record
     present rather than a silent success.
 
@@ -265,21 +277,92 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         )
         return ClaimVerificationSchema()
 
+    def _cannot_ground_ask(
+        self,
+        state: KleaAgentState,
+        per_step: dict[int, list[ClaimVerification]],
+    ) -> dict[str, Any]:
+        """Return the deterministic cannot-ground ask, or an empty update.
+
+        ADR-0065 raises the ask in code, not by the model: once a step's
+        evidence lookup has spent the ``MAX_RETRIEVALS`` re-retrieval cap and
+        its claims are still ``unverified``, the step is blocked with its
+        question (``StepSchema.needs_input``) and ``plan.status`` becomes
+        ``needs_input``, which the evaluation router sends to ``Awaiting
+        input``.
+
+        The ask fires once: the blocked step is no longer ``pending``, and both
+        this node and ``Retrieving evidence`` resolve only the first ``pending``
+        step, so a later invocation cannot select it again.  A soft
+        ``unverified`` claim -- one whose step has not spent the cap, or which
+        never went through ``Retrieving evidence`` -- produces no plan update
+        and proceeds to ``Evaluating``.
+
+        :param state: The graph state holding the evidence and attempt counts.
+        :param per_step: The records stored for this invocation, by step.
+        :returns: ``{"plan": PlanSchema}`` carrying the blocked step and the
+            ``needs_input`` status, or ``{}`` when no ask is due.
+        """
+        from klea_agent.nodes.retrieving_evidence import MAX_RETRIEVALS
+
+        evidence = state.evidence or {}
+        attempts = state.evidence_attempts or {}
+        step_list = list(state.plan.step_list)
+        blocked: list[int] = []
+        for step_number in sorted(per_step):
+            records = per_step[step_number]
+            if not any(record.verdict == "unverified" for record in records):
+                continue
+            if step_number not in evidence:
+                continue
+            if int(attempts.get(step_number, 0) or 0) < MAX_RETRIEVALS:
+                continue
+            for index, step in enumerate(step_list):
+                if int(getattr(step, "step_number", 0) or 0) != step_number:
+                    continue
+                if step.status != "pending":
+                    continue
+                step_list[index] = step.model_copy(
+                    update={
+                        "status": "failed",
+                        "needs_input": [CANNOT_GROUND_QUESTION],
+                    }
+                )
+                blocked.append(step_number)
+                break
+        if not blocked:
+            return {}
+        self.logger.warning(
+            "VerifyingClaims._cannot_ground_ask: blocking step(s) %s after the "
+            "re-retrieval cap",
+            blocked,
+        )
+        plan = state.plan.model_copy(
+            update={"step_list": step_list, "status": "needs_input"}
+        )
+        return {"plan": plan}
+
     @override
     def _update_state(
         self, result: ClaimVerificationSchema, state: KleaAgentState, ctx: Any
     ) -> dict[str, Any]:
         """Store the checked claim records as the sole writer of the key.
 
-        Writes only ``claim_verification``: the state's existing records are
+        Writes ``claim_verification``: the state's existing records are
         copied, and only the step keys present in ``result.claims`` are
-        replaced, so an earlier step's records survive.  No other channel is
+        replaced, so an earlier step's records survive.  The deterministic
+        cannot-ground ask adds a ``plan`` update too; no other channel is
         written (ADR-0065).
 
         Each record passes :func:`claim_record_error` first.  An inadmissible
         record is replaced by an explicit ``unverified`` record carrying the
         rule it broke, so the step still ends with a record present and never
         with a silent success.
+
+        When a step's claims stay ``unverified`` after its evidence lookup
+        spent the ``MAX_RETRIEVALS`` cap, :meth:`_cannot_ground_ask` raises the
+        ask in code: the blocked step gains its question and the plan becomes
+        ``needs_input`` (ADR-0065).
         """
         self.logger.debug(
             "VerifyingClaims._update_state: entry claims=%d steps=%s",
@@ -313,4 +396,9 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
             sorted(per_step),
             len(records),
         )
-        return {"claim_verification": records}
+        update: dict[str, Any] = {"claim_verification": records}
+        update.update(self._cannot_ground_ask(state, per_step))
+        self.logger.debug(
+            "VerifyingClaims._update_state: ask_raised=%s", "plan" in update
+        )
+        return update

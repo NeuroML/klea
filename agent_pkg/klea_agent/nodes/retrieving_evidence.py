@@ -9,10 +9,12 @@ lookup is confined to, and the query.  It then performs one deterministic,
 RRF-fused lookup and records the outcome as per-step evidence.
 
 The node is not registered in the graph yet; that wiring is Phase 3, so this
-module adds no node or edge registration.  It writes only the per-step
-evidence, the chosen domain, the query and the attempt/failure marker.  It
-never decides or records a per-claim verification outcome: the sole writer of
-those outcomes is the planned ``Verifying claims`` node (ADR-0065).
+module adds no node or edge registration.  It writes the per-step evidence,
+the chosen domain, the query and the attempt/failure marker, and -- once the
+re-retrieval cap is spent without a candidate -- the deterministic
+cannot-ground ``needs_input`` ask (ADR-0065).  It never decides or records a
+per-claim verification outcome: the sole writer of those outcomes is the
+``Verifying claims`` node (ADR-0065).
 
 See ``devdocs/adr/0065-scientific-evidence-and-claim-verification.md`` and
 ``devdocs/system/scientific-mode-plan.md``.
@@ -270,6 +272,53 @@ def _append_evidence(
     return current
 
 
+def _blocked_plan_update(state: Any, step_number: int) -> dict[str, Any]:
+    """Return the plan update that raises the cannot-ground ask.
+
+    ADR-0065 raises the ask in code, not by the model: once a step's evidence
+    lookup has spent the :data:`MAX_RETRIEVALS` cap without a candidate, the
+    step is blocked with its question (``StepSchema.needs_input``) and the plan
+    becomes ``needs_input``, so the run pauses at the input HITL.
+
+    The ask fires once: the blocked step is no longer ``pending``, and the node
+    only ever resolves the first ``pending`` step, so a later invocation cannot
+    select it again.
+
+    :param state: The graph state.
+    :param step_number: The step the failed lookup belongs to.
+    :returns: ``{"plan": <plan>}`` carrying the blocked step and the
+        ``needs_input`` status, or ``{}`` when no ask is due (no plan, an
+        unknown step, or a step that is no longer ``pending``).
+    """
+    # Imported here: ``VerifyingClaims`` imports this module's
+    # ``MAX_RETRIEVALS``, so a module-level import would be circular.
+    from klea_agent.nodes.verifying_claims import CANNOT_GROUND_QUESTION
+
+    plan = _field(state, "plan", None)
+    if plan is None:
+        return {}
+    steps = list(_field(plan, "step_list", []) or [])
+    for index, step in enumerate(steps):
+        if _field(step, "step_number") != step_number:
+            continue
+        status = str(_field(step, "status", "") or "").strip().lower()
+        if status != "pending":
+            return {}
+        blocked = {"status": "failed", "needs_input": [CANNOT_GROUND_QUESTION]}
+        if isinstance(step, dict):
+            steps[index] = {**step, **blocked}
+        else:
+            steps[index] = step.model_copy(update=blocked)
+        break
+    else:
+        return {}
+    if isinstance(plan, dict):
+        new_plan: Any = {**plan, "step_list": steps, "status": "needs_input"}
+    else:
+        new_plan = plan.model_copy(update={"step_list": steps, "status": "needs_input"})
+    return {"plan": new_plan}
+
+
 class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
     """Decide and retrieve one step's supporting evidence.
 
@@ -281,9 +330,10 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
     backend with :func:`klea_utils.stores.utils.rrf_merge` when both are
     configured.
 
-    The node is not registered in the graph yet (Phase 3).  It writes only the
+    The node is not registered in the graph yet (Phase 3).  It writes the
     per-step evidence, the chosen domain, the query and the attempt/failure
-    marker, and never a per-claim verification outcome.
+    marker, plus the deterministic cannot-ground ``needs_input`` ask once the
+    re-retrieval cap is spent, and never a per-claim verification outcome.
     """
 
     prompt_prefix = "RetrievingEvidence"
@@ -401,7 +451,8 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
 
         :param state: The graph state.
         :param decision: The parsed evidence decision.
-        :returns: The state update writing only evidence, domain and attempts.
+        :returns: The state update writing evidence, domain and attempts, plus
+            the cannot-ground plan ask when the cap is spent.
         """
         step_number = _resolve_step_number(state)
         required = bool(_field(decision, "evidence_required", False))
@@ -476,15 +527,20 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
     ) -> dict[str, Any]:
         """Record an evidence failure with the re-retrieval count advanced.
 
+        Once the re-retrieval cap is spent the deterministic cannot-ground ask
+        is raised in code (ADR-0065): the blocked step carries its question and
+        the plan becomes ``needs_input``, so the run pauses for the user.
+
         :param state: The graph state.
         :param step_number: The routed step number.
         :param attempts_used: The advanced attempt count for the step.
         :param query: The lookup query.
         :param domain: The chosen catalogue domain.
-        :returns: The state update.
+        :returns: The state update (evidence, domain, attempts, and the plan
+            ask at the cap).
         """
         record = StepEvidence(query=query, domain=domain, failed=True)
-        return {
+        update: dict[str, Any] = {
             "evidence": _append_evidence(state, step_number, record),
             "evidence_domain": {
                 **dict(_field(state, "evidence_domain", {}) or {}),
@@ -495,6 +551,13 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 step_number: attempts_used,
             },
         }
+        if attempts_used >= MAX_RETRIEVALS:
+            # The cap is spent: raise the deterministic cannot-ground ask in
+            # code (ADR-0065), blocking the step and setting the plan to
+            # ``needs_input`` for the input HITL.  Below the cap the counted
+            # failure stands alone and the next routing pass may retry.
+            update.update(_blocked_plan_update(state, step_number))
+        return update
 
     def _update_state(
         self,
