@@ -616,6 +616,9 @@ class BaseLangGraph(ABC):
             and not client_context.env
         ):
             self.logger.debug(f"{self.mcp_config = }")
+            # fastmcp v4: ``MCPConfig`` is accepted as the positional
+            # ``transport`` and no kwargs are passed, so nothing removed in
+            # v4 can be reached from this construction.
             return Client(self.mcp_config)
 
         servers: dict[str, Any] = dict(self.mcp_config.mcpServers)
@@ -690,7 +693,7 @@ class BaseLangGraph(ABC):
                     title=t.title,
                     description=full_description,
                     short_description=short_description,
-                    input_schema=t.inputSchema,
+                    input_schema=t.input_schema,
                     meta=clean_tool_meta(t.meta),
                     read_only=read_only,
                     destructive=destructive,

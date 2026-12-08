@@ -700,11 +700,11 @@ class ToolsCallerNode(
         for block in result.content or []:
             if isinstance(block, (ImageContent, AudioContent)):
                 return self._display_entry(
-                    tool, title, block.mimeType, block.data, {"binary": True}
+                    tool, title, block.mime_type, block.data, {"binary": True}
                 )
             if isinstance(block, EmbeddedResource):
                 resource = block.resource
-                mime = resource.mimeType
+                mime = resource.mime_type
                 if not mime:
                     continue
                 meta: dict[str, Any] = {"uri": str(resource.uri)}
@@ -712,9 +712,9 @@ class ToolsCallerNode(
                     meta["binary"] = True
                     return self._display_entry(tool, title, mime, resource.blob, meta)
                 return self._display_entry(tool, title, mime, resource.text, meta)
-            if isinstance(block, ResourceLink) and block.mimeType:
+            if isinstance(block, ResourceLink) and block.mime_type:
                 return self._display_entry(
-                    tool, title, block.mimeType, "", {"uri": str(block.uri)}
+                    tool, title, block.mime_type, "", {"uri": str(block.uri)}
                 )
         return None
 

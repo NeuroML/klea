@@ -32,16 +32,16 @@ phase verification command both pass.
 | # | guide item | file:symbol | done |
 | --- | --- | --- | --- |
 | 1 | dependency pin | `utils_pkg/setup.cfg:34` (fastmcp pin in `install_requires`) | [x] |
-| 2 | server constructor | `utils_pkg/klea_utils/mcp/server/bundled.py:35-39` (`FastMCP(...)` construction) | [ ] |
-| 3 | CLI run / transport argument | `utils_pkg/klea_utils/mcp/server/bundled.py:77-80` (`mcp.run(transport=...)` entrypoint) | [ ] |
+| 2 | server constructor | `utils_pkg/klea_utils/mcp/server/bundled.py:35-39` (`FastMCP(...)` construction) | [x] unchanged on v4: step 33 `test_context_wrapper_contract`, `test_bundle_server_registers_expected_tools`, `test_bundle_server_serves_via_inprocess_client` pass |
+| 3 | CLI run / transport argument | `utils_pkg/klea_utils/mcp/server/bundled.py:77-80` (`mcp.run(transport=...)` entrypoint) | [x] unchanged on v4: step 33 `test_cli_help` and `test_module_entry_point_help_smoke` pass and `klea-mcp --help` exits 0 |
 | 4 | tool annotations | `utils_pkg/klea_utils/mcp/registry.py:182-192` (`ToolAnnotations` build in the registration path) | [x] |
-| 5 | middleware | `utils_pkg/klea_utils/mcp/registry.py:67-85` (middleware registration / construction) | [ ] |
-| 6 | wrapper lifespan and meta access | `utils_pkg/klea_utils/mcp/server/bundled_tools.py:81,161,203,899` (server meta / context attribute access) | [ ] |
-| 7 | wrapper lifespan body | `utils_pkg/klea_utils/mcp/server/bundled_tools.py:331-341` (lifespan setup/teardown) | [ ] |
-| 8 | lifespan module | `utils_pkg/klea_utils/mcp/lifespan.py:16,39-53` (lifespan generator, context exposure) | [ ] |
-| 9 | client construction | `utils_pkg/klea_utils/graph/base.py:27-28` (client imports) | [ ] |
-| 10 | client call sites | `utils_pkg/klea_utils/graph/base.py:619,974-1027,1049-1074` (call / result handling) | [ ] |
-| 11 | request-id capture | `utils_pkg/klea_utils/mcp/dispatch.py:322-326` (request id capture) | [ ] commit 4440073e: `mode="auto"` decides the protocol era (no kwarg passed to the client); on mcp 2 a tool request is `request.method == "tools/call"`, not a `CallToolRequest` instance; request-id capture is still unverified (`_request_id` missing on `VersionAwareClientSession`). |
+| 5 | middleware | `utils_pkg/klea_utils/mcp/registry.py:67-85` (middleware registration / construction) | [x] unchanged on v4: `CallNext` / `Middleware` / `MiddlewareContext` import on 4.2.7 and its tests pass (see the P2 record below) |
+| 6 | wrapper lifespan and meta access | `utils_pkg/klea_utils/mcp/server/bundled_tools.py:81,161,203,899` (server meta / context attribute access) | [x] unchanged on v4: `Context.lifespan_context` is present (step 15 probe) and step 33 `test_context_wrapper_contract` passes |
+| 7 | wrapper lifespan body | `utils_pkg/klea_utils/mcp/server/bundled_tools.py:331-341` (lifespan setup/teardown) | [x] unchanged on v4: step 33 `test_bundle_server_serves_via_inprocess_client` passes |
+| 8 | lifespan module | `utils_pkg/klea_utils/mcp/lifespan.py:16,39-53` (lifespan generator, context exposure) | [x] unchanged on v4: step 33 `test_bundle_server_registers_expected_tools` and `test_bundle_server_serves_via_inprocess_client` pass |
+| 9 | client construction | `utils_pkg/klea_utils/graph/base.py:27-28` (client imports) | [x] no source change: `Client` takes the config positionally and no removed kwarg is passed (4.2.7 signature) |
+| 10 | client call sites | `utils_pkg/klea_utils/graph/base.py:619,974-1027,1049-1074` (call / result handling) | [x] tool-meta and content-display reads moved to snake_case (`input_schema`, `mime_type`) |
+| 11 | request-id capture | `utils_pkg/klea_utils/mcp/dispatch.py:326-378` (`_record_call_ids`) | [x] steps 35-38: `VersionAwareClientSession` has no `_request_id` (the class now lives at `fastmcp/client/transports/base.py:70`, and `ClientSession.send_request` never surfaces the minted id), so Klea mints the id itself, `klea-call-<n>`, a non-integer string that cannot collide with the dispatcher's integer counter, and passes it through `CallOptions["request_id"]` on the session's dispatcher, recording the same id for `Client.cancel`. The `send_request` wrapper stays only as a defensive fallback with an absent-id guard for sessionless fakes. Tool requests are still `request.method == "tools/call"` (not `CallToolRequest` instances) and `mode="auto"` still decides the protocol era. Verified by `test_stopping_a_run_cancels_tools_on_the_server`, `test_timeout_cancels_the_tool_on_the_server` and `test_cancel_only_stops_the_cancelled_call` (step 38: 115 passed). |
 | 12 | timeout handling | `utils_pkg/klea_utils/mcp/dispatch.py:103-107` (timeout / deadline read) | [ ] |
 
 ## 3. Risks
@@ -52,7 +52,7 @@ Risks R1-R8 from the approved migration checklist.
 | --- | --- | --- | --- |
 | R1 | `mcp_config` classes renamed or relocated in v4, so config loading silently falls back to defaults | `bundled.py:35-39`, config loader | import the config class explicitly; assert the resolved server name/transport in a smoke test |
 | R2 | `CallToolResult` import path moved, so result parsing raises at import or returns unparsed content | `graph/base.py:27-28,974-1027` | pin the import to the v4 path; add a parse test over a stored payload |
-| R3 | request-id capture relies on session-era state that no longer exists in the sessionless (streamable HTTP) model | `dispatch.py:322-326` | capture the id via a context variable set in middleware; keep a fallback when the id is absent |
+| R3 | request-id capture relies on session-era state that no longer exists in the sessionless (streamable HTTP) model | `dispatch.py:326-378` (`_record_call_ids`) | **confirmed and closed** in steps 35-38: no client-side context variable or session `_request_id` remains, so Klea supplies its own `klea-call-<n>` id through `CallOptions["request_id"]` and keeps the `send_request` fallback with an absent-id guard |
 | R4 | `ToolAnnotations` field spelling changed, so hints are dropped without error | `registry.py:182-192` | construct annotations field by field; assert each hint survives registration |
 | R5 | lifespan context and `request_context` availability changed, so startup state is missing | `lifespan.py:16,39-53`, `bundled_tools.py:331-341`, `:81,161,203,899` | read context through the v4 accessor only; fail loudly at startup instead of `None` |
 | R6 | `run(transport=...)` signature and transport names changed, so the CLI entrypoint refuses to start | `bundled.py:77-80` | pass the literal v4 transport name; cover it with a CLI `--help` / dry-start test |
@@ -70,10 +70,10 @@ from the pre-probe reading.
 | --- | --- | --- |
 | R1 | **rejected** | `from fastmcp.mcp_config import MCPConfig, StdioMCPServer, TransformingStdioMCPServer` imports cleanly; the config classes are neither renamed nor relocated. Guide item 2 needs only the `FastMCP(...)` kwargs checked, not a config re-import. |
 | R2 | **rejected (import path)** | `from fastmcp.client.client import CallToolResult` resolves to `<class 'fastmcp.client.client.CallToolResult'>`. Guide item 9 needs no import change; item 10 stays a call-site/parse check over a stored payload. |
-| R3 | **unverified by probe** | The probe did not touch request-id capture. The sessionless caveat stands unchanged: capture the id in middleware via a context variable with an absent-id fallback (guide item 11). |
+| R3 | **resolved after the probe** | The probe did not touch request-id capture, but the sessionless caveat is closed in steps 35-38, matching the section 3 row: Klea mints the id itself, `klea-call-<n>`, and supplies it through `CallOptions["request_id"]` on the session dispatcher, keeping the `send_request` fallback with an absent-id guard (guide item 11). |
 | R4 | **confirmed, narrowed** | `ToolAnnotations` accepts both spellings, but `model_fields` are `['title', 'read_only_hint', 'destructive_hint', 'idempotent_hint', 'open_world_hint']`, and reading `.readOnlyHint` emits `FastMCPDeprecationWarning: ... MCP SDK v2 renamed this field to read_only_hint`. Construct with the snake_case field names and assert the hints survive registration; camelCase *reads* still work through the deprecation shim. |
 | R5 | **partially rejected** | `Context.lifespan_context` is present (`hasattr=True`, `'lifespan_context' in dir(Context)`), so no new accessor is needed. Guide items 6-8 reduce to proving the startup state is non-`None`, not to finding a v4 replacement accessor. |
-| R6 | **unverified by probe** | The probe did not exercise `mcp.run(transport=...)`. The P1 CLI dry-start / `--help` test remains required to pin the v4 transport literal. |
+| R6 | **verified, not by probe** | The probe did not exercise `mcp.run(transport=...)`, but P1 closed it with no source change: guide item 3 records `test_cli_help`, `test_module_entry_point_help_smoke` and `klea-mcp --help` exit 0 on 4.2.7, so the transport literal needs no edit. |
 | R7 | **rejected** | All touched exports import on 4.2.7: `from fastmcp import FastMCP, Client, Context`; `from fastmcp.tools import Tool, ToolResult`; `from fastmcp.server.lifespan import lifespan`; `from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext`. Caveat: the probe covered `fastmcp.server.lifespan`, not a top-level `fastmcp.lifespan`; use the `fastmcp.server.lifespan` path. |
 | R8 | **confirmed** | The four versions resolve together as pinned above, so guide item 1 lands without a floor conflict; pin all four in one edit. |
 
@@ -81,7 +81,8 @@ Additional probe facts for the unprobed items: `Client.__init__` now carries
 `mode`, `prior_discover`, `input_required_max_rounds`, `cache`, `extensions`
 and `result_claims` alongside `transport`, `timeout` and `auto_initialize`, so
 the P4 client construction must not pass a removed kwarg. Guide items 3
-(`run(transport=...)`), 11 (request id) and 12 (timeout) remain open.
+(`run(transport=...)`, closed by P1) and 11 (request id, closed by steps 35-38)
+are done; item 12 (timeout) remains open.
 
 ## 4. Phased execution
 
@@ -95,7 +96,7 @@ command passes on a clean checkout.
 | P2 | annotations and middleware | `uv run pytest tests -k "registry or annotations or middleware"` |
 | P3 | lifespan and wrapper meta access | `uv run pytest tests -k "lifespan or bundled_tools"` |
 | P4 | graph client construction and call sites | `uv run pytest tests -k "graph or client"` |
-| P5 | request-id capture and timeout handling | `uv run pytest tests -k "dispatch or request_id or timeout"` commit 4440073e: `mode="auto"` decides the protocol era (no kwarg passed to the client); on mcp 2 a tool request is `request.method == "tools/call"`, not a `CallToolRequest` instance; request-id capture is still unverified (`_request_id` missing on `VersionAwareClientSession`). |
+| P5 | request-id capture and timeout handling | `uv run pytest tests -k "dispatch or request_id or timeout"`; request-id capture is now supplied through `CallOptions["request_id"]` on the dispatcher (steps 35-38), verified in step 38 by `tests/test_mcp_dispatch.py tests/test_bundled_config.py tests/test_graph_base.py` (115 passed, incl. the three cancel tests) |
 | P6 | import cleanup and full suite | `uv run pytest` |
 
 ## 5. Progress
@@ -106,11 +107,11 @@ short SHA of the phase commit.
 | phase | status | commit |
 | --- | --- | --- |
 | P0 | done | `4d7da6de` |
-| P1 | pending | - |
+| P1 | done: unchanged on v4, no source change; verified in step 33 by `test_context_wrapper_contract`, `test_bundle_server_registers_expected_tools`, `test_bundle_server_serves_via_inprocess_client`, `test_cli_help` and `test_module_entry_point_help_smoke`, plus `klea-mcp --help` exit 0 | - (no source change) |
 | P2 | done | `4d7da6de` |
-| P3 | pending | - |
-| P4 | pending | - |
-| P5 | partial: the `.root` probe is replaced by `request.method == "tools/call"`, but request-id capture still fails with "AttributeError: VersionAwareClientSession object has no attribute _request_id"` and needs the middleware/`_request_id` replacement | commit 4440073e |
+| P3 | done: unchanged on v4, no source change; verified in step 33 by `test_context_wrapper_contract`, `test_bundle_server_registers_expected_tools` and `test_bundle_server_serves_via_inprocess_client` | - (no source change) |
+| P4 | done: client construction unchanged on v4; tool-meta and content-display reads moved to snake_case (`input_schema`, `mime_type`); verified by `pytest -n 1 -k "mcp or tool or graph"` from `utils_pkg` (597 items, 0 failures) plus ruff clean | this phase commit |
+| P5 | done (request-id capture resolved; timeout handling untouched): `_record_call_ids` now mints `klea-call-<n>` and supplies it through `CallOptions["request_id"]` on the session dispatcher, keeping the `send_request` fallback with an absent-id guard; verified in step 38 by 115 passed, including `test_stopping_a_run_cancels_tools_on_the_server`, `test_timeout_cancels_the_tool_on_the_server` and `test_cancel_only_stops_the_cancelled_call` | commit 4440073e + step 37 edit |
 | P6 | pending | - |
 
 ## 6. camelCase-read inventory
@@ -126,11 +127,11 @@ problem.
 | --- | --- |
 | `utils_pkg/klea_utils/mcp/registry.py:184,186,188,190` | builds `ToolAnnotations(**annotations_kwargs)` from `readOnlyHint` / `destructiveHint` / `idempotentHint` / `openWorldHint` kwargs (guide item 4) |
 | `utils_pkg/klea_utils/graph/base.py:685-686` | `getattr(annotations, "readOnlyHint")`, `getattr(annotations, "destructiveHint")` (guide item 10) |
-| `utils_pkg/klea_utils/graph/base.py:693` | `t.inputSchema` onto `ToolInfo` |
-| `utils_pkg/klea_utils/tools.py:309` | `_format_tool_parameters(t.inputSchema)` |
-| `utils_pkg/klea_utils/nodes/tools_caller.py:703` | `block.mimeType` (ImageContent / AudioContent) |
-| `utils_pkg/klea_utils/nodes/tools_caller.py:707` | `resource.mimeType` (EmbeddedResource) |
-| `utils_pkg/klea_utils/nodes/tools_caller.py:715,717` | `block.mimeType` (ResourceLink) |
+| `utils_pkg/klea_utils/graph/base.py:693` | `t.input_schema` onto `ToolInfo` (P4: snake_case now) |
+| `utils_pkg/klea_utils/tools.py:309` | `_format_tool_parameters(t.input_schema)` (P4: snake_case now) |
+| `utils_pkg/klea_utils/nodes/tools_caller.py:703` | `block.mime_type` (ImageContent / AudioContent) (P4: snake_case now) |
+| `utils_pkg/klea_utils/nodes/tools_caller.py:707` | `resource.mime_type` (EmbeddedResource) (P4: snake_case now) |
+| `utils_pkg/klea_utils/nodes/tools_caller.py:715,717` | `block.mime_type` (ResourceLink) (P4: snake_case now) |
 
 Comment/docstring-only mentions, no code change: `mcp/schemas.py:19-24,34`,
 `mcp/access.py:5-6`, `mcp/tool_result.py:3,27-28`,
@@ -143,6 +144,22 @@ P2 record (annotation cleanup landed): `registry.py:184-190` now builds
 docstring at `:5-6` naming the MCP hints for readers, not an attribute read.
 `registry.py:67-85` (middleware registration) is skipped: the probe showed
 `CallNext`/`Middleware`/`MiddlewareContext` import unchanged and its tests pass.
+
+P4 record (client call-site reads migrated): `graph/base.py:693` now reads
+`input_schema`, `tools.py:309` now reads `input_schema`, and
+`nodes/tools_caller.py:703,707,715,717` now read `mime_type`; `graph/base.py:685-686`
+was already moved in P2. Those reads only worked before the rewrite through
+FastMCP's camelCase compat bridge: the loader is `mcp_camelcase_compat` in
+`fastmcp/settings.py:125-139`, toggled by `FASTMCP_MCP_CAMELCASE_COMPAT`, read
+live per access at `fastmcp/_compat.py:123`, default `True`. With the bridge off
+the filtered suite ran 13 failed / 582 passed / 2 skipped in 22.51s, failing by
+attribute: `Tool.inputSchema` (11), `ImageContent.mimeType` (1) and one test-side
+`ToolAnnotations.readOnlyHint`; the same filtered suite is green after the
+rewrite. Deferred follow-up: the bridge stays on, and the test-side camelCase
+rows of section 6.2 (for example `tests/test_graph_base.py`) are not migrated in
+P4. Side effect: `ty` no longer reports the six missing-attribute errors at
+these sites, while the diagnostics at `graph/base.py:548,556,810` and the rest
+are pre-existing.
 
 
 ### 6.2 Tests
@@ -172,4 +189,4 @@ tests.
 | item 2, R1 | re-import relocated `mcp_config` classes | **narrow**: `fastmcp.mcp_config` is intact; only check the `FastMCP(...)` kwargs |
 | P6 import cleanup, R7 | bulk import rewrite | **narrow**: verified exports import as-is; only rewrite a `fastmcp.lifespan` reference if one exists (the probe covered `fastmcp.server.lifespan`) |
 | item 4, R4 | assume the field spelling changed and hints were dropped | **reverse**: spelling accepted, but reading `.readOnlyHint` is deprecated; prefer `read_only_hint` on new code |
-| item 3, item 11, item 12 | assumed covered by the probe | **still open**: transport literal, request id and timeout handling were not exercised |
+| item 12 | assumed covered by the probe | **still open**: timeout / deadline handling was not exercised (items 3 and 11 are now closed -- transport literal verified unchanged in step 33, request id supplied via `CallOptions["request_id"]` in steps 35-38) |

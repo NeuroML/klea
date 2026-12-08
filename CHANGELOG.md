@@ -85,6 +85,7 @@
 - HITL transcript entries now show each question with the user's answer beneath it, and a plan review is recorded as `Continue` or `Revise with feedback:` with the feedback on its own line.
 - The agent now consumes the shared `klea_utils.skills` API for skill discovery and loading, with no change in behaviour.
 - `mcp_pkg` (the `neuroml_mcp` / `nml-mcp` NeuroML MCP server) moved to its own repository (https://github.com/NeuroML/neuroml_mcp) and is no longer part of this monorepo.
+- MCP tool metadata and message content now use FastMCP v4's snake_case fields, so tool parameter schemas and embedded media keep rendering after the SDK upgrade.
 
 ### Fixed
 
@@ -99,6 +100,7 @@
 - The tool-execution status section no longer renders a dispatching round's raw tool-call records: it shows only the grouped per-tool lines, so no JSON blob appears in the pane.
 - Initial eval runs now take the per-run lock as well, so a plain run can no longer observe or discard a concurrent attempt's staging tree.
 - Eval retention now revalidates each planned purge or archive against the stored run record under that run's lock, so a stale plan entry is skipped instead of deleting a run.
+- Stopping a run or timing out a tool now cancels the exact call on the server, so a neighbouring call is no longer left running or cancelled by mistake.
 
 - TUI status pane: no longer draws two horizontal separators above the plan section.
 - Web UI: opening the same local server via `localhost`, a LAN IP, or a docker bridge IP now shares one `user_id` (and therefore the same chat sessions) instead of minting a new cookie identity per hostname; secondary LAN NICs are found via `ifaddr` (same approach as NiceGUI's welcome URLs) so multi-homed hosts no longer fall back to a cookie for one of their own IPs.
