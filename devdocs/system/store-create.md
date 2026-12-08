@@ -121,7 +121,9 @@ flowchart TD
    file aside as `*.pkl.corrupt` and the file becomes uncached.  A legacy
    entry with no persisted extraction runs the text-only fallback
    (`_extract_metadata_fallback`).  `_build_file_headings_entry` builds
-   `{"DEFAULT": {extracted}, "heading > heading": {}}`.
+   `{"DEFAULT": {extracted}, "heading > heading": {}}`, adding the
+   advisory `_provenance` block to the DEFAULT entry (see "Metadata map
+   shape and provenance" below).
 
 3. **Phase B — conversion workers** — `pending` uncached files are
    handed to `dispatch_conversion_batches` (`chunk_worker.py`).  One fresh
@@ -157,6 +159,39 @@ flowchart TD
 `--worker-mem-limit` and `--worker-batch-size` — a worker stops at
 whichever comes first.  Fully-cached re-runs have empty `pending` and spawn
 zero workers.
+
+## Metadata map shape and provenance
+
+A per-file map entry is `{"DEFAULT": {...}, "heading > heading": {}, ...}`:
+the `DEFAULT` dict holds the extracted bibliographic fields every chunk
+inherits, and one empty placeholder per unique heading chain lists the
+sections for the researcher to fill in.  `store` folds the DEFAULT fields
+into each chunk (`_fold_metadata_map`).
+
+The DEFAULT entry also carries a versioned, advisory `_provenance` block
+(ADR-0065):
+
+```json
+"_provenance": {"version": 1, "fields": {"title": "pdftext", "year": "pdfmeta"}}
+```
+
+Each field maps to the coarse label of the tier that won it during the
+gap-fill merge in `biblio/extract.py`:
+
+* `doi` -- a resolved DOI record (`doi-service`)
+* `pdfmeta` -- the PDF Info dict (`pdf-info`)
+* `pdftext` -- text/layout extraction, including the chunk-heading title
+  fallback (`docling`, `layout-regex`, `regex`, `chunk-heading`)
+* `unknown` -- no attributable source, e.g. the filename-stem title fallback
+
+Derived keys inherit their source (`url_doi` from `doi`, `url_<n>` from
+`urls`), and an unrecognised tier or label collapses to `unknown` instead of
+failing.  The raw `_field_sources` map is internal: it is collapsed into
+`_provenance` and dropped when the entry is built, and it is in the store's
+internal-metadata keys, so the answer LLM never sees it.  Provenance is
+advisory only: `get_field_provenance` never raises, and `map-lint` reports
+missing, empty or unknown provenance as advisories, never as issues, so a map
+written before the block existed lints exactly as before.
 
 ## Store in detail
 
@@ -203,7 +238,10 @@ are the same flags as `chunk`.
   `_prune_cache(current_hashes)` at the end of every `chunk_all` call,
   making ingest resumable and self-healing after OOM-kills or `Ctrl-C`.
   See ADR-0001 for worker isolation; the cache hygiene is the
-  resumable complement.
+  resumable complement.  `extracted` also carries the internal
+  `_field_sources` map, so a cache hit rebuilds an identical `_provenance`
+  block; legacy caches without it read as `unknown` labels (or an empty
+  block) and are never treated as corrupt.
 * **`doi-cache.json`** — `{doi: BiblioRecord}` dict, loaded at resolver
   init.  Writes are atomic (same temp+replace) and batched: at most once
   per 25 new resolutions, plus a flush on `close()`.  Workers each load
