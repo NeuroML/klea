@@ -3,8 +3,8 @@
 Structural test: the general-path graph matches ADR-0035.
 
 Compiles the graph without a full setup (dummy models, no MCP client) and
-asserts the entry routing and work loop, and that no scientific or old
-exploration stages are present on the general path (ADR-0036).
+asserts the entry routing and work loop, and that the general path never
+routes into the scientific-mode stages (ADR-0036, ADR-0065).
 
 File: tests/test_general_path_graph.py
 
@@ -12,6 +12,7 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail dot com>
 """
 
+from types import SimpleNamespace
 from typing import Literal
 
 import pytest
@@ -143,15 +144,52 @@ async def test_general_path_work_loop(monkeypatch):
 @pytest.mark.asyncio
 async def test_general_path_has_no_scientific_or_exploration_stages(monkeypatch):
     """The general path carries no exploration or epistemic stages."""
-    graph = await _compile(monkeypatch)
+    agent = await _build_agent(monkeypatch)
+    assert agent.graph is not None
+    graph = agent.graph.get_graph()
     node_names = {n.name for n in graph.nodes.values()}
     # Old prototype stages removed.
     assert "Exploring" not in node_names
     assert "Routing tools" not in node_names
-    # No mandatory scientific stages (ADR-0036).
-    lowered = {n.lower() for n in node_names}
-    assert not any("retriev" in n for n in lowered)
-    assert not any("verif" in n for n in lowered)
+    # The scientific-mode nodes exist and are registered exactly once
+    # (ADR-0065), but general mode must never route into them (ADR-0036).
+    assert [n for n in node_names if "retriev" in n.lower()] == [
+        agent._retrieving_evidence_node.label
+    ]
+    assert [n for n in node_names if "verif" in n.lower()] == [
+        agent._verifying_claims_node.label
+    ]
+
+    async def _stub_router(state):
+        return "tool"
+
+    async def _stub_triage(state):
+        return "evaluate"
+
+    monkeypatch.setattr(agent, "_planner_router", _stub_router)
+    monkeypatch.setattr(agent, "_review_router", _stub_router)
+    monkeypatch.setattr(agent, "_evaluation_router", _stub_router)
+    monkeypatch.setattr(agent._triage_router_node, "execute", _stub_triage)
+    monkeypatch.setattr(agent, "_step_kind", lambda state: "tool")
+
+    scientific = {
+        agent._retrieving_evidence_node.label,
+        agent._verifying_claims_node.label,
+    }
+    general_states = (
+        SimpleNamespace(),
+        SimpleNamespace(mode=SimpleNamespace(resolved="general")),
+    )
+    for state in general_states:
+        routed = [
+            await agent._planner_execution_router(state),
+            await agent._review_execution_router(state),
+            await agent._evaluation_execution_router(state),
+            await agent._triage_router(state),
+            agent._reasoning_router(state),
+            agent._evidence_router(state),
+        ]
+        assert not scientific & set(routed), routed
 
 
 @pytest.mark.asyncio

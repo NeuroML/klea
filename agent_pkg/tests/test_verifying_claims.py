@@ -9,6 +9,7 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail dot com>
 """
 
 import logging
+from types import SimpleNamespace
 from typing import Any, cast
 
 from klea_agent.nodes.verifying_claims import (
@@ -300,3 +301,95 @@ def test_update_state_fails_closed_on_an_invalid_record():
     assert record.verdict == "unverified"
     assert record.reason == "a store claim must carry a StoreClaimSource locator"
     assert record.claim == "X causes Y"
+
+
+# --- _get_prompt_variables: conditional sections ----------------------
+
+
+def _prompt_state(*, evidence=None, outputs=None, domain=None):
+    """Build a duck-typed state for ``_get_prompt_variables`` (prompt only).
+
+    The hook reads only ``plan.step_list``, ``evidence``, ``step_outputs`` and
+    ``evidence_domain``, so this small stand-in exercises the conditional
+    section rendering without building a full checkpoint state.
+    """
+    step = SimpleNamespace(
+        step_number=1,
+        summary="retrieve the evidence",
+        success_criteria="evidence retrieved",
+        kind="tool",
+        status="pending",
+    )
+    return SimpleNamespace(
+        plan=SimpleNamespace(step_list=[step]),
+        evidence=evidence or {},
+        step_outputs=outputs or {},
+        evidence_domain=domain,
+    )
+
+
+def test_prompt_omits_the_conditional_sections_when_there_is_nothing_to_show():
+    """An absent block renders as the empty string, not a bare heading."""
+    variables = _node()._get_prompt_variables(
+        cast(Any, _prompt_state()), LLMNodeContext()
+    )
+
+    assert variables["evidence_block"] == ""
+    assert variables["step_output_block"] == ""
+    assert variables["domain_line"] == "(none)"
+    assert "## Retrieved evidence" not in variables["evidence_block"]
+    assert "## Step output" not in variables["step_output_block"]
+    assert variables["step_block"] == (
+        "Step 1: retrieve the evidence\n"
+        "Success criteria: evidence retrieved\n"
+        "Kind: tool"
+    )
+
+
+def test_prompt_renders_the_conditional_sections_when_they_are_populated():
+    """A populated block carries its heading, a blank line and the body."""
+    record = SimpleNamespace(
+        domain="neuro",
+        file_name="paper.md",
+        headings=["Results", "Mechanism"],
+        failed=False,
+    )
+    output = SimpleNamespace(render=lambda: "Found that X causes Y.")
+    state = _prompt_state(
+        evidence={1: [record]}, outputs={1: [output]}, domain={1: "neuro"}
+    )
+
+    variables = _node()._get_prompt_variables(cast(Any, state), LLMNodeContext())
+
+    assert variables["evidence_block"] == (
+        "## Retrieved evidence\n\nDomain: neuro\n- paper.md (Results / Mechanism)"
+    )
+    assert variables["step_output_block"] == (
+        "## Step output\n\nFound that X causes Y."
+    )
+    assert variables["domain_line"] == "neuro"
+
+
+def test_prompt_renders_each_conditional_section_independently():
+    """Only the populated block gains a heading; the other stays empty."""
+    output = SimpleNamespace(render=lambda: "Found that X causes Y.")
+    state = _prompt_state(outputs={1: [output]})
+
+    variables = _node()._get_prompt_variables(cast(Any, state), LLMNodeContext())
+
+    assert variables["evidence_block"] == ""
+    assert variables["step_output_block"] == (
+        "## Step output\n\nFound that X causes Y."
+    )
+
+
+def test_prompt_notes_a_failed_lookup_in_the_evidence_block():
+    """A failed retrieval is stated in the body rather than dropped."""
+    record = SimpleNamespace(domain="", file_name="", headings=[], failed=True)
+    state = _prompt_state(evidence={1: [record]}, domain="neuro")
+
+    variables = _node()._get_prompt_variables(cast(Any, state), LLMNodeContext())
+
+    assert variables["evidence_block"] == (
+        "## Retrieved evidence\n\nThe lookup failed; no source was retrieved."
+    )
