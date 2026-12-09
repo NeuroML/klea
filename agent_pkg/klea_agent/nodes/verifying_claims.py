@@ -22,7 +22,7 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail dot com>
 """
 
 import logging
-from typing import Any, ClassVar, override
+from typing import Any, ClassVar, Literal, override
 
 from klea_utils.nodes.base import BaseLLMNode
 from pydantic import BaseModel, Field
@@ -140,6 +140,72 @@ def claim_record_error(
         return None
 
     return None
+
+
+def assurance_from_run(state: KleaAgentState) -> Literal["unverified", "verified"]:
+    """Derive the run's two-valued assurance label from its own records.
+
+    This is the pure aggregate behind ``Mode.assurance`` (ADR-0065): it reads
+    the run's recorded per-step claim verdicts and retrieval evidence and
+    returns ``verified`` only for a fully verified, evidence-requiring
+    scientific run.  Every other path -- general mode, a run with no claim
+    record, a step that was retrieved for but has no record, a failed-only
+    evidence lookup, no store claim, or any store claim that is not
+    ``verified`` -- returns the ``unverified`` default, so an unsupported
+    answer is never presented as verified.
+
+    Only a ``store`` claim carries a verdict that can reach ``verified``; a
+    ``user_supplied`` claim is attributed and a ``prior_work`` claim's verdict
+    is left to ``Evaluating``, so neither blocks the aggregate on its own.
+    The function is deterministic and side-effect free: it calls no model and
+    writes nothing.
+
+    :param state: The graph state holding the mode, evidence and records.
+    :returns: ``"verified"`` for a fully verified scientific run, otherwise
+        ``"unverified"``.
+    """
+    evidence = state.evidence or {}
+    records_by_step = state.claim_verification or {}
+    logger.debug(
+        "assurance_from_run: entry mode=%s evidence_steps=%s claim_steps=%s",
+        state.mode.resolved,
+        sorted(evidence),
+        sorted(records_by_step),
+    )
+
+    label: Literal["unverified", "verified"] = "unverified"
+    reason = "the run resolved to general mode"
+    if state.mode.resolved == "scientific":
+        if not records_by_step:
+            reason = "no claim record was written"
+        else:
+            for step_number in sorted(evidence):
+                records = records_by_step.get(step_number) or []
+                step_evidence = evidence.get(step_number) or []
+                if not records:
+                    reason = f"step {step_number} has evidence but no claim record"
+                    break
+                if step_evidence and all(
+                    getattr(entry, "failed", False) for entry in step_evidence
+                ):
+                    reason = f"step {step_number}'s evidence lookup failed"
+                    break
+            else:
+                store_records = [
+                    record
+                    for records in records_by_step.values()
+                    for record in records
+                    if record.origin == "store"
+                ]
+                if not store_records:
+                    reason = "no store claim was judged"
+                elif any(record.verdict != "verified" for record in store_records):
+                    reason = "a store claim is not verified"
+                else:
+                    label = "verified"
+                    reason = ""
+    logger.debug("assurance_from_run: exit label=%s reason=%s", label, reason or "-")
+    return label
 
 
 class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
