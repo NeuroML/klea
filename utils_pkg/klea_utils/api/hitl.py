@@ -87,20 +87,30 @@ def _render_questions(questions: list[Any]) -> str:
 
 
 def _render_input_sections(value: Mapping[str, Any]) -> str:
-    """Render the sections of an input ask, such as abandoned plan versions.
+    """Render the extra context sections of an input or review ask.
 
-    Review asks also carry sections, but they are already represented by the
-    review question/transcript; only input asks need the extra context.
+    An input ask's sections are extra context, such as abandoned plan
+    versions, and are rendered as one block per section.  A review ask only
+    contributes its ``headline`` (a plan approval or a progress checkpoint);
+    its plan/digest sections are stored as their own transcript rows (see
+    :func:`review_entries`), so folding them in here would duplicate them on
+    reload, while the persisted question text still carries the headline.
 
     :param value: The ask's payload mapping.
-    :returns: The rendered sections, joined by blank lines.
+    :returns: The rendered headline/sections, joined by blank lines.
     """
-    if value.get("kind") != "input":
-        return ""
-    sections = value.get("sections")
-    if not isinstance(sections, list):
+    kind = value.get("kind")
+    if kind not in ("input", "review"):
         return ""
     parts: list[str] = []
+    if kind == "review":
+        headline = str(value.get("headline", "")).strip()
+        if headline:
+            parts.append(headline)
+        return "\n\n".join(parts)
+    sections = value.get("sections")
+    if not isinstance(sections, list):
+        return "\n\n".join(parts)
     for section in sections:
         if not isinstance(section, Mapping):
             continue
@@ -111,6 +121,64 @@ def _render_input_sections(value: Mapping[str, Any]) -> str:
         elif title or body:
             parts.append(title or body)
     return "\n\n".join(parts)
+
+
+def review_entries(value: Any) -> list[tuple[str, str]]:
+    """Return the ``(title, text)`` entries a review ask shows.
+
+    Entry 0 is the headline/question pair (its title is empty because it is
+    not a section); every ``sections`` mapping then contributes one entry in
+    payload order.
+
+    :param value: The interrupt payload.
+    :returns: The review's entries, or ``[]`` when *value* is not a review ask.
+    """
+    if not isinstance(value, Mapping) or value.get("kind") != "review":
+        return []
+    entries: list[tuple[str, str]] = []
+    headline = str(value.get("headline", "")).strip()
+    question = str(value.get("question", "")).strip()
+    if headline or question:
+        entries.append(("", "\n".join(part for part in (headline, question) if part)))
+    sections = value.get("sections")
+    if isinstance(sections, list):
+        for section in sections:
+            if not isinstance(section, Mapping):
+                continue
+            title = str(section.get("title") or "").strip() or "Details"
+            body = str(section.get("body", ""))
+            if not body.strip():
+                continue
+            entries.append((title, body))
+    logger.debug("review ask renders %d entries", len(entries))
+    return entries
+
+
+def _review_plan_rows(value: Any) -> list[dict[str, Any]]:
+    """Return the stored transcript rows for a review ask's section entries.
+
+    Entry 0 of :func:`review_entries` is already the assistant question row,
+    so only the section entries become stored rows.
+
+    :param value: The interrupt payload.
+    :returns: One stored row per section entry.
+    """
+    entries = review_entries(value)
+    if not entries:
+        return []
+    interrupt_id = value.get("interrupt_id")
+    return [
+        {
+            "role": "notice",
+            "content": body,
+            "metadata": {
+                "kind": "plan_review",
+                "header": title,
+                "interrupt_id": interrupt_id,
+            },
+        }
+        for title, body in entries[1:]
+    ]
 
 
 def _interrupt_question(intr: Any) -> str:

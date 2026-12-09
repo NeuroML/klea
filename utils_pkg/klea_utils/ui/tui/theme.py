@@ -35,6 +35,12 @@ from __future__ import annotations
 ROLE_TINTS: dict[str, str] = {
     "user": "$text",
     "path_approval": "$text",
+    # plan       -- a reviewed plan's headline/sections mirrored into the
+    #               transcript: $primary, the interactive/accent hue the HITL
+    #               ask and its border already use, so the reviewed plan links
+    #               visually to the Continue/Revise/Cancel bar it belongs to
+    #               without reading as an error or a warning.
+    "plan": "$primary",
     "agent": "$surface",
     "tool_success": "$success",
     "tool_error": "$error",

@@ -478,35 +478,79 @@ Input asks show each question under its blocked step heading and carry no
 plan-history sections; a multi-question ask separates its question and input
 sets with the `Rule` widget carrying the `hitl-question-divider` class (N
 questions give N-1 dividers, none above the first or below the last), matching
-the permission panel's existing `Rule()` convention.  Review asks render their sections above the questions.  Decisions are shown in
+the permission panel's existing `Rule()` convention.
+
+A review ask does not carry its plan in the panel: the plan is appended to the
+transcript as ordinary entries (ADR-0046).  The headline/question entry comes
+first, then one entry per non-empty section, each rendered by `MessageBlock`
+with the `plan` role and its `$primary` tint, so a long section is clipped and
+expanded by the block itself rather than by the ask.  The panel is therefore a
+footer-only action bar (`hitl-review-bar`, `height: auto`) holding **Continue**
+/ **Revise with feedback** / **Cancel** and the feedback field, so the plan
+stays in the scrollable transcript while the answer controls stay pinned
+beneath it.  A third `chat | inspect | review` pane was considered and
+rejected: the plan belongs in the transcript the reader already scrolls, and
+the two-pane toggle specified by ADR-0040 is unchanged, so no extra view
+exists to switch to.  Decisions are shown in
 the transcript via
 `klea_utils/api/hitl.py:render_interrupt_response` so live and reloaded text
 cannot drift.  A pending interrupt is re-presented on load/switch from
 `GET /chat/{user_id}/{chat_id}/context` (`pending_interrupt`), matching the web
 (ADR-0046).
 
+Plan review content persists as ordinary transcript rows, so a reloaded chat
+shows the same entries a live pause does.  The stored question row carries the
+ask's headline and question, and each section becomes one `notice` row whose
+metadata names `kind=plan_review`, its `header` and the ask's `interrupt_id`;
+`klea_utils/ui/client.py:server_message_to_data` maps such a row back to a
+`plan` message and keeps its `interrupt_id`, so a reader never sees a section
+twice.  The live path appends the same rows through `append_plan_entries`,
+which skips the append when a message already carries that `interrupt_id`, so
+the id is the idempotency key for the live and hydrated forms alike: a pending
+interrupt re-presented on load or switch reuses the stored rows instead of
+adding second copies.  The web chat needs no plan branch for this: its
+`chat_bubble.py` falls back to the agent rendering for a role it does not
+branch on, so a persisted `plan` row reads as an agent bubble there.
+
+The answered decision is mirrored into the transcript once, through the same
+decide path: the resume handler appends the user turn from
+`interrupt_display` before restarting the run.  A second `Decided` (for example
+Escape after a button press) finds no live panel and a consumed interrupt id,
+so it appends nothing and resumes nothing instead of answering twice.
+
 ## HITL dialogs
 
-The review, input and permission asks share one visual grammar, so a long ask
-stays readable while the transcript keeps scrolling beneath it and the panel
-does not change height under the reader (ADR-0046, ADR-0007).
+The input and permission asks share one visual grammar, so a long ask stays
+readable while the transcript keeps scrolling beneath it and the panel does not
+change height under the reader (ADR-0046, ADR-0007).  The review ask shares
+their footer and button styling only: its content is transcript entries (see
+above), so its panel is the compact footer bar and nothing more.
 
-Inside a panel only the prompt text scrolls.  Every ask puts its payload in a
+Inside a panel only the prompt text scrolls.  The input and permission asks
+put their payload in a
 `VerticalScroll(classes="hitl-text")`, and the shared base rule
 `HitlDecisionPanel .hitl-text` gives it `height: 1fr; max-height: 100%` with
 `overflow-y: auto`.  It therefore takes exactly the rows the auto-height
 `Vertical(classes="hitl-footer")` beneath it leaves, and is the only region
 that scrolls; the panel itself does not scroll, so the reader's place is kept
 while the payload scrolls internally.  The footer -- the Submit/Cancel or
-Save/Cancel row, with the review feedback box and the input answer boxes
-composed inside it -- stays pinned to the panel bottom, so a long ask never
-pushes its answer controls out of view.  `PermissionPanel` previously
+Save/Cancel row -- stays pinned to the panel bottom, so a long ask never
+pushes its action buttons out of view.  An input ask puts each answer field
+inside the scrolling payload directly under its own question, so the fields
+scroll with their questions while only the Answer/Cancel buttons stay in the
+footer.  The review ask is the exception to that body/footer split: its plan
+lives in the transcript, so the panel carries no `.hitl-text` body at all and
+its feedback box and buttons sit in the footer, whose `height: auto` keeps the
+bar compact.  `PermissionPanel` previously
 overrode the text rule in its `DEFAULT_CSS` to the same `1fr` / `100%`; that
 override was removed because the base rule now covers it.  `StateEditPanel`
 is the exception: only its Save/Cancel row is pinned, while its per-field
 editors scroll inside the payload region above it.
 
-The permission ask groups its paths by plan step.  `_step_static(line,
+The permission ask groups its paths by plan step when several paths are
+requested: with more than one requested path the step heading moves into each
+path's own pane, while a single requested path keeps the unchanged flat layout.
+`_step_static(line,
 coverage)` renders one bold `Step N: summary` heading on the same markup-free
 Rich `Text` as the muted notes below it, and `_wrap_heading` collapses the
 summary onto at most `STEP_HEADING_MAX_LINES` (2) lines of
@@ -538,13 +582,12 @@ the form introduced no new class or token, drawing the group divider with
   single section shows it as a plain heading above its body.  No synthetic
   `Option N` label is added, so the heading is the backend's title and nothing
   else.
-* **Review sections are presentation, not selection.** A review ask renders its
-  plan-history sections above its question as collapsibles in payload order.
-  The first is expanded and the rest collapsed, so the reader sees the current
-  plan in place and can open an earlier one for comparison.  These collapsibles
-  are history only: expanding one never chooses it, resubmits it or changes what
-  the ask will submit -- the answer still comes from the control below, so a
-  stray expand/collapse cannot alter the run.
+* **Review content is transcript presentation.** A review ask's headline and
+  its non-empty sections are appended to the transcript as `plan`-role entries,
+  never as panel widgets, so expanding one is ordinary transcript browsing and
+  can never choose a section, resubmit it or change what the ask will submit.
+  The answer still comes from the footer bar's action, so a stray
+  expand/collapse cannot alter the run.
 * **Empty-feedback guard.** An action that requires feedback (request changes,
   or a question marked as needing text) never submits an empty value: it moves
   focus to the field and shows the short hint there instead of closing the

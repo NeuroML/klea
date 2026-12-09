@@ -113,11 +113,11 @@ async def test_hitl_input_form_separates_consecutive_question_sets(
     The ask only renders for the active chat (``render_turn_status`` reads the
     active chat's own state), so the test hydrates one chat, switches to it,
     and then inspects the mounted form: one ``.hitl-question-set`` wrapper per
-    question, each holding exactly one label, in question order, with the
-    answer fields pinned in the sibling ``.hitl-ask-footer`` column (one input
-    per question) so a long prompt cannot scroll them out of view.  The
-    separator is the adjacent-sibling ``border-top`` CSS rule on the wrappers,
-    so no divider element is mounted.
+    question, each holding its question label and exactly one answer field,
+    in question order, while the action buttons stay pinned in the sibling
+    ``.hitl-ask-footer`` column so a long prompt cannot scroll them out of
+    view.  The separator is the adjacent-sibling ``border-top`` CSS rule on
+    the wrappers, so no divider element is mounted.
     """
     from klea_utils.ui.state import ensure_chat
 
@@ -186,14 +186,16 @@ async def test_hitl_input_form_separates_consecutive_question_sets(
     for container in set_containers:
         descendants = _descendants(container)
         labels = [node for node in descendants if isinstance(node, ui.label)]
-        # The answer field moved into the pinned footer so a long prompt cannot
-        # scroll it out of view, so a set holds only its question label.
-        assert [node for node in descendants if isinstance(node, ui.input)] == []
+        # Each answer field sits under its own question, inside the set, so it
+        # stays next to the prompt it answers.
+        inputs = [node for node in descendants if isinstance(node, ui.input)]
+        assert len(inputs) == 1
         assert len(labels) == 1
         question_texts.append(str(getattr(labels[0], "text", "")))
 
-    # The answer fields are pinned in the footer: one input per question, each
-    # mounted inside the single ``.hitl-ask-footer`` column.
+    # The action buttons stay pinned in the footer (the single
+    # ``.hitl-ask-footer`` column) so a long prompt cannot scroll them out of
+    # view; the answer fields live with their questions, not here.
     footers = [
         column
         for column in utils_user.find(ui.column).elements
@@ -203,7 +205,14 @@ async def test_hitl_input_form_separates_consecutive_question_sets(
     footer_inputs = [
         node for node in _descendants(footers[0]) if isinstance(node, ui.input)
     ]
-    assert len(footer_inputs) == 2
+    assert footer_inputs == []
+    footer_button_texts = [
+        str(getattr(node, "text", "") or "")
+        for node in _descendants(footers[0])
+        if isinstance(node, ui.button)
+    ]
+    assert "Answer" in footer_button_texts
+    assert "Cancel" in footer_button_texts
 
     # ``find`` does not guarantee render order, so compare the questions as a
     # set here; the render order is asserted below from the ask text column's

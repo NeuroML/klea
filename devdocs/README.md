@@ -142,6 +142,7 @@ the updated images alongside the source change.
 | `adr/0063-skills-loading-and-discovery.md` | ADR-0063: Skills loading and discovery: dual invocation, precedence-ordered search paths, bodies as session state |
 | `adr/0064-per-model-token-usage-ledger.md` | ADR-0064: Per-model token usage ledger |
 | `adr/0065-scientific-evidence-and-claim-verification.md` | ADR-0065: Scientific mode: retrieval-side evidence decision and claim verification |
+| `adr/0065-metadata-map-provenance-and-bibtex-merge.md` | ADR-0065: Metadata-map field provenance and BibTeX merge |
 | `system/c4-component-rag.md` | C4 model Level 3: RAG component diagram (auto-generated Mermaid core + elk augmentation) |
 | `system/c4-component-agent.md` | C4 model Level 3: Agent component diagram (graph nodes + supporting components, auto-generated Mermaid core + elk augmentation) |
 | `system/c4-deployment.md` | C4 model Deployment: build-time vs local vs container platform (Docker with HuggingFace Spaces node) |

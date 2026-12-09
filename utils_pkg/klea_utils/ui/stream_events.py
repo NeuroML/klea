@@ -22,6 +22,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
+from klea_utils.api.hitl import review_entries
 from klea_utils.ui.state import ChatData
 
 logger = logging.getLogger(__name__)
@@ -305,3 +306,36 @@ def apply_stopped_tool_round(chat: ChatData) -> int:
     if entries:
         apply_stream_event(chat, {"type": "tool", "data": {"tools": entries}})
     return len(entries)
+
+
+def plan_review_messages(ask: Mapping[str, Any] | None) -> list[dict[str, Any]]:
+    """Return transcript rows for a review ask's plan sections.
+
+    A review pause carries the plan history the user is asked about.  Each
+    ``(header, text)`` pair from :func:`klea_utils.api.hitl.review_entries`
+    becomes one ``role="plan"`` row, stamped now and tagged with the ask's
+    ``interrupt_id``, so a reloaded chat shows the same blocks under the same
+    interrupt.
+
+    :param ask: The interrupt ``data``, or ``None``.
+    :returns: One row per section, else ``[]`` for a non-review or empty ask.
+    """
+    if not ask or ask.get("kind") != "review":
+        return []
+    pairs = review_entries(ask)
+    if not pairs:
+        return []
+    stamp = datetime.now().astimezone().strftime("%X")
+    interrupt_id = ask.get("interrupt_id")
+    messages = [
+        {
+            "role": "plan",
+            "header": header,
+            "text": text,
+            "stamp": stamp,
+            "meta": {"kind": "plan_review", "interrupt_id": interrupt_id},
+        }
+        for header, text in pairs
+    ]
+    logger.debug("plan_review_messages: %d section row(s)", len(messages))
+    return messages

@@ -14,6 +14,10 @@
 - Scientific mode: the first `Verifying claims` slice adds the typed `ClaimVerificationSchema` output, the sole-writer `VerifyingClaims._update_state`, and the per-origin `claim_record_error` validator, and is not yet wired into the graph.
 - Scientific mode: the `Retrieving evidence` and `Verifying claims` nodes are now wired into the agent graph behind a mode gate, so a scientific run retrieves evidence before execution and verifies each claim afterwards while the general path is unchanged.
 - Scientific mode: an agent deployment can now declare per-domain document stores and an embedding model, so a curated catalogue backs scientific-mode evidence retrieval.
+- `klea-stores-create map-lint` now prints an advisory `Provenance coverage:` line naming how many source-file entries carry a `_provenance` block and how many fields are `unknown` or unlabelled; it never affects the exit status.
+- Metadata maps written by `klea-stores-create chunk` now carry a per-field `_provenance` block (per-process `doi`/`pdfmeta`/`docling`/`layout-regex`/`regex`/`chunk-heading`/`filename-stem`/`bibtex` labels naming the extraction stage that won each field), advisory only: a map without it still lints and loads unchanged, and legacy chunk caches read as `unknown` without re-conversion.
+- `klea-stores-create map-bib <file.bib> <dir>` merges a BibTeX file into an existing metadata map by citation key, BibTeX `file` basename, DOI or a fuzzy title/author/year match; it writes `DEFAULT` entries only, skips and reports ambiguous matches rather than guessing, keeps and reports a conflicting value unless `--overwrite`, supports `--dry-run`, and labels every imported field `bibtex` in `_provenance`.
+- The `read_file` conversion cache is now bounded by a total byte budget (default 128 MiB), configurable with the `KLEA_READ_FILE_CACHE_MB` environment variable.
 - Skills: discover SKILL.md skills from the project, user and system directories, list/load/unload them with /skills, and let the agent activate them with the activate_skill tool.
 - TUI: pressing Tab in the composer completes a `/command` prefix to the full command name.
 - The plan pane now marks the steps dispatched in the current parallel round, so a fan-out round no longer looks idle.
@@ -52,6 +56,9 @@
 - The status panes in the web and terminal clients now show the token usage broken down per model beneath the thread total, taken from the breakdown the context endpoint returns.
 - The status panes now present the token usage as a collapsible: the thread total stays visible in the heading as a compact abbreviated figure while the exact counts are kept in the expanded rows, which list the models grouped under their provider with each model's input and output totals on separate indented lines beneath it, so spend across providers can be compared at a glance, and a single divider still closes the group as part of the static usage area, so the scrolling state sections follow with no extra blank line between them. The models group now sits directly above the usage group and the two follow one another as one border-free fixed block: no separator, no blank spacer row and no drawn top border between them.
 - A reusable `klea_utils.skills` API that discovers, validates and loads skills, so any Klea package can consume them.
+- Plan review content now appears in the transcript as separate collapsed entries -- the headline with its question, then one entry per plan section -- while the ask itself is a compact action bar, so a long plan no longer crowds the answer controls.
+- A paused plan review is persisted faithfully, so a reloaded chat shows the same entries under the same ask instead of duplicating or dropping them.
+- A permission ask now shows the plan step each requested path serves when several paths are requested; a single path keeps the unchanged flat layout.
 
 
 ### Changed
@@ -83,8 +90,11 @@
 - Web UI: startup now loads only the open chat's messages and inspection history; other chats load when first opened, so startup no longer slows down as the session history grows (issue 248).
 - Plain needs-input HITL prompts show only the blocked step and its question, without the abandoned plan versions, while the budget-exhausted guidance ask again shows the plan history.
 - HITL transcript entries now show each question with the user's answer beneath it, and a plan review is recorded as `Continue` or `Revise with feedback:` with the feedback on its own line.
+- Terminal UI: in the multi-question HITL prompt, the answer fields now sit under their questions while the Answer/Cancel buttons stay pinned, matching the web form.
+- In the multi-question HITL prompt, the answer fields now sit under their questions while the Answer/Cancel buttons stay pinned.
 - The agent now consumes the shared `klea_utils.skills` API for skill discovery and loading, with no change in behaviour.
 - `mcp_pkg` (the `neuroml_mcp` / `nml-mcp` NeuroML MCP server) moved to its own repository (https://github.com/NeuroML/neuroml_mcp) and is no longer part of this monorepo.
+- `klea-stores-create map-bib` now reports an unparsable BibTeX block with its source line number instead of a byte offset into the file.
 
 ### Fixed
 
@@ -138,6 +148,10 @@
 - New chats now show the per-model token usage breakdown live, without needing a reload.
 - A long HITL prompt no longer pushes its answer controls out of view: in every ask, including the path-approval form, only the prompt text scrolls while the answer box and the action buttons stay visible at the bottom.
 - Listing and deleting chat sessions no longer block in-flight queries and streams, so a large session history cannot stall the other clients.
+
+### Dependencies
+
+- `klea_utils`: new `bibtexparser>=2.1,<3` runtime dependency in the `ingest` extra, used to parse `.bib` files for `map-bib` (ADR-0065).
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 

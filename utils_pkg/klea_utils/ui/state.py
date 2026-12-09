@@ -71,11 +71,13 @@ def chat_indicator(
 class MessageData(TypedDict):
     """A single rendered chat message.
 
-    ``role`` is ``"user"``, ``"agent"``, ``"tool"`` or ``"notice"``; ``header``
-    is an optional small title (used by tool blocks and notices).  Tool
-    messages add the mime/display/data/meta fields used by the chat-bubble
-    renderer, plus ``is_error`` for an errored tool result (styled by the
-    renderer).  Notices carry an optional ``kind`` for future styling.
+    ``role`` is ``"user"``, ``"agent"``, ``"tool"``, ``"plan"`` or ``"notice"``;
+    ``header`` is an optional small title (used by tool blocks, plan entries and
+    notices).  Tool messages add the mime/display/data/meta fields used by the
+    chat-bubble renderer, plus ``is_error`` for an errored tool result (styled by
+    the renderer).  A ``plan`` entry mirrors a reviewed plan's headline/sections
+    into the transcript; its ``meta`` carries the ``kind``/``interrupt_id`` used
+    to de-duplicate it.  Notices carry an optional ``kind`` for future styling.
     """
 
     text: str

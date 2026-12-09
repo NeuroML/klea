@@ -347,6 +347,27 @@ Both are process environment variables (like `KLEA_LOG_LEVEL`), so they must
 be exported to the app/server process; env-file-only values do not propagate
 to spawned MCP server subprocesses.
 
+## Converted-document cache budget
+
+`read_file` caches the converted text of document formats (HTML, office
+documents, PDF, EPUB, CSV), so paging a large document converts it only once.
+That cache is bounded by an entry count (16 documents) and by a total
+converted-bytes budget:
+
+- **Default.** 128 MiB of converted text.
+- **Override.** The process environment variable `KLEA_READ_FILE_CACHE_MB`,
+an  integer number of MiB.  An invalid or negative value is logged and the
+  default is used instead.
+- **Per-entry cap.** A single converted document larger than 16 MiB is not
+  cached at all (it is still returned, just re-converted on every read), so
+  one huge conversion cannot evict everything else.
+- **Scope.** The budget applies per bundled MCP subprocess (that is, per
+  frontend session), not across sessions.
+
+`KLEA_READ_FILE_CACHE_MB` is a process environment variable like the guards
+above, so it must be exported to the app/server process; env-file-only values
+do not propagate to spawned MCP server subprocesses.
+
 ## Standardised tool call state
 
 Both Klea Agent and Klea RAG use the shared `ToolCallSchema` /

@@ -53,6 +53,7 @@ from klea_utils.api.hitl import (
     _interrupt_question,
     _pending_interrupts,
     _prepare_chat_request,
+    _review_plan_rows,
 )
 from klea_utils.api.overrides import resolve_model_overrides
 from klea_utils.api.sessions_db import SessionStore
@@ -404,6 +405,15 @@ async def run_query(
             question = _interrupt_question(pending[0])
             if not ephemeral_command:
                 await store.aadd_message(user_id, chat_id, "assistant", question)
+                # A review pause also carries the plan sections it asks about;
+                # persist them as notice rows so a reloaded chat shows them.
+                value = getattr(pending[0], "value", None)
+                rows = _review_plan_rows(value)
+                if rows:
+                    try:
+                        await store.aadd_messages(user_id, chat_id, rows)
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("failed to persist review plan rows: %s", e)
             logger.info(
                 "run_query(user_id=%s chat_id=%s): paused for input",
                 user_id,
@@ -614,6 +624,17 @@ async def stream_response(
                                 "assistant",
                                 _interrupt_event_question(event),
                             )
+                            # A review pause also carries the plan sections it
+                            # asks about; persist them as notice rows so a
+                            # reloaded chat shows them.
+                            rows = _review_plan_rows(event.get("data"))
+                            if rows:
+                                try:
+                                    await store.aadd_messages(user_id, chat_id, rows)
+                                except Exception as e:  # noqa: BLE001
+                                    logger.warning(
+                                        "failed to persist review plan rows: %s", e
+                                    )
                         logger.info(
                             "stream_response(user_id=%s chat_id=%s): paused for input",
                             user_id,

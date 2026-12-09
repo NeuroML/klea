@@ -234,3 +234,89 @@ def test_format_metadata_lint_report_mentions_issues_and_placeholders(capsys):
     assert "Needs review:" in text
     assert "Bad2025.pdf" in text
     assert "Empty heading placeholders:" in text
+
+
+def test_provenance_coverage_all_files_labelled():
+    """Every file with a complete block counts towards the coverage."""
+    from klea_utils.biblio.provenance import PROVENANCE_KEY
+
+    data = {
+        "A2025.pdf": {
+            "DEFAULT": {
+                "title": "A",
+                PROVENANCE_KEY: {
+                    "version": 1,
+                    "fields": {"title": "doi"},
+                },
+            }
+        },
+        "B2025.pdf": {
+            "DEFAULT": {
+                "title": "B",
+                PROVENANCE_KEY: {
+                    "version": 1,
+                    "fields": {"title": "bibtex"},
+                },
+            }
+        },
+    }
+    report = lint_metadata_map(data)
+    provenance = report["provenance"]
+    assert provenance["files"] == 2
+    assert provenance["with_block"] == 2
+    assert provenance["unknown_fields"] == 0
+    assert provenance["unlabelled_fields"] == 0
+    assert provenance["labels"] == {"doi": 1, "bibtex": 1}
+
+
+def test_provenance_coverage_counts_unknown_and_unlabelled():
+    """An unknown label and an unlabelled field are both counted."""
+    from klea_utils.biblio.provenance import PROVENANCE_KEY
+
+    data = {
+        "A2025.pdf": {
+            "DEFAULT": {
+                "title": "A",
+                "year": 2025,
+                PROVENANCE_KEY: {
+                    "version": 1,
+                    "fields": {"title": "unknown"},
+                },
+            }
+        }
+    }
+    report = lint_metadata_map(data)
+    provenance = report["provenance"]
+    assert provenance["files"] == 1
+    assert provenance["with_block"] == 1
+    assert provenance["unknown_fields"] == 1
+    assert provenance["unlabelled_fields"] == 1
+    advisories = report["advisories"]
+    assert "year" in str(advisories)
+
+
+def test_provenance_coverage_without_blocks():
+    """A pre-provenance map reports no labels and no provenance issue."""
+    data = {"A2025.pdf": {"DEFAULT": {"title": "A"}}}
+    report = lint_metadata_map(data)
+    provenance = report["provenance"]
+    assert provenance["files"] == 1
+    assert provenance["with_block"] == 0
+    assert provenance["unknown_fields"] == 0
+    assert provenance["unlabelled_fields"] == 1
+    assert provenance["labels"] == {}
+    assert not any(
+        "provenance" in issue.lower() for issue in report["issues"].get("A2025.pdf", [])
+    )
+
+
+def test_provenance_coverage_skips_heading_keyed_entries():
+    """Heading-keyed (flat) entries are not counted as missing blocks."""
+    data = {"Chapter > Section": {"title": "Heading-keyed"}}
+    report = lint_metadata_map(data)
+    provenance = report["provenance"]
+    assert provenance["files"] == 0
+    assert provenance["with_block"] == 0
+    assert provenance["unknown_fields"] == 0
+    assert provenance["unlabelled_fields"] == 0
+    assert provenance["labels"] == {}
