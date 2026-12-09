@@ -42,7 +42,7 @@ phase verification command both pass.
 | 9 | client construction | `utils_pkg/klea_utils/graph/base.py:27-28` (client imports) | [x] no source change: `Client` takes the config positionally and no removed kwarg is passed (4.2.7 signature) |
 | 10 | client call sites | `utils_pkg/klea_utils/graph/base.py:619,974-1027,1049-1074` (call / result handling) | [x] tool-meta and content-display reads moved to snake_case (`input_schema`, `mime_type`) |
 | 11 | request-id capture | `utils_pkg/klea_utils/mcp/dispatch.py:326-378` (`_record_call_ids`) | [x] steps 35-38: `VersionAwareClientSession` has no `_request_id` (the class now lives at `fastmcp/client/transports/base.py:70`, and `ClientSession.send_request` never surfaces the minted id), so Klea mints the id itself, `klea-call-<n>`, a non-integer string that cannot collide with the dispatcher's integer counter, and passes it through `CallOptions["request_id"]` on the session's dispatcher, recording the same id for `Client.cancel`. The `send_request` wrapper stays only as a defensive fallback with an absent-id guard for sessionless fakes. Tool requests are still `request.method == "tools/call"` (not `CallToolRequest` instances) and `mode="auto"` still decides the protocol era. Verified by `test_stopping_a_run_cancels_tools_on_the_server`, `test_timeout_cancels_the_tool_on_the_server` and `test_cancel_only_stops_the_cancelled_call` (step 38: 115 passed). |
-| 12 | timeout handling | `utils_pkg/klea_utils/mcp/dispatch.py:103-107` (timeout / deadline read) | [ ] |
+| 12 | timeout handling | `utils_pkg/klea_utils/mcp/dispatch.py:75-105,423-429,108-120,382-400` (timeout ceiling, `call_tool` timeout, timeout-error detection, server cancel) | [x] unchanged on v4: `tool_call_timeout_seconds` at `:75-105` is an env-driven ceiling (900 s default, `<=0` disables) applied only through `client.call_tool(..., timeout=timeout)` at `:423-429`, with `_is_timeout_error` at `:108-120` and `_cancel_on_server` at `:382-400`; on 4.2.7 `call_tool` still accepts the `timeout` keyword (fed to `read_timeout_seconds`) and `Client.cancel` still sends `notifications/cancelled`, so no source change was needed. Verified by the targeted run (597 items, 0 failures) that includes `test_timeout_cancels_the_tool_on_the_server`. |
 
 ## 3. Risks
 
@@ -81,8 +81,8 @@ Additional probe facts for the unprobed items: `Client.__init__` now carries
 `mode`, `prior_discover`, `input_required_max_rounds`, `cache`, `extensions`
 and `result_claims` alongside `transport`, `timeout` and `auto_initialize`, so
 the P4 client construction must not pass a removed kwarg. Guide items 3
-(`run(transport=...)`, closed by P1) and 11 (request id, closed by steps 35-38)
-are done; item 12 (timeout) remains open.
+(`run(transport=...)`, closed by P1), 11 (request id, closed by steps 35-38)
+and 12 (timeout, verified unchanged on 4.2.7 in step 40) are all done.
 
 ## 4. Phased execution
 
@@ -111,7 +111,7 @@ short SHA of the phase commit.
 | P2 | done | `4d7da6de` |
 | P3 | done: unchanged on v4, no source change; verified in step 33 by `test_context_wrapper_contract`, `test_bundle_server_registers_expected_tools` and `test_bundle_server_serves_via_inprocess_client` | - (no source change) |
 | P4 | done: client construction unchanged on v4; tool-meta and content-display reads moved to snake_case (`input_schema`, `mime_type`); verified by `pytest -n 1 -k "mcp or tool or graph"` from `utils_pkg` (597 items, 0 failures) plus ruff clean | this phase commit |
-| P5 | done (request-id capture resolved; timeout handling untouched): `_record_call_ids` now mints `klea-call-<n>` and supplies it through `CallOptions["request_id"]` on the session dispatcher, keeping the `send_request` fallback with an absent-id guard; verified in step 38 by 115 passed, including `test_stopping_a_run_cancels_tools_on_the_server`, `test_timeout_cancels_the_tool_on_the_server` and `test_cancel_only_stops_the_cancelled_call` | commit 4440073e + step 37 edit |
+| P5 | done (request-id capture resolved; timeout handling verified unchanged, no edit): `_record_call_ids` now mints `klea-call-<n>` and supplies it through `CallOptions["request_id"]` on the session dispatcher, keeping the `send_request` fallback with an absent-id guard; verified in step 38 by 115 passed, including `test_stopping_a_run_cancels_tools_on_the_server`, `test_timeout_cancels_the_tool_on_the_server` and `test_cancel_only_stops_the_cancelled_call` | commit 4440073e + step 37 edit |
 | P6 | pending | - |
 
 ## 6. camelCase-read inventory
@@ -189,4 +189,4 @@ tests.
 | item 2, R1 | re-import relocated `mcp_config` classes | **narrow**: `fastmcp.mcp_config` is intact; only check the `FastMCP(...)` kwargs |
 | P6 import cleanup, R7 | bulk import rewrite | **narrow**: verified exports import as-is; only rewrite a `fastmcp.lifespan` reference if one exists (the probe covered `fastmcp.server.lifespan`) |
 | item 4, R4 | assume the field spelling changed and hints were dropped | **reverse**: spelling accepted, but reading `.readOnlyHint` is deprecated; prefer `read_only_hint` on new code |
-| item 12 | assumed covered by the probe | **still open**: timeout / deadline handling was not exercised (items 3 and 11 are now closed -- transport literal verified unchanged in step 33, request id supplied via `CallOptions["request_id"]` in steps 35-38) |
+| item 12 | assumed covered by the probe | **closed**: timeout handling needed no source change -- `tool_call_timeout_seconds` at `dispatch.py:75-105` feeds only `client.call_tool(..., timeout=timeout)` at `:423-429`, and on 4.2.7 `call_tool` still accepts the `timeout` keyword (fed to `read_timeout_seconds`) while `Client.cancel` still sends `notifications/cancelled`; `_is_timeout_error` (`:108-120`) and `_cancel_on_server` (`:382-400`) are unchanged. Verified by the targeted run (597 items, 0 failures) including `test_timeout_cancels_the_tool_on_the_server` (items 3 and 11 stay closed -- transport literal verified unchanged in step 33, request id supplied via `CallOptions["request_id"]` in steps 35-38) |
