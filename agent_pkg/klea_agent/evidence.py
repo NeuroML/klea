@@ -90,6 +90,75 @@ def depends_on_closure(
     return visited
 
 
+def retained_step_outputs(
+    plan: PlannerPlanSchema,
+    prior: PlannerPlanSchema | None,
+    step_outputs: Mapping[int, Sequence[StepOutput]],
+    *,
+    flagged: Iterable[int] = (),
+) -> dict[int, list[StepOutput]]:
+    """Return the recorded step outputs a revised plan may carry over.
+
+    Retention is dependency-scoped: a recorded payload survives only when the
+    revised plan still needs it -- the transitive ``depends_on`` closure of
+    every ``pending`` step, a ``failed`` step, an Evaluator-flagged step, or the
+    last completed step that recorded output.
+
+    Survival is fail-loud, never a merge.  A surviving key is also dropped when
+    the revised plan's step with that number differs from the prior plan's step
+    in ``kind``, ``suggested_tools`` or ``status``: a renumbered or re-authored
+    step has no identity, so its old payload must not be silently adopted under
+    the new number.  When there is no prior plan, nothing is retained.
+
+    :param plan: The revised plan whose dependencies decide retention.
+    :param prior: The plan the recorded outputs belong to.
+    :param step_outputs: Recorded outputs keyed by plan step number.
+    :param flagged: Step numbers the Evaluator flagged (``step_incomplete``).
+    :returns: Fresh lists of the retained outputs, keyed by step number.
+    """
+    if prior is None:
+        return {}
+
+    by_number = {step.step_number: step for step in plan.step_list}
+    pending_seeds = [
+        dependency
+        for step in plan.step_list
+        if step.status == "pending"
+        for dependency in step.depends_on
+    ]
+    wanted = depends_on_closure(by_number, pending_seeds)
+    wanted |= {step.step_number for step in plan.step_list if step.status == "failed"}
+    wanted |= set(flagged)
+    last_completed = _last_completed(plan, step_outputs)
+    if last_completed is not None:
+        wanted.add(last_completed)
+
+    prior_by_number = {step.step_number: step for step in prior.step_list}
+    retained: dict[int, list[StepOutput]] = {}
+    for number in sorted(wanted):
+        entries = _entries(step_outputs, number)
+        if not entries:
+            continue
+        step = by_number.get(number)
+        prior_step = prior_by_number.get(number)
+        if step is None or prior_step is None:
+            continue
+        if (
+            step.kind != prior_step.kind
+            or step.suggested_tools != prior_step.suggested_tools
+            or step.status != prior_step.status
+        ):
+            continue
+        retained[number] = list(entries)
+
+    logger.debug(
+        "retained step outputs: kept=%d dropped=%d",
+        len(retained),
+        len(step_outputs) - len(retained),
+    )
+    return retained
+
+
 def _last_completed(
     plan: PlannerPlanSchema, step_outputs: Mapping[int, Sequence[StepOutput]]
 ) -> int | None:

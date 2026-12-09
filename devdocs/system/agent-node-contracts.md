@@ -388,6 +388,15 @@ source: it names no tools, is not judged by the Evaluator, and produces no
 `StepOutput`, so it resolves to an empty render. The full rule is documented in
 [`agent-planner-evidence-rendering.md`](agent-planner-evidence-rendering.md).
 
+A plan write replaces `plan`, `tool_retry_counts` and `step_attempt_counts`, but
+`step_outputs` is replaced by a dependency-scoped retained subset rather than
+emptied: `retained_step_outputs` (`agent_pkg/klea_agent/evidence.py`) keeps the
+transitive `depends_on` closure of every pending step, every failed step, every
+Evaluator-flagged step and the last completed step, guarded on step number,
+`kind`, `suggested_tools` and `status`. Everything else is dropped, and the full
+clear remains at the task boundary in
+`agent_pkg/klea_agent/nodes/reset_state.py`.
+
 Each planned step carries `summary` (the short user-facing line), `details`
 (optional internal execution context for the binder, reasoning node and
 evaluator; never shown in the status pane or review), and `success_criteria`

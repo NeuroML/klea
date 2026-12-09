@@ -245,6 +245,8 @@ class TestPlannerState(unittest.TestCase):
         Previously the old done step ``1`` collided with a renumbered new
         step ``1`` and was wrongly forced ``done`` (leaving no current step).
         """
+        from klea_agent.schemas import StepOutput
+
         state = KleaAgentState(
             plan=PlanSchema(
                 step_list=[
@@ -253,7 +255,8 @@ class TestPlannerState(unittest.TestCase):
                     StepSchema(step_number=3),
                 ],
                 status="in_progress",
-            )
+            ),
+            step_outputs={1: [StepOutput(result="old step 1 payload")]},
         )
         update = self._planner()._update_state(
             PlannerOutput(
@@ -263,7 +266,13 @@ class TestPlannerState(unittest.TestCase):
                             step_number=1,
                             summary="new",
                             suggested_tools=["read_file"],
-                        )
+                        ),
+                        StepSchema(
+                            step_number=2,
+                            summary="dependent",
+                            suggested_tools=["read_file"],
+                            depends_on=[1],
+                        ),
                     ],
                 )
             ),
@@ -273,6 +282,9 @@ class TestPlannerState(unittest.TestCase):
         plan = update["plan"]
         self.assertEqual(plan.step_list[0].status, "pending")
         self.assertEqual(plan.current_step().step_number, 1)
+        # Step 1 is inside the pending frontier's closure, but the prior step 1
+        # names no tools while the new one does: the identity guard rejects it.
+        self.assertEqual(update["step_outputs"], {})
 
     def test_validate_result_rejects_dangling_dependency(self):
         planner = self._planner()
@@ -770,6 +782,91 @@ class TestPlannerState(unittest.TestCase):
             LLMNodeContext(),
         )
         self.assertEqual(update["binding_calls"], [])
+
+    def test_replan_retains_dependency_step_outputs(self):
+        """A replan keeps the observations the revised plan still needs."""
+        from klea_agent.schemas import StepOutput
+
+        entry = StepOutput(result="prior read result")
+        prior = PlanSchema(
+            step_list=[
+                StepSchema(
+                    step_number=1,
+                    summary="read",
+                    suggested_tools=["read_file"],
+                    status="done",
+                )
+            ],
+            status="in_progress",
+            plan_version=1,
+        )
+        update = self._planner()._update_state(
+            PlannerOutput(
+                plan=PlannerPlanSchema(
+                    step_list=[
+                        StepSchema(
+                            step_number=1,
+                            summary="read",
+                            suggested_tools=["read_file"],
+                            status="done",
+                        ),
+                        StepSchema(
+                            step_number=2,
+                            summary="combine",
+                            suggested_tools=["read_file"],
+                            depends_on=[1],
+                        ),
+                    ]
+                )
+            ),
+            KleaAgentState(plan=prior, step_outputs={1: [entry]}),
+            LLMNodeContext(),
+        )
+        self.assertEqual(set(update["step_outputs"]), {1})
+        self.assertEqual(update["step_outputs"][1], [entry])
+
+    def test_blocked_plan_retains_dependency_step_outputs(self):
+        """The needs_input branch retains the dependency's observation too."""
+        from klea_agent.schemas import StepOutput
+
+        entry = StepOutput(result="prior read result")
+        prior = PlanSchema(
+            step_list=[
+                StepSchema(
+                    step_number=1,
+                    summary="read",
+                    suggested_tools=["read_file"],
+                    status="done",
+                )
+            ],
+            status="in_progress",
+            plan_version=1,
+        )
+        update = self._planner()._update_state(
+            PlannerOutput(
+                plan=PlannerPlanSchema(
+                    step_list=[
+                        StepSchema(
+                            step_number=1,
+                            summary="read",
+                            suggested_tools=["read_file"],
+                            status="done",
+                        ),
+                        StepSchema(
+                            step_number=2,
+                            summary="deploy",
+                            depends_on=[1],
+                            needs_input=["which env?"],
+                        ),
+                    ]
+                )
+            ),
+            KleaAgentState(plan=prior, step_outputs={1: [entry]}),
+            LLMNodeContext(),
+        )
+        self.assertEqual(update["plan"].status, "needs_input")
+        self.assertEqual(set(update["step_outputs"]), {1})
+        self.assertEqual(update["step_outputs"][1], [entry])
 
     def test_plan_recorded_in_internal_history(self):
         update = self._planner()._update_state(

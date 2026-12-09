@@ -522,6 +522,27 @@ State lifetime is explicit; the aim is a bounded working set, not the
   and `messages` (lossy); step data does not enter the next task's context
   unless promoted.
 
+### Update (2026-12-09): dependency-scoped retention across a replan
+
+The "when the Planner authors a new plan" clause in the persistence update
+above is **narrowed**.  A plan write now keeps the recorded observations the
+revised plan still needs and drops the rest.  `retained_step_outputs`
+(`agent_pkg/klea_agent/evidence.py`) returns the transitive `depends_on`
+closure of every pending step, every failed step, every Evaluator-flagged
+step and the last completed step, and the Planner writes that subset in both
+the `needs_input` and the `in_progress` plan-write branches
+(`agent_pkg/klea_agent/nodes/planner.py`).  Survival is fail-loud, never a
+merge: a number is also dropped when the step's `kind`, `suggested_tools` or
+`status` differs from the prior plan's step, so a renumbered or re-authored
+step never adopts another step's payload.  The per-step retry and attempt
+counters are still reset on every plan write, and `ResetState` still clears
+`step_outputs` at a task boundary.
+
+Why: emptying `step_outputs` on every plan write discarded exactly the
+evidence a replan needed, so the revised plan repeated investigation it had
+already done.  That wasted tool rounds and could exhaust the automated replan
+revision budget on redundant re-reads before the task could finish.
+
 ### Parallelism
 
 Step granularity, explicit dependencies and parallel execution are a

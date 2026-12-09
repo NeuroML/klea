@@ -21,6 +21,7 @@ from klea_agent.evidence import (
     NO_EVIDENCE,
     render_plan_evidence,
     render_step_observations,
+    retained_step_outputs,
 )
 from klea_agent.schemas import (
     PlannerPlanSchema,
@@ -257,3 +258,159 @@ def test_review_step_yields_no_evidence():
 
     assert "Step 1" not in result
     assert "### Step 2\n" in result
+
+
+def test_retains_transitive_pending_dependency():
+    """Only the transitive closure of the pending steps survives."""
+    plan = PlannerPlanSchema(
+        step_list=[
+            _step(1, status="done"),
+            _step(2, status="done", depends_on=[1]),
+            _step(3, depends_on=[2]),
+        ]
+    )
+    prior = PlannerPlanSchema(
+        step_list=[
+            _step(1, status="done"),
+            _step(2, status="done", depends_on=[1]),
+            _step(3, depends_on=[2]),
+        ]
+    )
+    step_outputs = {1: [_output("grandparent")], 2: [_output("parent")]}
+
+    retained = retained_step_outputs(plan, prior, step_outputs)
+
+    assert set(retained) == {1, 2}
+
+
+def test_retains_failed_step():
+    """A failed step's payload survives even with no pending dependent."""
+    plan = PlannerPlanSchema(step_list=[_step(1, status="failed")])
+    prior = PlannerPlanSchema(step_list=[_step(1, status="failed")])
+    step_outputs = {1: [_output("it broke")]}
+
+    retained = retained_step_outputs(plan, prior, step_outputs)
+
+    assert set(retained) == {1}
+
+
+def test_retains_flagged_step():
+    """An Evaluator-flagged step survives outside the dependency closure."""
+    plan = PlannerPlanSchema(
+        step_list=[
+            _step(1, status="done"),
+            _step(2, status="done"),
+            _step(3, depends_on=[2]),
+        ]
+    )
+    prior = PlannerPlanSchema(
+        step_list=[
+            _step(1, status="done"),
+            _step(2, status="done"),
+            _step(3, depends_on=[2]),
+        ]
+    )
+    step_outputs = {1: [_output("flagged")], 2: [_output("last done")]}
+
+    retained = retained_step_outputs(plan, prior, step_outputs, flagged={1})
+
+    assert set(retained) == {1, 2}
+
+
+def test_retains_last_completed_step():
+    """The highest done step with recorded output survives on its own."""
+    plan = PlannerPlanSchema(
+        step_list=[
+            _step(1, status="done"),
+            _step(2, status="done"),
+            _step(3, status="done"),
+        ]
+    )
+    prior = PlannerPlanSchema(
+        step_list=[
+            _step(1, status="done"),
+            _step(2, status="done"),
+            _step(3, status="done"),
+        ]
+    )
+    step_outputs = {1: [_output("older")], 2: [_output("newest")]}
+
+    retained = retained_step_outputs(plan, prior, step_outputs)
+
+    assert set(retained) == {2}
+
+
+def test_drops_step_absent_from_new_plan():
+    """A recorded number the revised plan no longer carries is dropped."""
+    plan = PlannerPlanSchema(
+        step_list=[_step(1, status="done"), _step(2, status="done")]
+    )
+    prior = PlannerPlanSchema(
+        step_list=[
+            _step(1, status="done"),
+            _step(2, status="done"),
+            _step(5, status="done"),
+        ]
+    )
+    step_outputs = {2: [_output("kept")], 5: [_output("gone")]}
+
+    retained = retained_step_outputs(plan, prior, step_outputs)
+
+    assert set(retained) == {2}
+
+
+def test_drops_on_identity_mismatch():
+    """A re-authored step does not adopt the old payload under its number."""
+    plan = PlannerPlanSchema(step_list=[_step(1, status="done", kind="reasoning")])
+    prior = PlannerPlanSchema(
+        step_list=[
+            StepSchema(
+                step_number=1,
+                summary="step 1",
+                kind="tool",
+                suggested_tools=["read_file"],
+                status="done",
+            )
+        ]
+    )
+    step_outputs = {1: [_output("old tool payload")]}
+
+    retained = retained_step_outputs(plan, prior, step_outputs)
+
+    assert retained == {}
+
+
+def test_drops_empty_entry_list():
+    """A recorded number with no entries contributes nothing."""
+    plan = PlannerPlanSchema(step_list=[_step(1, status="failed")])
+    prior = PlannerPlanSchema(step_list=[_step(1, status="failed")])
+    step_outputs = {1: []}
+
+    retained = retained_step_outputs(plan, prior, step_outputs)
+
+    assert retained == {}
+
+
+def test_retains_nothing_without_prior():
+    """No prior plan means no payload may be carried over."""
+    plan = PlannerPlanSchema(step_list=[_step(1, status="failed")])
+    step_outputs = {1: [_output("payload")]}
+
+    retained = retained_step_outputs(plan, None, step_outputs)
+
+    assert retained == {}
+
+
+def test_returns_copies():
+    """The retained mapping holds fresh lists and leaves the input untouched."""
+    plan = PlannerPlanSchema(step_list=[_step(1, status="failed")])
+    prior = PlannerPlanSchema(step_list=[_step(1, status="failed")])
+    entry = _output("payload")
+    step_outputs = {1: [entry]}
+
+    retained = retained_step_outputs(plan, prior, step_outputs)
+
+    assert retained[1] == [entry]
+    assert retained[1] is not step_outputs[1]
+    retained[1].append(_output("later"))
+    assert step_outputs[1] == [entry]
