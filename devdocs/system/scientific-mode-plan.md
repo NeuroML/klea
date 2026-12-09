@@ -228,7 +228,7 @@ diagnostics all sit in pre-existing, untouched files).
 plan frontier, so a homogeneous batch that dispatches several steps in one
 round is verified only for that single step.  Batching the verifier over the
 whole round (a per-step claim map, mirroring the deferred `Reasoning`
-batching under ADR-0041) is recorded here as a named follow-up.
+batching under ADR-0041) is now scheduled as Phase 6.
 
 ### Phase 4 - Deterministic cannot-ground ask and assurance
 
@@ -249,10 +249,10 @@ confidence field.  Verification: 66 targeted tests pass, `ruff` clean, `ty`
 clean for every touched file (the 43 remaining diagnostics are pre-existing in
 untouched files).
 
-**Remaining follow-up (out of scope, tracked).**  This is not pending Phase 4
-work.  Nothing writes `verified`, so `Mode.assurance` stays `unverified` even
-after every claim of every evidence-requiring step verifies: the two-valued
-aggregate's `verified` half is still unimplemented.
+**Follow-up.**  This is not pending Phase 4 work.  Nothing writes `verified`
+yet, so `Mode.assurance` stays `unverified` even after every claim of every
+evidence-requiring step verifies: the two-valued aggregate's `verified` half
+is scheduled as Phase 5.
 
 **Scope.** Raise the cannot-ground ask in code, not by the model: a blocked
 `needs_input` step plus `plan.status = "needs_input"`, firing once after the
@@ -275,7 +275,46 @@ groundedness, coverage or confidence field.
 `agent_pkg/klea_agent/nodes/retrieving_evidence.py` (the no-candidate and
 lookup-error case), and tests.
 
-### Phase 5 - Frontend scientific UX
+### Phase 5 - Assurance aggregate: `verified` from the run's records
+
+**Scope.** Compute the two-valued aggregate from the run's recorded per-step
+claim and evidence results instead of the hard-coded literal, so
+`Mode.assurance` becomes `verified` only for a fully verified
+evidence-requiring scientific run and every other path keeps the `unverified`
+default.  "Every claim of every evidence-requiring step verifies" is read as
+every claim that can verify: only a `store` claim reaches `verified`, while a
+`user_supplied` claim is attributed and a `prior_work` claim's verdict is left
+to `Evaluating`, so neither blocks the aggregate on its own.  A missing
+record, a failed-only evidence step, general mode, and the held, refused and
+cancelled terminals all stay `unverified`.
+
+**Dependency.** Phase 4.
+
+**Exit criteria.** Tests cover a fully verified run (`verified`), an
+`unverified` run with a blocked or soft `unverified` step, and a run with no
+record; the refusal and `/mode` paths still end `unverified`; the literal is
+no longer written only at task entry.
+
+**Artefacts.** `agent_pkg/klea_agent/nodes/verifying_claims.py` (the pure
+aggregate), `agent_pkg/klea_agent/nodes/answer_user.py` (the write site), and
+tests.
+
+### Phase 6 - Batch the verifier over a multi-step round
+
+**Scope.** Verify every step a homogeneous batch dispatches in one round (a
+per-step claim map) instead of only the first `pending` step, mirroring the
+deferred `Reasoning` batching under ADR-0041.
+
+**Dependency.** Phase 3, and Phase 4 so the cannot-ground ask can block
+several steps.
+
+**Exit criteria.** A two-step round yields records for both steps; the ask
+still fires exactly once.
+
+**Artefacts.** `agent_pkg/klea_agent/nodes/verifying_claims.py` and its
+prompt pair, and tests.
+
+### Phase 7 - Frontend scientific UX
 
 **Scope.** Render the per-claim verdicts, quotes and citations in both the
 web UI and the TUI.
@@ -289,12 +328,12 @@ them is displayed as a silent success.
 
 **Artefacts.** The web UI and TUI render paths and their tests.
 
-### Phase 6 - `eval_pkg` scientific harness task set
+### Phase 8 - `eval_pkg` scientific harness task set
 
 **Scope.** Add the scientific-mode task set named in ADR-0065 row 12,
 scored deterministically under ADR-0061.
 
-**Dependency.** Phase 3, and Phase 4 for the assurance assertions.
+**Dependency.** Phase 3, and Phase 5 for the assurance assertions.
 
 **Exit criteria.** The scientific cases run end to end and score
 deterministically with no judge model, and a run over the general-mode cases
@@ -302,7 +341,7 @@ is unchanged.
 
 **Artefacts.** `eval_pkg` case files and harness wiring.
 
-### Phase 7 - Independent `chat`-route inline-answer verifier
+### Phase 9 - Independent `chat`-route inline-answer verifier
 
 **Scope.** Verify inline answers produced on the `chat` route (ADR-0029
 phase).

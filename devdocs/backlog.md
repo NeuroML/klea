@@ -132,19 +132,22 @@ Last updated: 2026-12-04.
 
 ## Scientific mode / correctness / evaluation
 
-Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-4 are done, Phases 5-7 open).
+Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-4 are done, Phases 5-9 open: 5 assurance aggregate, 6 verifier batching, 7 frontend, 8 eval harness, 9 chat verifier).
 
-- Assurance aggregate (ADR-0065 Phase 4 residual): nothing writes
-  `Mode.assurance = "verified"`, so a scientific run that verifies every claim
-  of every evidence-requiring step still reports `unverified`.  The two-valued
-  aggregate over `claim_verification` and the Evaluator's operational verdicts
-  is not implemented.
+- Assurance aggregate (ADR-0065, Phase 5 of
+  `system/scientific-mode-plan.md`): scheduled to Phase 5, not yet
+  implemented.  Nothing writes `Mode.assurance = "verified"`, so a scientific
+  run that verifies every claim of every evidence-requiring step still reports
+  `unverified`.  The two-valued aggregate over `claim_verification` and the
+  Evaluator's operational verdicts is the open work Phase 5 sequences.
 
-- Verifier batching (ADR-0065): `Verifying claims` resolves only the first
-  `pending` plan step from the plan frontier, so a homogeneous batch that
-  dispatches several steps in one round is verified for that single step only.
-  Batching the verifier over the whole round (a per-step claim map, mirroring
-  the deferred `Reasoning` batching under ADR-0041) is the named follow-up.
+- Verifier batching (ADR-0065, Phase 6 of
+  `system/scientific-mode-plan.md`): scheduled to Phase 6, not yet
+  implemented.  `Verifying claims` resolves only the first `pending` plan step
+  from the plan frontier, so a homogeneous batch that dispatches several steps
+  in one round is verified for that single step only.  Batching the verifier
+  over the whole round (a per-step claim map, mirroring the deferred `Reasoning`
+  batching under ADR-0041) is the work Phase 6 sequences.
 
 ## Evaluation harness (`eval_pkg`)
 
