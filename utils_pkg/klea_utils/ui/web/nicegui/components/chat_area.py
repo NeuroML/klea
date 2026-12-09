@@ -167,8 +167,9 @@ def _render_interrupt_form(ctx: PageContext) -> None:
         return
     heading = "Plan review" if kind == "review" else "User input"
     with ui.column().classes("w-full gap-2 p-3 border border-primary rounded hitl-ask"):
-        # Only the ask's prompt text scrolls; the answer controls are pinned in
-        # the footer row below so a long plan/digest cannot hide them.
+        # Only the ask's prompt text scrolls; the action buttons stay pinned in
+        # the footer row below so a long plan/digest cannot hide them.  In the
+        # input ask each answer field sits under its own question.
         with ui.column().classes("w-full gap-2 hitl-ask-text"):
             ui.label(heading).classes("text-sm font-bold")
             if kind == "review":
@@ -184,7 +185,8 @@ def _render_interrupt_form(ctx: PageContext) -> None:
                 _render_ask_sections(ask)
             else:
                 # input kind: plan history (when present), then one question
-                # label per blocked step.
+                # label per blocked step, each with its answer field directly
+                # under it.
                 _render_ask_sections(ask)
                 questions = ask.get("questions")
                 if not isinstance(questions, list) or not questions:
@@ -192,9 +194,13 @@ def _render_interrupt_form(ctx: PageContext) -> None:
                         ask.get("question") or "More information is needed to continue."
                     )
                     questions = [{"question": fallback}]
+                fields: list[Any] = []
                 for question in questions:
                     with ui.column().classes("w-full gap-2 hitl-question-set"):
                         ui.label(str(question.get("question", ""))).classes("text-sm")
+                        fields.append(
+                            ui.input().props("outlined dense").classes("w-full")
+                        )
 
         with ui.column().classes("w-full gap-2 hitl-ask-footer"):
             if kind == "review":
@@ -224,11 +230,8 @@ def _render_interrupt_form(ctx: PageContext) -> None:
                     ).props("flat color=negative")
                 return
 
-            # input kind: one field per question, then the actions.
-            fields = [
-                ui.input().props("outlined dense").classes("w-full") for _ in questions
-            ]
-
+            # input kind: the answers are read positionally, in the question
+            # order they were rendered above, so the payload stays identical.
             def _submit() -> None:
                 ctx.submit_interrupt(
                     {"answers": [field.value or "" for field in fields]},

@@ -295,6 +295,12 @@ def map_lint(
     source filenames) -- no LLM is needed.  Useful after editing the
     map by hand, and printed automatically at the end of 'chunk'.
 
+    The advisory provenance findings are printed alongside these: the
+    per-file notes from the report, plus one short coverage summary of how
+    many files carry a ``_provenance`` block and how many fields are
+    ``unknown`` or unlabelled.  They are informational only and never
+    change the exit status.
+
     A source file with no map entry is fatal (the store step raises), so
     the full report is printed first and the command then exits non-zero
     when any such file is found.
@@ -344,7 +350,140 @@ def map_lint(
         }
         report = lint_metadata_map(data, source_files=source_files)
         print(format_metadata_lint_report(report))
+
         if report["missing_keys"]:
+            raise typer.Exit(1)
+    except typer.Exit:
+        raise
+    except Exception as e:  # noqa: BLE001
+        logger.error(f"Failed: {e}")
+        raise typer.Exit(1) from None
+
+
+@app.command()
+def map_bib(
+    bib_path: str = typer.Argument(
+        help="BibTeX (.bib) file whose entries are merged into the map"
+    ),
+    source_dir: str = typer.Argument(
+        help="Directory containing the metadata map (uses "
+        "metadata-map.template.json in the .klea-cache folder unless "
+        "--metadata-map is given)"
+    ),
+    metadata_map_path: str = typer.Option(
+        None,
+        "--metadata-map",
+        "-M",
+        help="Explicit metadata-map JSON file to merge into, instead of the "
+        "template in SOURCE_DIR",
+    ),
+    dry_run: bool = typer.Option(
+        False,
+        "--dry-run",
+        help="Report what would be merged without modifying the map",
+    ),
+    overwrite: bool = typer.Option(
+        False,
+        "--overwrite",
+        help="Let BibTeX win: replace a conflicting existing DEFAULT value "
+        "instead of keeping it and reporting the conflict.  Heading-specific "
+        "entries are never touched either way",
+    ),
+    report_path: str = typer.Option(
+        None,
+        "--report",
+        help="Also write the merge report to this file (it is always printed "
+        "to stdout)",
+    ),
+    debug: bool = debug_option,
+):
+    """Merge a BibTeX file into a metadata map (ADR-0065, Phase 2).
+
+    Each BibTeX record is matched to a map entry by the documented ladder:
+    the citation key, then the BibTeX ``file`` attachment basename, then the
+    DOI, and only then a fuzzy title/author/year match.  An ambiguous match
+    is skipped and reported rather than guessed.
+
+    Only ``DEFAULT`` entries are written: a field is filled when it is absent
+    or empty, while a differing existing value is reported as a conflict and
+    kept unless ``--overwrite`` is given.  Every field written carries the
+    ``bibtex`` provenance label, so the map records where its values came
+    from.  ``--dry-run`` prints the same report without touching the file.
+    """
+    setup_root_logger("klea-stores-create", stderr_level=resolve_log_level(debug))
+    logger = logging.getLogger("klea-stores-create")
+
+    try:
+        # Lazy: the BibTeX parser, matcher and merge live in
+        # klea_utils.biblio (the .bib file is parsed with bibtexparser, see
+        # ADR-0065), but
+        # importing them pulls in the biblio normalisers.  Deferring keeps
+        # --help fast -- Python only needs the function signature.
+        import json
+        from pathlib import Path
+
+        from klea_utils.biblio.bib_merge import (
+            format_bib_merge_report,
+            merge_records,
+        )
+        from klea_utils.biblio.bibtex import parse_bibtex_file
+        from klea_utils.stores.utils import CACHE_DIR_NAME, TEMPLATE_FILE_NAME
+
+        bib_file = Path(bib_path)
+        if not bib_file.is_file():
+            raise FileNotFoundError(f"BibTeX file not found: {bib_file}")
+
+        source_path = Path(source_dir).resolve()
+        if not source_path.is_dir():
+            raise FileNotFoundError(f"Source directory not found: {source_path}")
+
+        if metadata_map_path:
+            map_file = Path(metadata_map_path)
+        else:
+            map_file = source_path / CACHE_DIR_NAME / TEMPLATE_FILE_NAME
+        if not map_file.is_file():
+            raise FileNotFoundError(f"Metadata map not found: {map_file}")
+
+        parsed = parse_bibtex_file(bib_file)
+        with open(map_file) as f:
+            data = json.load(f)
+
+        report = merge_records(
+            data,
+            parsed.records,
+            dry_run=dry_run,
+            overwrite=overwrite,
+            problems=parsed.problems,
+        )
+        report["bib"] = str(bib_file)
+        report["map"] = str(map_file)
+        rendered = format_bib_merge_report(report)
+        print(rendered)
+
+        if report_path:
+            report_file = Path(report_path)
+            report_file.parent.mkdir(parents=True, exist_ok=True)
+            report_file.write_text(rendered + "\n")
+            logger.info(f"Merge report written to {report_file}")
+
+        written = sum(
+            len(entry.get("fields_written", [])) for entry in report["matched"]
+        )
+        if dry_run:
+            logger.info(f"Dry run: {written} fields would be written to {map_file}")
+        elif written:
+            # Same formatting as write_heading_template: indented UTF-8 so the
+            # map stays reviewable by hand, with a trailing newline.
+            with open(map_file, "w") as f:
+                json.dump(data, f, indent=4, ensure_ascii=False)
+                f.write("\n")
+            logger.info(f"Merged {written} fields into {map_file}")
+        else:
+            logger.info(f"No fields written; {map_file} is unchanged")
+
+        # Skips are reported, not failures: only a run that placed none of the
+        # records it read is an error (a missing/mistyped map or bib file).
+        if not report["matched"] and (parsed.records or parsed.problems):
             raise typer.Exit(1)
     except typer.Exit:
         raise

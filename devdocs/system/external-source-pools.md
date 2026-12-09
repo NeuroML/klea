@@ -14,6 +14,12 @@ one home and the individual decisions stay in their ADRs.
 | Web search | `klea_utils/mcp/tool_impls/search/resolver.py` (`WebSearchResolver`) | ADR-0048 |
 | Academic paper search | `klea_utils/mcp/tool_impls/papers/search.py` (`PaperSearchResolver`) | ADR-0049 |
 
+Bibliographic extraction also records per-field source labels (`_provenance`:
+`doi`, `pdfmeta`, `docling`, `layout-regex`, `regex`, `chunk-heading`,
+`filename-stem`, `bibtex`, `unknown`) that name the extraction stage a value
+came from -- the DOI service vs a specific PDF text process -- so a reviewer
+can tell which external source produced a field (ADR-0065).
+
 ## The common pattern
 
 - **Keyless-first.** Free, no-account services are the default.  A keyed

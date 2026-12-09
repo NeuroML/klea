@@ -35,6 +35,15 @@ Three options deserve special attention:
   so ``--collection`` selects which collection within the file is used.
 * ``--bm25-store`` -- path to the combined corpus pickle (see above).
 
+The ``map-bib`` command merges a BibTeX ``.bib`` file into an existing
+metadata map, enriching each source file's ``DEFAULT`` entry with the
+bibliographic fields it can match.  Records are matched to source files by
+citation key, BibTeX ``file`` attachment basename, DOI, and finally by
+agreement on title, first author and year; an ambiguous match is skipped
+and reported, never guessed, and the matched, ambiguous and unmatched
+counts are printed as a report.  It is the companion of ``map-lint``:
+enrich the map with ``map-bib``, then lint it before storing.
+
 .. typer:: klea_utils.ui.stores_create:app
    :prog: klea-stores-create
    :show-nested:

@@ -766,3 +766,9 @@ remaining ordered phases and deferred items.
   today.  (The TUI's :kbd:`Ctrl+I` / :kbd:`Tab` toggle now works: a terminal
   sends Ctrl+I as Tab, which `Screen`'s default `focus_next` binding had been
   swallowing, so the toggle is bound at the screen level instead.)
+
+## Metadata map provenance (deferred)
+
+- Backfill `_provenance` blocks for metadata maps written before the block
+  existed, so their fields gain a recorded extraction tier instead of reading
+  as `unknown`.
