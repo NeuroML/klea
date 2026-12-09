@@ -53,6 +53,9 @@ def test_map_lint_without_debug_uses_info_level(monkeypatch, tmp_path):
     result = runner.invoke(app, ["map-lint", str(tmp_path)])
     assert result.exit_code == 0
     assert seen.get("level") == logging.INFO
+    # The rendered report carries the advisory provenance coverage line;
+    # the fixture map has no _provenance block, so no file is labelled.
+    assert "Provenance coverage: 0 of" in result.output
 
 
 def test_map_lint_with_debug_uses_debug_level(monkeypatch, tmp_path):

@@ -121,7 +121,9 @@ flowchart TD
    file aside as `*.pkl.corrupt` and the file becomes uncached.  A legacy
    entry with no persisted extraction runs the text-only fallback
    (`_extract_metadata_fallback`).  `_build_file_headings_entry` builds
-   `{"DEFAULT": {extracted}, "heading > heading": {}}`.
+   `{"DEFAULT": {extracted}, "heading > heading": {}}`, adding the
+   advisory `_provenance` block to the DEFAULT entry (see "Metadata map
+   shape and provenance" below).
 
 3. **Phase B — conversion workers** — `pending` uncached files are
    handed to `dispatch_conversion_batches` (`chunk_worker.py`).  One fresh
@@ -157,6 +159,90 @@ flowchart TD
 `--worker-mem-limit` and `--worker-batch-size` — a worker stops at
 whichever comes first.  Fully-cached re-runs have empty `pending` and spawn
 zero workers.
+
+## Metadata map shape and provenance
+
+A per-file map entry is `{"DEFAULT": {...}, "heading > heading": {}, ...}`:
+the `DEFAULT` dict holds the extracted bibliographic fields every chunk
+inherits, and one empty placeholder per unique heading chain lists the
+sections for the researcher to fill in.  `store` folds the DEFAULT fields
+into each chunk (`_fold_metadata_map`).
+
+The DEFAULT entry also carries a versioned, advisory `_provenance` block
+(ADR-0065):
+
+```json
+"_provenance": {"version": 1, "fields": {"title": "docling", "year": "pdfmeta"}}
+```
+
+Each field maps to the per-process label of the extraction tier that won it during the
+gap-fill merge in `biblio/extract.py`:
+
+* `doi` -- a resolved DOI record (`doi-service`)
+* `pdfmeta` -- the PDF Info dict (`pdf-info`)
+* `docling` -- Docling's structured metadata (`docling`)
+* `layout-regex` -- regex over the layout-region text (`layout-regex`)
+* `regex` -- regex over the full document text (`regex`)
+* `chunk-heading` -- the first chunk heading, used as a title fallback
+  (`chunk-heading`)
+* `filename-stem` -- the filename stem, used as a last-resort title
+  (`filename-stem`)
+* `bibtex` -- a field imported by `map-bib` (`bibtex`)
+* `unknown` -- no attributable source
+
+Derived keys inherit their source (`url_doi` from `doi`, `url_<n>` from
+`urls`), and an unrecognised tier or label collapses to `unknown` instead of
+failing.  The raw `_field_sources` map is internal: it is collapsed into
+`_provenance` and dropped when the entry is built, and it is in the store's
+internal-metadata keys, so the answer LLM never sees it.  Provenance is
+advisory only: `get_field_provenance` never raises, and `map-lint` reports
+missing, empty or unknown provenance as advisories, never as issues, so a map
+written before the block existed lints exactly as before.  `map-lint` also
+prints an aggregate `Provenance coverage:` summary over source-file entries
+(see the linters note below).
+
+### Importing a BibTeX file (`map-bib`)
+
+`klea-stores-create map-bib <file.bib> <source_dir>` merges the entries of a
+BibTeX file into an existing metadata map (Phase 2 of ADR-0065).  The map is
+resolved exactly as `map-lint` resolves it: `--metadata-map`/`-M` when given,
+otherwise `metadata-map.template.json` in the source directory's cache folder.
+
+Each record is placed with the documented matching ladder, tried in order:
+
+1. `citation_key` -- the record's citation key against a map key or that key's
+   stem (casefolded, punctuation-insensitive).
+2. `file` -- a BibTeX `file` attachment basename against a map key.
+3. `doi` -- the normalised DOI (URL/`doi:` wrapper stripped, casefolded)
+   against the entry's `doi`/`url_doi`.
+4. `fuzzy` -- at least two of {normalised title, first-author family name,
+   year} agree.
+
+The first rule that yields a candidate decides the outcome, and an exact rule
+with more than one candidate is `ambiguous`.  Ambiguity is never resolved by
+guessing: an ambiguous or unmatched record is skipped and reported.
+
+Writes are `DEFAULT`-only -- heading-keyed entries are never touched.  The
+default is gap fill: a field is written only when it is absent or empty in
+`DEFAULT`, while a differing existing value is kept and listed as a conflict.
+`--overwrite` flips this to BibTeX-wins for the matched entry, still reporting
+every replaced value.  `--dry-run` computes and prints the same report without
+writing the map, and `--report <path>` also saves the rendered report.
+
+The report has a matched, an ambiguous, an unmatched, a conflicts and a
+malformed section plus a one-line summary; skips are reported, not failures,
+and the command exits non-zero only when it could not place any record it read.
+Every field the merge writes gets the `bibtex` provenance label (see above), so
+a reviewer can tell an imported value from an extracted one; `_sources` and
+`_metadata_complete` are deliberately not recomputed, because a BibTeX import
+is advisory and must not silently mark a map complete.
+
+The `.bib` file is parsed with `bibtexparser` 2.x (`>=2.1,<3`, declared in the
+`ingest` extra) rather than a hand-written reader. What stays ours in
+`biblio/bibtex.py`: attachment basename extraction (`_file_basenames`), DOI and
+year normalisation, the `problems` report contract and the `FileNotFoundError`
+behaviour of `parse_bibtex_file`, so a malformed entry is still collected in the
+report rather than aborting the import.
 
 ## Store in detail
 
@@ -203,7 +289,10 @@ are the same flags as `chunk`.
   `_prune_cache(current_hashes)` at the end of every `chunk_all` call,
   making ingest resumable and self-healing after OOM-kills or `Ctrl-C`.
   See ADR-0001 for worker isolation; the cache hygiene is the
-  resumable complement.
+  resumable complement.  `extracted` also carries the internal
+  `_field_sources` map, so a cache hit rebuilds an identical `_provenance`
+  block; legacy caches without it read as `unknown` labels (or an empty
+  block) and are never treated as corrupt.
 * **`doi-cache.json`** — `{doi: BiblioRecord}` dict, loaded at resolver
   init.  Writes are atomic (same temp+replace) and batched: at most once
   per 25 new resolutions, plus a flush on `close()`.  Workers each load
@@ -238,7 +327,13 @@ on structural decisions.
   (missing `DEFAULT`, suspicious titles/DOIs, year/filename
   mismatches, `venue` staleness, excess `url*` keys, heading-keyed
   vs filename-keyed map detection) and exits non-zero for fatal
-  conditions.  Both are source-document-aware.
+  conditions.  Both are source-document-aware.  Provenance notes
+  (missing, empty or unknown `_provenance`) are printed in a separate
+  advisories section, alongside an aggregate `Provenance coverage:`
+  line that names how many source-file entries carry a `_provenance`
+  block, how many fields are `unknown` or unlabelled, and the label
+  distribution.  Heading-keyed map entries are excluded from that file
+  count, and none of these notes affect the exit status.
 
 * **Char-budgeted reference material (was 0027).** `max_refs_size`
   (default 20000 chars in `GeneralConfig`) caps the *serialized* reference
@@ -263,5 +358,11 @@ on structural decisions.
 * `utils_pkg/klea_utils/stores/ingestion.py` — `StoresBuilder`
 * `utils_pkg/klea_utils/stores/chunk_worker.py` — workers
 * `utils_pkg/klea_utils/biblio/doi.py` — `DoiResolver`
-* `utils_pkg/klea_utils/ui/stores_create.py` — `chunk`/`store`/`build`
-* ADR: `../adr/chunk-workers.md`
+* `utils_pkg/klea_utils/ui/stores_create.py` — `chunk`/`store`/`build`/`map-bib`
+* `utils_pkg/klea_utils/biblio/extract.py` -- extraction cascade (tier merge)
+* `utils_pkg/klea_utils/biblio/provenance.py` -- the `_provenance` block
+* `utils_pkg/klea_utils/biblio/bibtex.py` -- tolerant BibTeX parser
+* `utils_pkg/klea_utils/biblio/bib_match.py` -- BibTeX -> map matching ladder
+* `utils_pkg/klea_utils/biblio/bib_merge.py` -- BibTeX merge, conflicts, report
+* `utils_pkg/klea_utils/stores/map_lint.py` -- map-lint, incl. provenance advisories
+* ADR: `../adr/chunk-workers.md`, `../adr/0065-metadata-map-provenance-and-bibtex-merge.md`

@@ -149,6 +149,7 @@ _INTERNAL_META_KEYS = {
     # no meaning for the answer LLM, so they are never serialized to it.
     "_metadata_complete",
     "_sources",
+    "_field_sources",
 }
 
 #: No-break space variants mapped to a regular space by :func:`normalize_text`
