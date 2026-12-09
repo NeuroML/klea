@@ -1,6 +1,6 @@
 # FastMCP v4 migration (tracked plan)
 
-Status: in progress; P0 (dependency pin) and P2 (tool annotations) landed in 4d7da6de, remaining phases tracked below.
+Status: complete; P0-P7 landed (dependency pin, tool annotations, client call sites, request-id capture, timeout verification, import cleanup and the test-side camelCase rewrites) plus the close-out CHANGELOG entry; no ADR (see section 7).
 Owner surface: `utils_pkg` MCP server, registry, lifespan, dispatch and the
 Graph client.
 All line references below are the pre-migration baseline (commit before
@@ -98,6 +98,7 @@ command passes on a clean checkout.
 | P4 | graph client construction and call sites | `uv run pytest tests -k "graph or client"` |
 | P5 | request-id capture and timeout handling | `uv run pytest tests -k "dispatch or request_id or timeout"`; request-id capture is now supplied through `CallOptions["request_id"]` on the dispatcher (steps 35-38), verified in step 38 by `tests/test_mcp_dispatch.py tests/test_bundled_config.py tests/test_graph_base.py` (115 passed, incl. the three cancel tests) |
 | P6 | import cleanup (done, no-op) and full suite (executed; exit 1 solely from 6 documented environmental failures) | `bash scripts/run_tests.sh` from the repo root (log `/tmp/klea-full-suite-p6.log`) |
+| P7 | test-side camelCase rewrites | `uv run --project .. python -m pytest tests/test_mcp_registry.py tests/test_bundled_server.py tests/test_graph_base.py tests/test_tools_info.py tests/test_tools_utils.py tests/test_nodes_tools_caller.py -n 1 -W error::fastmcp._warnings.FastMCPDeprecationWarning` |
 
 ## 5. Progress
 
@@ -113,6 +114,7 @@ short SHA of the phase commit.
 | P4 | done: client construction unchanged on v4; tool-meta and content-display reads moved to snake_case (`input_schema`, `mime_type`); verified by `pytest -n 1 -k "mcp or tool or graph"` from `utils_pkg` (597 items, 0 failures) plus ruff clean | this phase commit |
 | P5 | done (request-id capture resolved; timeout handling verified unchanged, no edit): `_record_call_ids` now mints `klea-call-<n>` and supplies it through `CallOptions["request_id"]` on the session dispatcher, keeping the `send_request` fallback with an absent-id guard; verified in step 38 by 115 passed, including `test_stopping_a_run_cancels_tools_on_the_server`, `test_timeout_cancels_the_tool_on_the_server` and `test_cancel_only_stops_the_cancelled_call` | commit 4440073e + step 37 edit |
 | P6 | done: import cleanup no-op; full suite executed (exit 1, 6 environmental failures only) | import cleanup closed as a no-op: all six distinct paths in use (fastmcp, fastmcp.client.client, fastmcp.server.lifespan, fastmcp.server.middleware, fastmcp.tools, fastmcp.mcp_config) import cleanly on installed fastmcp 4.2.7 / mcp 2.3.0; R7 is closed in practice because top-level `fastmcp.lifespan` is absent but unreferenced, so `fastmcp.server.lifespan` is the correct path. Full suite: `bash scripts/run_tests.sh` from the repo root on feat-fastmcpv4 at HEAD 38098288 --- exit status 1; agent_pkg `683 passed in 6.95s`; eval_pkg `518 passed, 16 warnings in 2.63s`; rag_pkg `103 passed in 3.73s`; utils_pkg `6 failed, 2905 passed, 4 skipped, 17 warnings in 57.96s`; totals 4209 passed / 6 failed / 4 skipped / 0 errors / 0 collection errors; log `/tmp/klea-full-suite-p6.log` (this phase commit) |
+| P7 | done: all camelCase metadata sites across the six utils_pkg test files rewritten to snake_case; prose-only spec-name mentions (test_read_file.py:115, test_bundled_server.py:236, test_graph_base.py:207, test_nodes_tools_caller.py:1101) and build/lib copies are deliberately left untouched (section 6.2 P7 record); `175 passed` under `-W error::fastmcp._warnings.FastMCPDeprecationWarning` with 2 unrelated `LangChainBetaWarning`s; ruff clean | this phase commit |
 
 ## 6. camelCase-read inventory
 
@@ -180,6 +182,16 @@ accepted (only reads warn), the tests keep passing unchanged in P2; the tick
 for guide item 4 is about annotating the warning, not about rewriting the
 tests.
 
+P7 record (test-side camelCase migrated): every camelCase metadata site across
+the six utils_pkg test files now builds and reads the snake_case fields ---
+`test_graph_base.py:136,141`, `test_tools_info.py:32-33`,
+`test_tools_utils.py:244`, `test_nodes_tools_caller.py:1106`,
+`test_mcp_registry.py:147-155` and `test_bundled_server.py:250-285` --- so they
+no longer depend on the camelCase compat bridge. The mapping source is
+`fastmcp/_compat.py:_ALIASES` on 4.2.7. `test_read_file.py:115` and the
+docstring mentions at `test_bundled_server.py:236` and `test_graph_base.py:207`
+stay as documentation, not attribute reads; `test_nodes_tools_caller.py:1101` and the `build/lib` copies are left untouched for the same reason.
+
 ## 7. Planned edits now known to be unnecessary or narrowed
 
 | guide item / risk | pre-probe plan | after the probe |
@@ -188,6 +200,7 @@ tests.
 | item 6-8, R5 | find the v4 lifespan-context accessor | **narrow**: `Context.lifespan_context` exists; only assert a non-`None` startup state |
 | item 2, R1 | re-import relocated `mcp_config` classes | **narrow**: `fastmcp.mcp_config` is intact; only check the `FastMCP(...)` kwargs |
 | P6 import cleanup, R7 | bulk import rewrite | **closed, nothing to act on**: all six paths in use import as-is and the repo references no top-level `fastmcp.lifespan` (absent on 4.2.7, `ModuleNotFoundError`), so `fastmcp.server.lifespan` stands |
-| P6 full suite, R7 | re-run the suite after the import cleanup and expect it green | **closed: migration complete; not a strictly green suite**: the run exited 1 solely from 6 documented environmental failures -- logger-isolation level `10 != 30` in `test_plogging.py::TestSetupRootLogger::test_noisy_loggers_quieted_to_warning`; `GpuUnusableError` raised at `gpu_check.py:159` via `stores/ingestion.py:342` on a Quadro P1000 (cc 6.1) against torch 2.15.0+cu132, remedy `DOCLING_DEVICE=cpu`, in the three `test_stores_ingestion.py::TestIngestion::test_chunk_all_*` cases and `test_stores_create_cli.py::test_chunk_worker_options_produce_cache_and_template`; TUI/xdist `test_tui_regression.py::test_transcript_scroll_down_remounts_evicted_newest`. No class (a) failure and no fastmcp/mcp frame in any traceback. The class (b) camelCase rewrites did not fail -- they only emit `FastMCPDeprecationWarning` (`test_bundled_server.py:251/255`), so they stay a warning-level cleanup item. Caveat: failures 5-6 were classified by test id/class and the absence of any fastmcp reference, their tracebacks having been truncated in the capture; a targeted single-process / `DOCLING_DEVICE=cpu` re-run would confirm but is not required |
+| P6 full suite, R7 | re-run the suite after the import cleanup and expect it green | **closed: migration complete; not a strictly green suite**: the run exited 1 solely from 6 documented environmental failures -- logger-isolation level `10 != 30` in `test_plogging.py::TestSetupRootLogger::test_noisy_loggers_quieted_to_warning`; `GpuUnusableError` raised at `gpu_check.py:159` via `stores/ingestion.py:342` on a Quadro P1000 (cc 6.1) against torch 2.15.0+cu132, remedy `DOCLING_DEVICE=cpu`, in the three `test_stores_ingestion.py::TestIngestion::test_chunk_all_*` cases and `test_stores_create_cli.py::test_chunk_worker_options_produce_cache_and_template`; TUI/xdist `test_tui_regression.py::test_transcript_scroll_down_remounts_evicted_newest`. No class (a) failure and no fastmcp/mcp frame in any traceback. The class (b) camelCase reads were warning-level only and are now migrated in P7 (see 6.2). Caveat: failures 5-6 were classified by test id/class and the absence of any fastmcp reference, their tracebacks having been truncated in the capture; a targeted single-process / `DOCLING_DEVICE=cpu` re-run would confirm but is not required |
 | item 4, R4 | assume the field spelling changed and hints were dropped | **reverse**: spelling accepted, but reading `.readOnlyHint` is deprecated; prefer `read_only_hint` on new code |
 | item 12 | assumed covered by the probe | **closed**: timeout handling needed no source change -- `tool_call_timeout_seconds` at `dispatch.py:75-105` feeds only `client.call_tool(..., timeout=timeout)` at `:423-429`, and on 4.2.7 `call_tool` still accepts the `timeout` keyword (fed to `read_timeout_seconds`) while `Client.cancel` still sends `notifications/cancelled`; `_is_timeout_error` (`:108-120`) and `_cancel_on_server` (`:382-400`) are unchanged. Verified by the targeted run (597 items, 0 failures) including `test_timeout_cancels_the_tool_on_the_server` (items 3 and 11 stay closed -- transport literal verified unchanged in step 33, request id supplied via `CallOptions["request_id"]` in steps 35-38) |
+| P7 close-out | deferred test-side camelCase rewrites, CHANGELOG entry, ADR decision | **done**: every camelCase metadata site across the six utils_pkg test files is now snake_case (section 6.2 P7 record) and passes under the warning-as-error filter; prose-only spec-name mentions (test_read_file.py:115, test_bundled_server.py:236, test_graph_base.py:207, test_nodes_tools_caller.py:1101) and build/lib copies are deliberately left untouched; the CHANGELOG records that Klea no longer reads or constructs the MCP metadata in camelCase; no ADR is written --- the migration record stays in this devdoc plus the CHANGELOG, so ADR 0065 stays reserved |

@@ -12,6 +12,7 @@
 
 - `klea_utils` now requires `fastmcp>=4`, resolving the MCP SDK v2 stack (`mcp` 2.3.0); `ToolAnnotations` are built and read with the snake_case `read_only_hint` / `destructive_hint` / `idempotent_hint` / `open_world_hint` fields, and the camelCase spellings keep working only through the MCP SDK v2 deprecation shim.
 - The same bump resolves `langchain-mcp-adapters` to 0.3.1, down from 0.3.2, the release that tracks MCP SDK v2; no call-site change was needed for it.
+- Klea no longer reads or constructs MCP metadata fields in camelCase --- tool schemas, resource and image `mime_type` and the `ToolAnnotations` hints are snake_case --- so Klea does not depend on the MCP SDK v2 camelCase deprecation shim, which remains available for third-party code.
 
 ### Added
 
