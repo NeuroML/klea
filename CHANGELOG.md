@@ -93,6 +93,7 @@
 
 ### Fixed
 
+- Replanning now keeps the recorded observations of the steps the plan still needs, instead of discarding all of them.
 - The plan section heading in the terminal status pane now wraps so the whole truncated goal is readable, while every other section heading stays on a single line.
 - Web UI: the usage block's text now starts flush left with the other status-pane labels.
 - Web UI: the usage collapsible's expand arrow is now right-aligned like the chat-name collapsible's.
