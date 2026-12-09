@@ -18,6 +18,7 @@ from typing import cast
 
 import httpx
 import pytest
+from klea_utils.api.hitl import _review_plan_rows, review_entries
 from klea_utils.api.sse import (
     fetch_catalogue_capabilities,
     fetch_catalogue_models,
@@ -32,6 +33,7 @@ from klea_utils.ui.stream_events import (
     STOPPED_TOOL_NOTE,
     apply_stopped_tool_round,
     apply_stream_event,
+    plan_review_messages,
     replay_chat_events,
     stopped_tool_entries,
 )
@@ -420,6 +422,118 @@ class TestInterruptDisplay:
     def test_cancel_and_empty(self):
         assert interrupt_display(None, cancel=True) == "(cancelled)"
         assert interrupt_display(None) == "(cancelled)"
+
+
+class TestReviewPlanHelpers:
+    """Tests for the review plan helpers shared by live and reloaded chats."""
+
+    @staticmethod
+    def _ask() -> dict:
+        """A review ask with two non-empty sections and one empty one."""
+        return {
+            "kind": "review",
+            "headline": "Approve this plan (2 steps)",
+            "question": "Approve, request changes, or cancel.",
+            "sections": [
+                {"title": "Plan", "body": "[ ] Step 1: fetch\n[ ] Step 2: write"},
+                {"title": "Earlier plan", "body": "[ ] Step 0: draft"},
+                {"title": "Blank", "body": ""},
+            ],
+            "interrupt_id": "i1",
+        }
+
+    @classmethod
+    def _strings(cls, value: object) -> list[str]:
+        """Flatten every string value under *value* (dicts and lists)."""
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            found: list[str] = []
+            for item in value.values():
+                found.extend(cls._strings(item))
+            return found
+        if isinstance(value, list):
+            found = []
+            for item in value:
+                found.extend(cls._strings(item))
+            return found
+        return []
+
+    def test_review_entries_lists_headline_then_sections(self):
+        """The headline entry comes first, then the non-empty sections."""
+        entries = review_entries(self._ask())
+
+        assert len(entries) == 3
+        headline = "\n".join(str(part) for part in entries[0])
+        assert "Approve this plan" in headline
+        assert entries[1] == ("Plan", "[ ] Step 1: fetch\n[ ] Step 2: write")
+        assert entries[2] == ("Earlier plan", "[ ] Step 0: draft")
+        assert not any("Blank" in text for _, text in entries)
+
+    def test_review_plan_rows_one_per_section_tagged_plan_review(self):
+        """One persisted row per section, tagged plan_review with the ask id."""
+        rows = _review_plan_rows(self._ask())
+
+        assert len(rows) == 2
+        blob = json.dumps(rows)
+        assert "plan_review" in blob
+        assert "i1" in blob
+        assert "Step 1: fetch" in blob
+        assert "Step 0: draft" in blob
+        # The headline entry is the ask itself, not a plan-history row.
+        assert "Approve this plan" not in blob
+        assert "Blank" not in blob
+
+    def test_review_plan_rows_empty_for_non_review(self):
+        """A non-review (or absent) ask yields no plan rows."""
+        assert _review_plan_rows(None) == []
+        assert _review_plan_rows({"kind": "input"}) == []
+
+    def test_plan_review_messages_match_the_persisted_rows(self):
+        """Each plan message carries the same text as its persisted row."""
+        ask = self._ask()
+        messages = plan_review_messages(ask)
+        rows = _review_plan_rows(ask)
+
+        # The live rows open with the ask's headline entry; the persisted rows
+        # are the sections only (the headline lives in the ask itself).
+        assert len(messages) == len(rows) + 1
+        for message, row in zip(messages[1:], rows):
+            assert message["role"] == "plan"
+            assert message["meta"]["kind"] == "plan_review"
+            assert message["meta"]["interrupt_id"] == "i1"
+            values = self._strings(row)
+            assert message["header"] in values
+            assert message["text"] in values
+
+    def test_plan_review_messages_empty_for_non_review(self):
+        """A non-review (or absent) ask yields no plan messages."""
+        assert plan_review_messages(None) == []
+        assert plan_review_messages({"kind": "input"}) == []
+
+    def test_server_message_to_data_maps_plan_rows(self):
+        """A plan_review row becomes a plan message; a notice stays a notice."""
+        from klea_utils.ui.client import server_message_to_data
+
+        row = dict(_review_plan_rows(self._ask())[0])
+        row.setdefault("created_at", 0)
+        data = server_message_to_data(row)
+
+        assert data["role"] == "plan"
+        assert data["header"]
+        assert (data.get("meta") or {}).get("interrupt_id") == "i1"
+        assert data["text"]
+
+        notice = server_message_to_data(
+            {
+                "role": "notice",
+                "content": "a plain note",
+                "created_at": 0,
+                "metadata": {"header": "Evaluating", "kind": "progress"},
+            }
+        )
+        assert notice["role"] == "notice"
+        assert notice["text"] == "a plain note"
 
 
 def _sse_response() -> httpx.Response:

@@ -119,6 +119,17 @@ def _render_message(
         return Text(text, style=_style("user", tints, bold=True))
     if role == "notice":
         return _render_notice(message, glyphs=glyphs, tints=tints)
+    if role == "plan":
+        # A reviewed plan/digest: a bold header in the plan tint when present,
+        # then the body rendered MIME-aware (Markdown by default) so the block
+        # is clipped/expanded by ``MessageBlock`` like any other entry.
+        plan_parts: list[RenderableType] = []
+        if header:
+            plan_parts.append(Text(header, style=_style("plan", tints, bold=True)))
+        plan_parts.append(
+            _render_body(message.get("mime", ""), message.get("data", ""), text)
+        )
+        return Group(*plan_parts) if len(plan_parts) > 1 else plan_parts[0]
     parts: list[RenderableType] = []
     if header:
         failed = bool(message.get("is_error"))

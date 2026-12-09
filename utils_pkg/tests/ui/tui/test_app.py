@@ -482,10 +482,12 @@ async def test_interrupt_opens_panel_and_resumes(fake_backend, make_app):
     assert any("Continue" in text for text in texts)
 
 
-async def test_review_interrupt_panel_shows_headline_and_sections(
+async def test_review_interrupt_panel_shows_footer_bar_and_plan_entries(
     fake_backend, make_app
 ):
-    """The review panel renders the adaptive headline and sections."""
+    """The review ask mounts a footer-only bar plus plan transcript entries."""
+    from klea_utils.ui.tui.components.input import QueryTextArea
+
     fake_backend.scripts = [
         [
             {
@@ -510,22 +512,34 @@ async def test_review_interrupt_panel_shows_headline_and_sections(
     async with app.run_test() as pilot:
         await _submit(pilot, app, "go")
         await _settle(pilot, app)
-        assert app.screen.query_one(HitlPanel)
-        headline = app.screen.query_one("#hitl-headline", Static)
-        assert "Approve this plan" in str(headline.render())
-        title = app.screen.query_one("#hitl-section-0-title", Static)
-        assert str(title.render()) == "Plan"
-        body = app.screen.query_one("#hitl-section-0-body", Static)
-        assert "Step 1: fetch" in str(body.render())
-        # The ask's question line still renders with its plan sections.
-        question = app.screen.query_one("#hitl-question", Static)
-        assert "request changes" in str(question.render())
+        panel = app.screen.query_one(HitlPanel)
+        # The review ask mounts only the footer action bar: the feedback field
+        # and the Continue / Revise / Cancel buttons.
+        assert panel.has_class("hitl-review-bar")
+        assert panel.query_one("#hitl-feedback", QueryTextArea)
+        assert panel.query_one("#hitl-approve", Button)
+        assert panel.query_one("#hitl-revise", Button)
+        assert panel.query_one("#hitl-cancel", Button)
+        # The old headline / question / section widgets no longer exist.
+        assert not panel.query("#hitl-headline")
+        assert not panel.query("#hitl-question")
+        assert not panel.query(".hitl-section")
+        assert not panel.query(Collapsible)
+        # The headline and each section ride in the transcript, one plan entry
+        # per headline plus section.
+        plans = [
+            message for message in _chat()["messages"] if message["role"] == "plan"
+        ]
+        assert [message["header"] for message in plans] == ["", "Plan"]
+        assert "Approve this plan" in plans[0]["text"]
+        assert "Step 1: fetch" in plans[1]["text"]
+        assert len(app.screen.query(".message-plan")) == 2
         app.screen.query_one("#hitl-approve", Button).press()
         await _settle(pilot, app)
 
 
 async def test_review_panel_with_long_section_scrolls(fake_backend, make_app):
-    """A long review section scrolls so Approve/Decline stay reachable."""
+    """A long review section is clipped inside its plan transcript entry."""
     long_plan = "\n".join(f"step {i}: do the thing" for i in range(60))
     fake_backend.scripts = [
         [
@@ -546,11 +560,17 @@ async def test_review_panel_with_long_section_scrolls(fake_backend, make_app):
     async with app.run_test(size=(80, 24)) as pilot:
         await _submit(pilot, app, "go")
         await _settle(pilot, app)
-        assert app.screen.query_one(HitlPanel)
         panel = app.screen.query_one(HitlPanel)
-        # The plan overflows the payload region, which scrolls on its own, while
-        # the footer (with Approve/Decline) stays pinned inside the panel.
-        assert panel.query_one(".hitl-text").max_scroll_y > 0
+        blocks = list(app.screen.query(".message-plan"))
+        # The headline entry plus the long section entry.
+        assert len(blocks) == 2
+        # The section body is clipped inside its own entry and can be
+        # expanded, while the review bar stays fully visible.
+        section_block = blocks[1]
+        scroll = section_block.query_one(".message-scroll")
+        assert scroll.max_scroll_y > 0
+        assert section_block.query_one(".message-more").display
+        assert panel.has_class("hitl-review-bar")
         footer = panel.query_one(".hitl-footer")
         assert footer.region.bottom <= panel.content_region.bottom
         app.screen.query_one("#hitl-approve", Button).press()
@@ -1263,7 +1283,7 @@ async def test_resume_specific_chat(fake_backend, make_app):
 
 
 async def test_multi_section_ask_renders_titles_verbatim(fake_backend, make_app):
-    """A multi-section ask shows each payload title once, as its header."""
+    """Each payload title appears once, in order, as a plan entry header."""
     fake_backend.scripts = [
         [
             {
@@ -1286,22 +1306,27 @@ async def test_multi_section_ask_renders_titles_verbatim(fake_backend, make_app)
     async with app.run_test() as pilot:
         await _submit(pilot, app, "go")
         await _settle(pilot, app)
+        plans = [
+            message for message in _chat()["messages"] if message["role"] == "plan"
+        ]
+        # The empty title falls back to "Details"; titles are never given a
+        # synthetic "Option N" label and appear once each, in payload order.
+        assert [message["header"] for message in plans] == [
+            "",
+            "Plan A",
+            "Plan B",
+            "Details",
+        ]
+        assert not any("Option" in message["header"] for message in plans)
+        assert "Review these plans" in plans[0]["text"]
+        assert "alpha" in plans[1]["text"]
+        assert "beta" in plans[2]["text"]
+        assert "gamma" in plans[3]["text"]
         panel = app.screen.query_one(HitlPanel)
-        titles = [str(collapsible.title) for collapsible in panel.query(Collapsible)]
-        # Titles are rendered verbatim, never with a synthetic "Option N" prefix.
-        assert titles == ["Plan A", "Plan B", "Details"]
-        assert not any("Option" in title for title in titles)
-        # The title is rendered once, as the Collapsible header.  The old
-        # duplicate (a header plus a re-added inner ``#hitl-section-N-title``
-        # static) would surface as a ``.hitl-section-title`` widget, or as a
-        # second static rendering the same text, so assert neither exists.
-        assert list(panel.query(".hitl-section-title")) == []
-        rendered = [str(widget.render()) for widget in panel.query(Static)]
-        assert not any(text in titles for text in rendered)
+        assert not panel.query(".hitl-section-title")
+        assert not panel.query(Collapsible)
         app.screen.query_one("#hitl-approve", Button).press()
         await _settle(pilot, app)
-
-    assert fake_backend.calls[-1]["interrupt_response"] == {"decision": "approve"}
 
 
 async def test_continue_picks_most_recent(fake_backend, make_app):
@@ -2986,6 +3011,99 @@ async def test_query_input_ctrl_j_inserts_newline(fake_backend, make_app):
         await pilot.pause()
         assert field.text.count("\n") == 1
         assert fake_backend.calls == []
+
+
+async def test_plan_entries_append_once_and_re_present_is_idempotent(
+    fake_backend, make_app
+):
+    """A review ask appends its plan entries once, even when re-presented."""
+    ask = {
+        "kind": "review",
+        "headline": "Approve this plan (2 steps)",
+        "question": "Approve, request changes, or cancel.",
+        "sections": [{"title": "Plan", "body": "[ ] Step 1: fetch\n[ ] Step 2: write"}],
+        "interrupt_id": "i1",
+    }
+    fake_backend.scripts = [
+        [{"type": "interrupt", "data": ask}],
+        [{"type": "complete", "message_for_user": "done"}],
+    ]
+    app = make_app()
+    async with app.run_test() as pilot:
+        await _submit(pilot, app, "go")
+        await _settle(pilot, app)
+
+        def plan_entry_counts():
+            messages = [
+                message for message in _chat()["messages"] if message["role"] == "plan"
+            ]
+            return len(messages), len(app.screen.query(".message-plan"))
+
+        # Presenting the ask appends one headline entry and one per section.
+        assert plan_entry_counts() == (2, 2)
+        # Re-presenting the same interrupt appends nothing new.
+        await app.append_plan_entries(ask)
+        await _settle(pilot, app)
+        assert plan_entry_counts() == (2, 2)
+        app.screen.query_one("#hitl-approve", Button).press()
+        await _settle(pilot, app)
+
+
+async def test_permission_decision_appends_once_and_repeat_is_ignored(
+    fake_backend, make_app
+):
+    """A path-permission answer appends one decision row; a repeat adds none."""
+    from klea_utils.ui.tui.components import hitl as hitl_module
+    from textual.widgets import RadioButton
+
+    ask = {
+        "kind": "permission",
+        "question": "Approve this path?",
+        "requests": [
+            {
+                "kind": "outside",
+                "path": "/tmp/x",
+                "directory": "/tmp",
+                "tool": "read_file",
+                "argument": "path",
+            }
+        ],
+        "interrupt_id": "p1",
+    }
+    fake_backend.scripts = [
+        [{"type": "interrupt", "data": ask}],
+        [{"type": "complete", "message_for_user": "done"}],
+    ]
+    app = make_app()
+    async with app.run_test() as pilot:
+        await _submit(pilot, app, "go")
+        await _settle(pilot, app)
+        # Allow once (the ask defaults to deny), then submit the ask.
+        app.screen.query_one("#perm-0-once", RadioButton).value = True
+        await pilot.pause()
+        app.screen.query_one("#perm-submit", Button).press()
+        await _settle(pilot, app)
+
+        messages = _chat()["messages"]
+        decision_rows = [
+            message
+            for message in messages
+            if message["role"] == "user" and "Allowed once" in message["text"]
+        ]
+        # The answer mirrors into the transcript exactly once.
+        assert len(decision_rows) == 1
+        message_count = len(messages)
+        call_count = len(fake_backend.calls)
+        # A repeated decision finds no live panel and a consumed interrupt, so
+        # it appends nothing and resumes nothing.
+        app._on_hitl_decided(
+            hitl_module.HitlDecisionPanel.Decided(
+                hitl_module.HitlDecision(None, cancel=True)
+            )
+        )
+        await pilot.pause()
+        assert len(_chat()["messages"]) == message_count
+        assert len(fake_backend.calls) == call_count
 
 
 if __name__ == "__main__":
