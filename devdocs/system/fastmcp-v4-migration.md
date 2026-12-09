@@ -74,7 +74,7 @@ from the pre-probe reading.
 | R4 | **confirmed, narrowed** | `ToolAnnotations` accepts both spellings, but `model_fields` are `['title', 'read_only_hint', 'destructive_hint', 'idempotent_hint', 'open_world_hint']`, and reading `.readOnlyHint` emits `FastMCPDeprecationWarning: ... MCP SDK v2 renamed this field to read_only_hint`. Construct with the snake_case field names and assert the hints survive registration; camelCase *reads* still work through the deprecation shim. |
 | R5 | **partially rejected** | `Context.lifespan_context` is present (`hasattr=True`, `'lifespan_context' in dir(Context)`), so no new accessor is needed. Guide items 6-8 reduce to proving the startup state is non-`None`, not to finding a v4 replacement accessor. |
 | R6 | **verified, not by probe** | The probe did not exercise `mcp.run(transport=...)`, but P1 closed it with no source change: guide item 3 records `test_cli_help`, `test_module_entry_point_help_smoke` and `klea-mcp --help` exit 0 on 4.2.7, so the transport literal needs no edit. |
-| R7 | **rejected** | All touched exports import on 4.2.7: `from fastmcp import FastMCP, Client, Context`; `from fastmcp.tools import Tool, ToolResult`; `from fastmcp.server.lifespan import lifespan`; `from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext`. Caveat: the probe covered `fastmcp.server.lifespan`, not a top-level `fastmcp.lifespan`; use the `fastmcp.server.lifespan` path. |
+| R7 | **rejected** | All touched exports import on 4.2.7: `from fastmcp import FastMCP, Client, Context`; `from fastmcp.tools import Tool, ToolResult`; `from fastmcp.server.lifespan import lifespan`; `from fastmcp.server.middleware import CallNext, Middleware, MiddlewareContext`. Top-level `fastmcp.lifespan` is absent on 4.2.7 (`find_spec` returns `None` and importing raises `ModuleNotFoundError`), yet the repo references it nowhere, so R7 is rejected in practice; `fastmcp.server.lifespan` (used at `mcp/lifespan.py:16`) is the correct path. |
 | R8 | **confirmed** | The four versions resolve together as pinned above, so guide item 1 lands without a floor conflict; pin all four in one edit. |
 
 Additional probe facts for the unprobed items: `Client.__init__` now carries
@@ -97,7 +97,7 @@ command passes on a clean checkout.
 | P3 | lifespan and wrapper meta access | `uv run pytest tests -k "lifespan or bundled_tools"` |
 | P4 | graph client construction and call sites | `uv run pytest tests -k "graph or client"` |
 | P5 | request-id capture and timeout handling | `uv run pytest tests -k "dispatch or request_id or timeout"`; request-id capture is now supplied through `CallOptions["request_id"]` on the dispatcher (steps 35-38), verified in step 38 by `tests/test_mcp_dispatch.py tests/test_bundled_config.py tests/test_graph_base.py` (115 passed, incl. the three cancel tests) |
-| P6 | import cleanup and full suite | `uv run pytest` |
+| P6 | import cleanup (done, no-op) and full suite (pending) | `uv run pytest` |
 
 ## 5. Progress
 
@@ -112,7 +112,7 @@ short SHA of the phase commit.
 | P3 | done: unchanged on v4, no source change; verified in step 33 by `test_context_wrapper_contract`, `test_bundle_server_registers_expected_tools` and `test_bundle_server_serves_via_inprocess_client` | - (no source change) |
 | P4 | done: client construction unchanged on v4; tool-meta and content-display reads moved to snake_case (`input_schema`, `mime_type`); verified by `pytest -n 1 -k "mcp or tool or graph"` from `utils_pkg` (597 items, 0 failures) plus ruff clean | this phase commit |
 | P5 | done (request-id capture resolved; timeout handling verified unchanged, no edit): `_record_call_ids` now mints `klea-call-<n>` and supplies it through `CallOptions["request_id"]` on the session dispatcher, keeping the `send_request` fallback with an absent-id guard; verified in step 38 by 115 passed, including `test_stopping_a_run_cancels_tools_on_the_server`, `test_timeout_cancels_the_tool_on_the_server` and `test_cancel_only_stops_the_cancelled_call` | commit 4440073e + step 37 edit |
-| P6 | pending | - |
+| P6 | import cleanup done (no-op); full suite pending | import cleanup closed as a no-op: all six distinct paths in use (fastmcp, fastmcp.client.client, fastmcp.server.lifespan, fastmcp.server.middleware, fastmcp.tools, fastmcp.mcp_config) import cleanly on installed fastmcp 4.2.7 / mcp 2.3.0; R7 is closed in practice because top-level `fastmcp.lifespan` is absent but unreferenced, so `fastmcp.server.lifespan` is the correct path; the full-suite run part is still open and deferred to a later turn (this phase commit) |
 
 ## 6. camelCase-read inventory
 
@@ -187,6 +187,6 @@ tests.
 | item 9, R2 | re-point the `CallToolResult` import to a new v4 path | **drop**: `fastmcp.client.client.CallToolResult` is the v4 path |
 | item 6-8, R5 | find the v4 lifespan-context accessor | **narrow**: `Context.lifespan_context` exists; only assert a non-`None` startup state |
 | item 2, R1 | re-import relocated `mcp_config` classes | **narrow**: `fastmcp.mcp_config` is intact; only check the `FastMCP(...)` kwargs |
-| P6 import cleanup, R7 | bulk import rewrite | **narrow**: verified exports import as-is; only rewrite a `fastmcp.lifespan` reference if one exists (the probe covered `fastmcp.server.lifespan`) |
+| P6 import cleanup, R7 | bulk import rewrite | **closed, nothing to act on**: all six paths in use import as-is and the repo references no top-level `fastmcp.lifespan` (absent on 4.2.7, `ModuleNotFoundError`), so `fastmcp.server.lifespan` stands |
 | item 4, R4 | assume the field spelling changed and hints were dropped | **reverse**: spelling accepted, but reading `.readOnlyHint` is deprecated; prefer `read_only_hint` on new code |
 | item 12 | assumed covered by the probe | **closed**: timeout handling needed no source change -- `tool_call_timeout_seconds` at `dispatch.py:75-105` feeds only `client.call_tool(..., timeout=timeout)` at `:423-429`, and on 4.2.7 `call_tool` still accepts the `timeout` keyword (fed to `read_timeout_seconds`) while `Client.cancel` still sends `notifications/cancelled`; `_is_timeout_error` (`:108-120`) and `_cancel_on_server` (`:382-400`) are unchanged. Verified by the targeted run (597 items, 0 failures) including `test_timeout_cancels_the_tool_on_the_server` (items 3 and 11 stay closed -- transport literal verified unchanged in step 33, request id supplied via `CallOptions["request_id"]` in steps 35-38) |
