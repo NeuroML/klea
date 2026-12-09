@@ -333,6 +333,69 @@ global ``max_refs_size`` character budget, so ``k``/``k_max`` control how
 many candidates are fetched while ``max_refs_size`` controls how much of
 them reaches the answer LLM.
 
+.. _rag-mcp-tools:
+
+Adding MCP tools (optional)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A domain can also use tools from MCP servers, so the LLM can, for
+example, look things up on the web or read local files while answering.
+List the servers under the domain's ``mcp_servers``; each entry maps a
+server name to the URL of a streamable HTTP MCP endpoint.  For example,
+start Klea's bundled tools server over HTTP:
+
+.. code-block:: bash
+
+   klea-mcp --transport http --port 8542
+
+and point the domain at it:
+
+.. code-block:: json
+
+   {
+       "domains": {
+           "MyDomain": {
+               "description": "Documents related to my project",
+               "vector_stores": [
+                   {
+                       "name": "my-docs",
+                       "path": "chroma:/path/to/my-store"
+                   }
+               ],
+               "mcp_servers": {
+                   "MyTools": {
+                       "url": "http://127.0.0.1:8542/mcp",
+                       "include_tags": ["web"]
+                   }
+               }
+           }
+       }
+   }
+
+``include_tags`` and ``exclude_tags`` are optional and limit which of the
+server's tools the domain can use.  To use the bundled tools without
+running a separate server, enable them under ``general`` instead; they
+are then launched automatically and shared by every domain:
+
+.. code-block:: json
+
+   {
+       "general": {
+           "bundled_tools": {
+               "enabled": true,
+               "include_tags": ["web"]
+           }
+       }
+   }
+
+The RAG only calls read-only tools: tools that are not annotated as
+read-only are hidden unless ``general.tool_access`` marks them so.
+
+.. seealso::
+
+   :doc:`../components/mcp-servers` for tag filtering, tool access
+   levels, and writing your own MCP server.
+
 .. seealso::
 
    :doc:`../install` for details on HuggingFace, OpenAI, and other
@@ -447,8 +510,9 @@ Once the basic pipeline works, here are natural next steps:
 
 **MCP tools**
    Add ``mcp_servers`` to a domain config to give the LLM access to
-   external tools (e.g. a NeuroML validation server).  See the example
-   in ``rag_pkg/example-configs/klea_rag.json``.
+   external tools (e.g. a NeuroML validation server).  See
+   :ref:`rag-mcp-tools` and the example in
+   ``rag_pkg/example-configs/klea_rag.json``.
 
 **Separate chunk-and-store workflow**
    Use ``klea-stores-create chunk`` to convert and cache without writing
