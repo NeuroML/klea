@@ -10,6 +10,10 @@
 
 ### Added
 
+- Scientific mode: the claim-verification state groundwork now exists, with claim records per plan step and their reset at a task boundary.
+- Scientific mode: the first `Verifying claims` slice adds the typed `ClaimVerificationSchema` output, the sole-writer `VerifyingClaims._update_state`, and the per-origin `claim_record_error` validator, and is not yet wired into the graph.
+- Scientific mode: the `Retrieving evidence` and `Verifying claims` nodes are now wired into the agent graph behind a mode gate, so a scientific run retrieves evidence before execution and verifies each claim afterwards while the general path is unchanged.
+- Scientific mode: an agent deployment can now declare per-domain document stores and an embedding model, so a curated catalogue backs scientific-mode evidence retrieval.
 - `klea-stores-create map-lint` now prints an advisory `Provenance coverage:` line naming how many source-file entries carry a `_provenance` block and how many fields are `unknown` or unlabelled; it never affects the exit status.
 - Metadata maps written by `klea-stores-create chunk` now carry a per-field `_provenance` block (per-process `doi`/`pdfmeta`/`docling`/`layout-regex`/`regex`/`chunk-heading`/`filename-stem`/`bibtex` labels naming the extraction stage that won each field), advisory only: a map without it still lints and loads unchanged, and legacy chunk caches read as `unknown` without re-conversion.
 - `klea-stores-create map-bib <file.bib> <dir>` merges a BibTeX file into an existing metadata map by citation key, BibTeX `file` basename, DOI or a fuzzy title/author/year match; it writes `DEFAULT` entries only, skips and reports ambiguous matches rather than guessing, keeps and reports a conflicting value unless `--overwrite`, supports `--dry-run`, and labels every imported field `bibtex` in `_provenance`.
@@ -59,6 +63,7 @@
 
 ### Changed
 
+- Scientific mode: the claim record's store locator is now `StoreClaimSource`, whose `file_name` is compulsory and whose `headings` are best-effort, and provenance is carried by `origin` plus the new `cited_step` and `user_attribution` fields.
 - The terminal and web status panes now group token usage by provider, model and reasoning effort the same way, so a model's variants are listed consistently in both clients.
 - The reasoning effort chosen in the model dialog is now kept and restored when a chat is resumed, in both the web and terminal clients.
 - Eval case files now reject an undefined `validation_rule` and the reserved `binary` output format, and may declare `expected_content` as the text a produced file is compared against.
@@ -93,6 +98,7 @@
 
 ### Fixed
 
+- Replanning now keeps the recorded observations of the steps the plan still needs, instead of discarding all of them.
 - The plan section heading in the terminal status pane now wraps so the whole truncated goal is readable, while every other section heading stays on a single line.
 - Web UI: the usage block's text now starts flush left with the other status-pane labels.
 - Web UI: the usage collapsible's expand arrow is now right-aligned like the chat-name collapsible's.
@@ -345,6 +351,7 @@
 
 ### Added
 
+- Scientific mode: a step whose evidence lookup spends the 2-re-retrieval cap without a supporting source now raises the cannot-ground ask in code -- the step is blocked with its question and the plan becomes `needs_input`, so the run pauses at the input HITL -- instead of ending silently; a claim that merely stays `unverified` below the cap still proceeds to the answer with no ask.
 - Session command `/mcp` (and `/mcp list`) lists the MCP servers configured for the backend and the tools each exposed at setup (issue 226; enable/disable and runtime add/remove come later).
 - `/mcp disable <server>` and `/mcp enable <server>` switch a configured MCP server off or on for the current chat: its tools are hidden from planning and refused if called, and `/mcp list` marks it disabled (issue 226).
 - The agent's user-facing answer nodes (`RouteDecision` for inline chat, `AnswerFromResults` for task answers) report the effective model that produced the reply, so questions like "which model are you running" are answerable.

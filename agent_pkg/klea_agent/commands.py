@@ -63,7 +63,13 @@ from langchain_core.messages import HumanMessage
 from pydantic import BaseModel
 
 from klea_agent.discovery import refresh_project_files
-from klea_agent.nodes.mode_router import decide_mode
+from klea_agent.nodes.mode_router import (
+    MODE_DOWNGRADE_NOTE,
+    MODE_UPGRADE_REFUSED,
+    MODE_UPGRADE_REFUSED_MESSAGE,
+    decide_mode,
+    mode_upgrade_refused,
+)
 from klea_agent.plan_export import plan_markdown, plan_mermaid
 from klea_agent.schemas import Discovery, DiscoveryItem, Mode, truncate_plan_goal
 
@@ -299,7 +305,10 @@ def _handle_mode(source_available: bool) -> GraphCommandHandler:
     With no argument, reports the current mode; with ``general`` or
     ``scientific``, resolves and writes it.  Resolution never silently
     downgrades: a scientific request without a curated source keeps the
-    explanatory ``note`` (the checkpointed state records it).
+    explanatory ``note`` (the checkpointed state records it).  Switching is
+    one-way (ADR-0030 invariant 5): a general-mode session refuses a
+    scientific upgrade without writing ``mode``, while a scientific ->
+    general downgrade is allowed and records its reason.
 
     :param source_available: Whether a curated knowledge source is configured.
     :returns: The handler.
@@ -320,12 +329,47 @@ def _handle_mode(source_available: bool) -> GraphCommandHandler:
             return GraphCommandResult(
                 message=f"Unknown mode: {requested}. Use general or scientific."
             )
+        if mode_upgrade_refused(current, requested):
+            # One-way switch (ADR-0030 invariant 5): refuse without writing
+            # ``mode``, so the general-mode session is left exactly as it was.
+            logger.debug(
+                f"command /mode: refusing upgrade to scientific "
+                f"({MODE_UPGRADE_REFUSED})"
+            )
+            return GraphCommandResult(
+                message=MODE_UPGRADE_REFUSED_MESSAGE,
+                summary=MODE_UPGRADE_REFUSED_MESSAGE,
+                details={
+                    "error_code": MODE_UPGRADE_REFUSED,
+                    "requested": requested,
+                    "resolved": getattr(current, "resolved", "general"),
+                },
+            )
         resolved, note = decide_mode(requested, source_available=source_available)
+        if (
+            requested == "general"
+            and getattr(current, "resolved", "general") == "scientific"
+        ):
+            # Explicit downgrade (ADR-0030 invariant 5): allowed, but the
+            # reason is recorded on ``mode`` and the session stays locked to
+            # general.  Earlier verdicts and labels are left untouched.
+            reason = parsed.raw_args.strip()
+            if reason[: len(requested)].lower() == requested:
+                reason = reason[len(requested) :].strip()
+            note = (
+                f"Downgraded to general mode at your request. Reason: {reason}. "
+                f"Earlier scientific results stay unverified."
+                if reason
+                else MODE_DOWNGRADE_NOTE
+            )
+            logger.debug(f"command /mode: downgrade to general, {note = }")
         mode = Mode(
             requested=requested,
             resolved=resolved,
             assurance="unverified",
             note=note,
+            general_locked=bool(getattr(current, "general_locked", False))
+            or resolved == "general",
         )
         message = note or f"Operating mode set to {resolved}."
         logger.debug(f"command /mode: requested={requested} -> {resolved}")

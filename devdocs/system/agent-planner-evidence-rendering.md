@@ -102,6 +102,28 @@ user's approve/revise decision, it names no tools and is not judged by the
 Evaluator (`agent_pkg/klea_agent/schemas.py:30-55`), so it produces no
 `StepOutput` and resolves to an empty render.
 
+## Retention across a replan
+
+A plan write no longer empties `step_outputs`: `retained_step_outputs`
+(`agent_pkg/klea_agent/evidence.py`) returns the recorded payloads the revised
+plan still needs, and `Planner._update_state` writes that subset in both the
+`needs_input` and the `in_progress` plan-write branches
+(`agent_pkg/klea_agent/nodes/planner.py`). The retained set follows the same
+relevance rule as the evidence renderer:
+
+1. the transitive `depends_on` closure of every `pending` step;
+2. every `failed` step;
+3. every Evaluator-flagged step (`step_incomplete` verdicts);
+4. the last completed step that recorded output.
+
+Everything else is dropped. Retention is fail-loud, never a merge: a surviving
+number is also dropped when the revised plan's step differs from the prior
+plan's step in `kind`, `suggested_tools` or `status`, so a renumbered or
+re-authored step never adopts another step's payload under its number. With no
+prior plan nothing is retained. The per-step retry and attempt counters are
+still reset on every plan write, and the full clear remains at the task
+boundary (`agent_pkg/klea_agent/nodes/reset_state.py`).
+
 ## Fallback: summary plus step reference
 
 The implemented fallback for a recorded step the Planner's relevance rule does

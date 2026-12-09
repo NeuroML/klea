@@ -50,7 +50,7 @@ the updated images alongside the source change.
 
 | File | Topic |
 |------|-------|
-| `backlog.md` | Consolidated open-work backlog (HITL, agent path, tools, scientific mode, infra, UX, testing) |
+| `backlog.md` | Consolidated open-work backlog (HITL, agent path, tools, infra, UX, testing) |
 | `rag-release-checklist.md` | Steps for a `klea_utils` / `klea_rag` PyPI release: version, changelog, TestPyPI smoke, then the tag |
 | `utils-release-checklist.md` | Steps for a `klea_utils` PyPI release: semver / API care, TestPyPI smoke, consumer check, then the tag |
 | `agent-release-checklist.md` | Steps for a `klea_agent` PyPI release: version, changelog, TestPyPI smoke, parallel TUI check, then the tag |
@@ -65,6 +65,8 @@ the updated images alongside the source change.
 | `system/agent-evaluation-harness.md` | Planning note: Klea-specific task-level evaluation harness for comparing agent topologies on correctness and cost (not a general-purpose benchmark platform) |
 | `system/eval-harness-run-guide.md` | Run guide: prerequisites, case JSONL format, validate/run/inspect/prune commands, deterministic run_id and --overwrite, troubleshooting |
 | `system/agent-general-path-control-flow.md` | General-path control flow: nodes, failure triage, evaluator routing and escalation (ADR-0035 mechanics; companion to the C4 Agent component diagram) |
+| `system/scientific-mode.md` | Scientific mode: design/status note -- settled agreements in section 9 (single-graph topology; routing-guaranteed evidence decision inside `Retrieving evidence`; `ClaimVerification` records with an optional `StoreClaimSource` locator and the `claim_verification` state key and their msgpack registration; bounded re-query loop capped at 2 re-retrievals; `Verifying claims` as the sole verdict writer with domain-correctness and claim-validity duties); ADR-0065 records the mechanism; the mode itself remains unimplemented; remaining questions stay ranked in section 5 |
+| `system/scientific-mode-plan.md` | Scientific mode: phased work plan -- ordered phases (docs hygiene, mode monotonicity gate, `Retrieving evidence`, verifier prompt and graph wiring, cannot-ground ask and assurance, frontend UX, `eval_pkg` harness, chat-route verifier) with scope, dependencies and exit criteria for the remaining ADR-0065 work |
 | `system/web-theming.md` | Web UI theming: design tokens, the `@layer overrides` cascade-layer contract, and semantic classes |
 | `system/streams.md` | Streaming event catalogue: channels, event shapes, consumers (web/TUI), and known limitations |
 | `system/api-sse-sequence.md` | API/SSE interaction sequences (C4 dynamic): bootstrap, `POST /query/stream`, and the RAG vs agent lifecycles with HITL/resume/cancel |
@@ -139,6 +141,7 @@ the updated images alongside the source change.
 | `adr/0062-klea-only-scope-exclusions.md` | ADR-0062: Klea-only evaluation harness scope exclusions |
 | `adr/0063-skills-loading-and-discovery.md` | ADR-0063: Skills loading and discovery: dual invocation, precedence-ordered search paths, bodies as session state |
 | `adr/0064-per-model-token-usage-ledger.md` | ADR-0064: Per-model token usage ledger |
+| `adr/0065-scientific-evidence-and-claim-verification.md` | ADR-0065: Scientific mode: retrieval-side evidence decision and claim verification |
 | `adr/0065-metadata-map-provenance-and-bibtex-merge.md` | ADR-0065: Metadata-map field provenance and BibTeX merge |
 | `system/c4-component-rag.md` | C4 model Level 3: RAG component diagram (auto-generated Mermaid core + elk augmentation) |
 | `system/c4-component-agent.md` | C4 model Level 3: Agent component diagram (graph nodes + supporting components, auto-generated Mermaid core + elk augmentation) |

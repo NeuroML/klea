@@ -29,6 +29,47 @@ from klea_agent.schemas import KleaAgentState, Mode
 
 logger = logging.getLogger(__name__)
 
+#: Stable error code for a refused general -> scientific mode upgrade.
+MODE_UPGRADE_REFUSED = "mode_upgrade_refused"
+
+#: Fixed user-facing message for a refused general -> scientific upgrade.
+#: Switching is one-way within a session (ADR-0030 invariant 5).
+MODE_UPGRADE_REFUSED_MESSAGE = (
+    "Cannot switch to scientific mode: this session is fixed to general mode. "
+    "Start a new session with an approved curated knowledge source."
+)
+
+#: Reason recorded when the user downgrades to general without giving one.
+MODE_DOWNGRADE_NOTE = (
+    "Downgraded to general mode at your request. Earlier scientific results "
+    "stay unverified."
+)
+
+
+def mode_upgrade_refused(mode: Mode | None, requested: str) -> bool:
+    """Return whether *requested* upgrades a general-locked session.
+
+    Switching is one-way within a session (ADR-0030 invariant 5): scientific
+    may be downgraded to general with explicit permission, but a general-mode
+    session can never be upgraded to scientific.
+
+    :param mode: The checkpointed :class:`Mode`, or ``None``.
+    :param requested: The requested mode string.
+    :returns: ``True`` when the request must be refused.
+    """
+    resolved = getattr(mode, "resolved", "general")
+    locked = bool(getattr(mode, "general_locked", False))
+    refused = (
+        (requested or "").strip().lower() == "scientific"
+        and resolved == "general"
+        and locked
+    )
+    logger.debug(
+        f"mode_upgrade_refused: requested={requested} resolved={resolved} "
+        f"general_locked={locked} -> {refused}"
+    )
+    return refused
+
 
 def decide_mode(
     requested: str, *, source_available: bool
@@ -117,6 +158,24 @@ class ModeDecision(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeCon
             state.mode.requested,
             self._source_available,
         )
+        if mode_upgrade_refused(state.mode, state.mode.requested):
+            # One-way switch (ADR-0030 invariant 5): a general-mode session
+            # cannot be upgraded to scientific.  Record the fixed message in
+            # ``note`` so the existing inform edge tells the user; the session
+            # stays in general mode.
+            logger.debug(
+                f"ModeDecision.execute: refused upgrade to scientific "
+                f"({MODE_UPGRADE_REFUSED})"
+            )
+            return {
+                "mode": Mode(
+                    requested=state.mode.requested,
+                    resolved="general",
+                    assurance="unverified",
+                    note=MODE_UPGRADE_REFUSED_MESSAGE,
+                    general_locked=True,
+                )
+            }
         resolved, note = decide_mode(
             state.mode.requested, source_available=self._source_available
         )
@@ -131,12 +190,17 @@ class ModeDecision(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeCon
         # enforced; Scientific mode will be labelled verified only then, so an
         # unverified answer is never presented as verified.
         assurance: Literal["unverified", "verified"] = "unverified"
+        # ADR-0030 invariant 5: general mode locks the session for good, so a
+        # resolved general mode (a default task or an explicit downgrade)
+        # raises the same one-way barrier.
+        general_locked = state.mode.general_locked or resolved == "general"
         return {
             "mode": Mode(
                 requested=state.mode.requested,
                 resolved=resolved,
                 assurance=assurance,
                 note=note,
+                general_locked=general_locked,
             )
         }
 

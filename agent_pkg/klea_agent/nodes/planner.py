@@ -25,6 +25,7 @@ from klea_utils.skills.models import SKILL_CATALOG_HEADING
 from klea_utils.skills.rendering import render_skill_catalog
 from langchain_core.messages import AIMessage
 
+from klea_agent.evidence import retained_step_outputs
 from klea_agent.nodes.plan_content import plan_content_blocks
 from klea_agent.schemas import (
     EvaluationSchema,
@@ -882,7 +883,9 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
                 automated_plan_revisions=revisions,
             )
             update["plan"] = plan
-            update["step_outputs"] = {}
+            update["step_outputs"] = retained_step_outputs(
+                plan, prior, state.step_outputs
+            )
             update["tool_retry_counts"] = {}
             update["step_attempt_counts"] = {}
             lines = "\n".join(
@@ -918,11 +921,17 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
             self.logger.debug("every step carried forward as done; plan completed")
             plan.status = "completed"
         update["plan"] = plan
-        # A replan replaces the step list: clear per-step execution state so
-        # stale step keys cannot merge into (or trip the retry budgets of) the
-        # new plan's steps.  The LLM call above already saw the prior
-        # observations and feedback when it produced this plan.
-        update["step_outputs"] = {}
+        # A replan is additive: done/skipped steps are carried forward and
+        # only the remaining steps change.  Per-step execution state is
+        # therefore retained only for the steps the new plan still needs --
+        # the pending frontier's ``depends_on`` closure, failed and
+        # Evaluator-flagged steps, and the last completed step -- guarded by
+        # step number, kind, suggested tools and status.  Everything else is
+        # dropped so stale keys cannot merge into (or trip the retry budgets
+        # of) renumbered steps.  The task boundary is ``ResetState``, not this
+        # node.  The LLM call above already saw the prior observations and
+        # feedback when it produced this plan.
+        update["step_outputs"] = retained_step_outputs(plan, prior, state.step_outputs)
         update["tool_retry_counts"] = {}
         update["step_attempt_counts"] = {}
         message = f"Plan ({status}):\n{plan.render()}"

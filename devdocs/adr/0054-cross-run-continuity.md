@@ -166,6 +166,18 @@ collisions and stale statuses. The evidence remains available for planning; a
 separate long-term per-step evidence store for execution is not part of this
 decision.
 
+**Update (2026-12-09): within-run replan retention.** The Planner no longer
+discards every recorded observation when it authors a new plan inside a run.
+`retained_step_outputs` (`agent_pkg/klea_agent/evidence.py`) keeps the
+transitive `depends_on` closure of every pending step, every failed step,
+every Evaluator-flagged step and the last completed step, and drops the rest;
+a number is also dropped when the step's `kind`, `suggested_tools` or `status`
+differs from the prior plan's step, so a renumbered or re-authored step never
+adopts another step's payload. This is a within-run behaviour only:
+`reset_state.py` still clears `step_outputs` at a task or run boundary, and
+the bounded `previous_work` record described above is unchanged, so cross-run
+continuity remains a lossy summary and never a copy of full `step_outputs`.
+
 ### HITL
 
 Plan review remains a plan step and a same-run HITL pause. An approval continues

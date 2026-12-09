@@ -243,6 +243,13 @@ Notes:
   being replaced.
 * `/mode`/`/access`/`/cwd` change checkpointed graph state; the UI selectors
   dispatch the same command so there is one path.
+* Mode switching is one-way within a session (ADR-0030 invariant 5).  A
+  `/mode scientific` on a session already locked to general mode is **refused**:
+  the command reports the stable code `mode_upgrade_refused` with a fixed
+  message (the refusal code appears in the command's `inspect` event details)
+  and writes no `Mode`.  The explicit downgrade `/mode general` from scientific
+  mode is **allowed**: it records its reason on `Mode.note` and leaves earlier
+  `claim_verification` records and scientific labels untouched.
 * `/exit` is `while_streaming: allow`: it stops any active run itself before
   exiting (the web shuts the NiceGUI server down and best-effort closes the
   tab; the TUI stops the worker and cancels server-side, then quits).  The web

@@ -165,8 +165,10 @@ Act.
   separate synthesis stage (``AnswerFromResults``) does that on ``plan_done``,
   from the goal, completed plan and observations.  Keeping judgement and
   generation separate keeps each LLM call single-responsibility (robust for
-  small models) and lets the same evaluator contract serve as the independent
-  scientific verifier (ADR-0029 invariant 7).  The cost is one extra LLM call
+  small models) and leaves open whether the same evaluator node with
+  mode-conditional behaviour, or a separate epistemic node with its own output
+  schema, serves as the independent scientific verifier (ADR-0029 invariant 7;
+  see ``devdocs/system/scientific-mode.md``).  The cost is one extra LLM call
   when a task completes; trivial chat is unaffected (RouteDecision answers
   inline).
 * **Escalation has two axes**: structural escalation (same model, more process:
@@ -179,14 +181,24 @@ Act.
   ordered model cascades: a reliable "this model cannot do this" signal does
   not exist, so automatic model escalation is not implemented.
 * **Retrieval is an optional tool** (a lightweight store/web search tool), not
-  the full RAG graph, and is not mandatory in general mode (ADR-0036).
+  the full RAG graph, and is not mandatory in general mode (ADR-0036).  In
+  scientific mode retrieval is a compulsory node, while the ``search_stores``
+  tool call stays optional and LLM-chosen
+  (``system/stores-domain-search-tool.md``).
 * **No multi-agent**: a single thread with parallel tool calls and an evolvable
   plan.  A different model may be used for the evaluator role, but that is a
   role assignment, not a second agent.
 
 Scientific mode is the general base plus the ADR-0029 correctness layer,
-inserted additively; the general path contains no
-retrieval/evidence/gating/verification/provenance stages (ADR-0036).
+inserted additively into the same single graph; the general path contains no
+retrieval/evidence/gating/verification/provenance stages (ADR-0036).  The
+scientific stages are additional nodes on one compiled graph, reached only
+through routers keyed on ``state.mode.resolved``; no second or parallel graph
+is built.  ``Retrieving evidence`` attaches at two points: between ``Resetting state``
+and ``Planning`` (``Planner``), scientific mode only, where general mode keeps
+the direct edge; and, mid-plan, between ``Planning`` and the execution-loop
+entry, for steps that require evidence
+(``devdocs/system/scientific-mode.md``).
 
 ### Consequences
 
@@ -200,8 +212,10 @@ retrieval/evidence/gating/verification/provenance stages (ADR-0036).
 * Good, because the plan is evolvable state, so multi-step tasks adapt to step
   feedback without a DAG scheduler.
 * Good, because evaluation and answer generation are separate stages, so the
-  evaluator stays an independent judge that can be reused as the scientific
-  verifier (ADR-0029 invariant 7).
+  evaluator stays an independent judge that may be reusable as the scientific
+  verifier (ADR-0029 invariant 7); whether that is this node with
+  mode-conditional behaviour or a separate node is an open choice
+  (``devdocs/system/scientific-mode.md``).
 * Bad, because a completed task costs one extra LLM call (the answer synthesis
   stage); trivial chat is unaffected.
 * Good, because the goal and task-level success criteria are set once and
@@ -507,6 +521,27 @@ State lifetime is explicit; the aim is a bounded working set, not the
 * Cross-run transfer therefore happens only through `artefacts` (precise)
   and `messages` (lossy); step data does not enter the next task's context
   unless promoted.
+
+### Update (2026-12-09): dependency-scoped retention across a replan
+
+The "when the Planner authors a new plan" clause in the persistence update
+above is **narrowed**.  A plan write now keeps the recorded observations the
+revised plan still needs and drops the rest.  `retained_step_outputs`
+(`agent_pkg/klea_agent/evidence.py`) returns the transitive `depends_on`
+closure of every pending step, every failed step, every Evaluator-flagged
+step and the last completed step, and the Planner writes that subset in both
+the `needs_input` and the `in_progress` plan-write branches
+(`agent_pkg/klea_agent/nodes/planner.py`).  Survival is fail-loud, never a
+merge: a number is also dropped when the step's `kind`, `suggested_tools` or
+`status` differs from the prior plan's step, so a renumbered or re-authored
+step never adopts another step's payload.  The per-step retry and attempt
+counters are still reset on every plan write, and `ResetState` still clears
+`step_outputs` at a task boundary.
+
+Why: emptying `step_outputs` on every plan write discarded exactly the
+evidence a replan needed, so the revised plan repeated investigation it had
+already done.  That wasted tool rounds and could exhaust the automated replan
+revision budget on redundant re-reads before the task could finish.
 
 ### Parallelism
 

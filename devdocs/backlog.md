@@ -132,11 +132,19 @@ Last updated: 2026-12-04.
 
 ## Scientific mode / correctness / evaluation
 
-- Scientific-mode correctness layer (ADR-0029): grounding, evidence,
-  provenance and independent verification are not enforced; `assurance` is
-  always `unverified` (ADR-0030/0036).
-- Independent inline-answer verifier for `chat`-route answers (ADR-0029
-  phase).
+Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-4 are done, Phases 5-7 open).
+
+- Assurance aggregate (ADR-0065 Phase 4 residual): nothing writes
+  `Mode.assurance = "verified"`, so a scientific run that verifies every claim
+  of every evidence-requiring step still reports `unverified`.  The two-valued
+  aggregate over `claim_verification` and the Evaluator's operational verdicts
+  is not implemented.
+
+- Verifier batching (ADR-0065): `Verifying claims` resolves only the first
+  `pending` plan step from the plan frontier, so a homogeneous batch that
+  dispatches several steps in one round is verified for that single step only.
+  Batching the verifier over the whole round (a per-step claim map, mirroring
+  the deferred `Reasoning` batching under ADR-0041) is the named follow-up.
 
 ## Evaluation harness (`eval_pkg`)
 
@@ -467,10 +475,13 @@ remaining ordered phases and deferred items.
 ## Frontends / TUI
 
 - Client-context envelope follow-up (ADR-0055): the TUI sends its cwd/env/
-  interpreter as one `client_context` request field.  Fold the web's
-  `mode`/`access_level` request fields into the same client-facing envelope so
-  there is one per-run shape.  Keep `model_overrides` server-resolved and
-  persisted; do not move model selection into the per-query client context.
+  interpreter as one `client_context` request field.  Keep `mode` out of that
+  envelope: the checkpointed `Mode`, mutated only by the `/mode` graph command,
+  is the single authority, while `client_context` is only the loopback runtime
+  carrier for cwd/env/interpreter and is never placed in graph state.  The
+  remaining per-run request fields (such as `access_level`) can still be folded
+  into the same client-facing shape.  Keep `model_overrides` server-resolved
+  and persisted; do not move model selection into the per-query client context.
   Deferred to avoid API churn in the initial isolation work.
 - Pre-dispatch `running tools` notice: emit a notice through `_emit_notice`
   before dispatch and group repeated tool names (for example `4x grep`) in
@@ -542,7 +553,9 @@ remaining ordered phases and deferred items.
   (A) Docling-convert the file to Markdown in the session workspace and let
   the agent read it on demand via `read_file`/`grep` -- works now, no prompt
   bloat, token-friendly; (B) chunk/embed into a store and retrieve -- needs
-  the ADR-0029 retrieval phase (not built; the agent has no retrieval node);
+  the retrieval phase, now built for scientific mode as the mode-gated
+  `Retrieving evidence` node though the general path still has no retrieval
+  capability of its own);
   (C) put the text in the always-rendered `Discovery` context -- simplest but
   bloats every Planner/answer prompt, which is why the "save tokens"
   rationale argues *against* it.  Open questions: pick an option; keep the

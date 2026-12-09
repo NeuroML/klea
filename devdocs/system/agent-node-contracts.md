@@ -119,6 +119,10 @@ The canonical definitions are in [`schemas.py`](../../agent_pkg/klea_agent/schem
 | `command_route` | `str` | Command turn | Command node | Command-route router | Replaced by each command result; an empty value represents the terminal command route. | `commands.py`; `commands/graph.py`; `test_commands.py` |
 | `human_feedback` | `str` | Human interrupt | Awaiting-review node | Review router and planner | Written on review revision; the fixed revision prompt is non-empty when feedback is required. | `await_human.py`; `test_await_human.py` |
 | `human_input` | `str` | Human interrupt | Awaiting-input node | Planner | Written when an answer is supplied; remains empty when no answer exists. | `await_human.py`; `test_await_human.py` |
+| `claim_verification` | `dict[int, list[ClaimVerification]]` | Plan step | `VerifyingClaims._update_state` (`agent_pkg/klea_agent/nodes/verifying_claims.py`), which is LLM-backed (a model judges claim validity, so it derives from `BaseLLMNode`) and validates every record with the module-level `claim_record_error` helper, failing closed to an explicit `unverified` record; `Verifying claims` is registered once in the agent graph (ADR-0065), sitting between execution and `Evaluating` so it writes the verdicts before the evaluator judges the step. It is also one of the two places the deterministic cannot-ground ask is raised in code: a step whose claims stay `unverified` once `evidence_attempts` has spent the `MAX_RETRIEVALS` cap is blocked with its `needs_input` question and `plan.status` becomes `needs_input` (ADR-0065). | `Verifying claims` (sole writer), `Evaluating`, and the answer composer | Each record carries a `StoreClaimSource` locator whose `file_name` is compulsory and whose `headings` are best-effort, plus `origin`, `cited_step` and `user_attribution`. Keyed by plan step number; cleared by `ResetState` at a task boundary. | `schemas.py`; `nodes/verifying_claims.py`; `reset_state.py`; `test_schemas.py`; `test_reset_state.py`; `test_verifying_claims.py`; ADR-0065 |
+| `evidence` | `dict[int, list[StepEvidence]]` | Plan step | Sole writer `Retrieving evidence` ([`retrieving_evidence.py`](../../agent_pkg/klea_agent/nodes/retrieving_evidence.py)); it records retrieval hits only and carries no verdict. | Phase 3 `Verifying claims` and answer composition | Keyed by plan step number; cleared by `ResetState` at a task boundary. | `schemas.py`; `nodes/retrieving_evidence.py`; `reset_state.py`; ADR-0066 |
+| `evidence_domain` | `dict[int, str]` | Plan step | Sole writer `Retrieving evidence` | Phase 3 `Verifying claims` and answer composition | Keyed by plan step number; cleared by `ResetState` at a task boundary. | `nodes/retrieving_evidence.py`; `reset_state.py`; ADR-0066 |
+| `evidence_attempts` | `dict[int, int]` | Plan step | Sole writer `Retrieving evidence` | `Retrieving evidence`, as its cap-2 re-retrieval counter | Advances per re-retrieval; reaching the cap raises the cannot-ground ask.  Cleared with the other evidence channels by `ResetState` at a task boundary. | `nodes/retrieving_evidence.py`; `reset_state.py`; ADR-0066 |
 | `user_cancelled` | `bool` | Run or interrupt | Awaiting-review or awaiting-input node | Review and input routers, cancellation node | Set on cancellation and retained through the cancellation route. | `await_human.py`; ADR-0046; ADR-0051 |
 | `context_summary` | `str` | Session | Automatic or forced memory summarizer | Later LLM nodes | Replaced only by a usable summary; an unusable summary preserves the prior value. | `summarise_memory.py`; `test_nodes_memory.py` |
 | `summarised_till` | `int` | Session | Automatic or forced memory summarizer | User-message summarization | Advances to the summarized user-message cursor only after a usable summary. | `summarise_memory.py` |
@@ -127,6 +131,8 @@ The canonical definitions are in [`schemas.py`](../../agent_pkg/klea_agent/schem
 | `message_for_user` | `str` | Turn or terminal delivery | Informing, command, declining, answer, response, cancellation, and forced-memory nodes | Terminal delivery | Must be non-empty on terminal delivery; replaced by the relevant terminal producer. | `answer_from_results.py`; `answer_user.py`; `await_human.py` |
 | `failure_reason` | `str` | Run | Planner and evaluator | Answer composer and failure router | Written for an unplannable or failed outcome and cleared by the applicable success lifecycle. | `planner.py`; `operational_evaluator.py` |
 | `replan_reason` | `str` | Run | Binder, triage, and evaluator | Planner router and answer composer | Present only while replanning is required; replaced by a newer replan reason. | `operational_evaluator.py`; `triage_router.py`; ADR-0035 |
+
+**`Retrieving evidence` node contract.** The node reads the routed plan step resolved from the plan frontier, the configured catalogue domains from `RetrieverConfig.domains`, and the per-step attempt counter. It writes the evidence records, the chosen domain, the query, the failure marker and the attempt count, plus -- for the no-candidate or lookup-error case at the `MAX_RETRIEVALS` cap -- the deterministic cannot-ground ask (the blocked step's `needs_input` question and `plan.status = "needs_input"`, ADR-0065), and it must never write `claim_verification`, any verdict, assurance or groundedness. The lookup is a deterministic RRF-fused retrieval that reuses the `search_stores` pattern, and re-retrieval is capped at 2 attempts per step. It is registered once as the `Retrieving evidence` node (ADR-0065) and reached only through the scientific-mode gates on the planner, review and evaluation edges, which precede the tool binder or the reasoning node.
 
 ## 5. Registered-node contracts
 
@@ -381,6 +387,15 @@ full with `StepOutput.render()`; every other recorded step degrades to
 source: it names no tools, is not judged by the Evaluator, and produces no
 `StepOutput`, so it resolves to an empty render. The full rule is documented in
 [`agent-planner-evidence-rendering.md`](agent-planner-evidence-rendering.md).
+
+A plan write replaces `plan`, `tool_retry_counts` and `step_attempt_counts`, but
+`step_outputs` is replaced by a dependency-scoped retained subset rather than
+emptied: `retained_step_outputs` (`agent_pkg/klea_agent/evidence.py`) keeps the
+transitive `depends_on` closure of every pending step, every failed step, every
+Evaluator-flagged step and the last completed step, guarded on step number,
+`kind`, `suggested_tools` and `status`. Everything else is dropped, and the full
+clear remains at the task boundary in
+`agent_pkg/klea_agent/nodes/reset_state.py`.
 
 Each planned step carries `summary` (the short user-facing line), `details`
 (optional internal execution context for the binder, reasoning node and

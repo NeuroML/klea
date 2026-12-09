@@ -66,6 +66,40 @@ class TestWriteConfigTemplate:
             write_config_template(tmp_path)
 
 
+class TestDomainsConfig:
+    """The ``domains`` section parses into per-domain configs."""
+
+    def test_domains_parse_into_per_domain_config(self):
+        """A ``domains`` mapping becomes a populated per-domain mapping."""
+        config = AppConfig.model_validate(
+            {
+                "domains": {
+                    "neuro": {
+                        "description": "Neuroscience curated sources",
+                        "vector_stores": [
+                            {"name": "neuro_vector", "path": "/data/neuro_vector"}
+                        ],
+                        "bm25_stores": [
+                            {"name": "neuro_bm25", "path": "/data/neuro_bm25.pkl"}
+                        ],
+                    }
+                }
+            }
+        )
+        assert list(config.domains) == ["neuro"]
+        domain = config.domains["neuro"]
+        assert domain.description == "Neuroscience curated sources"
+        assert isinstance(domain.vector_stores, list)
+        assert isinstance(domain.bm25_stores, list)
+        assert len(domain.vector_stores) == 1
+        assert len(domain.bm25_stores) == 1
+
+    def test_domains_default_to_empty(self):
+        """A config without a ``domains`` section yields an empty mapping."""
+        config = AppConfig()
+        assert config.domains == {}
+
+
 class TestProfileTemplateCli:
     """``--profile template`` scaffolds a config through the CLI."""
 
