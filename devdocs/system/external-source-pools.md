@@ -15,9 +15,10 @@ one home and the individual decisions stay in their ADRs.
 | Academic paper search | `klea_utils/mcp/tool_impls/papers/search.py` (`PaperSearchResolver`) | ADR-0049 |
 
 Bibliographic extraction also records per-field source labels (`_provenance`:
-`doi`, `pdfmeta`, `pdftext`, `unknown`) that name the pool a value came from --
-the DOI service vs PDF text -- so a reviewer can tell which external source
-produced a field (ADR-0065).
+`doi`, `pdfmeta`, `docling`, `layout-regex`, `regex`, `chunk-heading`,
+`filename-stem`, `bibtex`, `unknown`) that name the extraction stage a value
+came from -- the DOI service vs a specific PDF text process -- so a reviewer
+can tell which external source produced a field (ADR-0065).
 
 ## The common pattern
 

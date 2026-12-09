@@ -58,11 +58,11 @@ FRESH_EXTRACTED = {
     "_metadata_complete": True,
     "_sources": ["doi-service", "regex"],
     "_field_sources": {
-        "title": "pdftext",
-        "authors": "pdftext",
+        "title": "regex",
+        "authors": "regex",
         "year": "pdfmeta",
         "doi": "doi",
-        "urls": "pdftext",
+        "urls": "regex",
     },
 }
 
@@ -139,14 +139,14 @@ def test_fresh_entry_carries_a_complete_provenance_block():
     assert block["version"] == PROVENANCE_VERSION
     fields = block["fields"]
 
-    assert fields["title"] == "pdftext"
-    assert fields["authors"] == "pdftext"
+    assert fields["title"] == "regex"
+    assert fields["authors"] == "regex"
     assert fields["year"] == "pdfmeta"
     assert fields["doi"] == "doi"
     # Derived keys inherit the label of the field they were built from.
     assert fields["url_doi"] == "doi"
-    assert fields["url_1"] == "pdftext"
-    assert fields["url_2"] == "pdftext"
+    assert fields["url_1"] == "regex"
+    assert fields["url_2"] == "regex"
     assert set(fields.values()) <= SOURCE_LABELS
     assert all(not field.startswith("_") for field in fields)
 
@@ -196,8 +196,8 @@ def test_legacy_extraction_degrades_to_unknown_labels():
     assert get_field_provenance(default) == fields
 
 
-def test_legacy_stem_title_is_labelled_unknown():
-    """A stem fallback title carries the unknown label, not a false source."""
+def test_stem_fallback_title_is_labelled_filename_stem():
+    """A stem fallback title carries the filename-stem process label."""
     extracted = {
         "title": "SinhaEtAl2025",
         "_metadata_complete": False,
@@ -207,7 +207,7 @@ def test_legacy_stem_title_is_labelled_unknown():
     entry = _build_entry("SinhaEtAl2025.pdf", extracted, _docs())
     fields = entry["DEFAULT"][PROVENANCE_KEY]["fields"]
 
-    assert fields["title"] == "unknown"
+    assert fields["title"] == "filename-stem"
     assert set(fields.values()) <= SOURCE_LABELS
 
 
@@ -224,6 +224,30 @@ def test_legacy_empty_cache_payload_yields_an_empty_block(tmp_path):
     assert PROVENANCE_KEY in default
     assert default[PROVENANCE_KEY] == {"version": PROVENANCE_VERSION, "fields": {}}
     assert get_field_provenance(default) == {}
+
+
+def test_filename_stem_and_chunk_heading_title_labels():
+    """The title fallbacks are labelled by the process that produced them."""
+    from klea_utils.biblio.provenance import build_provenance_block, label_for_tier
+
+    assert label_for_tier("filename-stem") == "filename-stem"
+    stem_sources = {"title": label_for_tier("filename-stem")}
+    stem_default = {
+        "title": "SinhaEtAl2025",
+        PROVENANCE_KEY: build_provenance_block(stem_sources),
+    }
+    logger.info(f"filename-stem provenance: {get_field_provenance(stem_default)}")
+    assert get_field_provenance(stem_default)["title"] == "filename-stem"
+
+    assert label_for_tier("chunk-heading") == "chunk-heading"
+    heading_sources = {"title": label_for_tier("chunk-heading")}
+    heading_default = {
+        "title": "A Real Title",
+        PROVENANCE_KEY: build_provenance_block(heading_sources),
+    }
+    logger.info(f"chunk-heading provenance: {get_field_provenance(heading_default)}")
+    assert get_field_provenance(heading_default)["title"] == "chunk-heading"
+    assert {"filename-stem", "chunk-heading"} <= SOURCE_LABELS
 
 
 def test_legacy_map_entry_reader_is_graceful():
@@ -297,7 +321,7 @@ def test_map_lint_complete_provenance_has_no_advisories():
                 "year": 2020,
                 PROVENANCE_KEY: {
                     "version": PROVENANCE_VERSION,
-                    "fields": {"title": "pdftext", "year": "pdfmeta"},
+                    "fields": {"title": "regex", "year": "pdfmeta"},
                 },
             }
         }

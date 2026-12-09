@@ -172,18 +172,23 @@ The DEFAULT entry also carries a versioned, advisory `_provenance` block
 (ADR-0065):
 
 ```json
-"_provenance": {"version": 1, "fields": {"title": "pdftext", "year": "pdfmeta"}}
+"_provenance": {"version": 1, "fields": {"title": "docling", "year": "pdfmeta"}}
 ```
 
-Each field maps to the coarse label of the tier that won it during the
+Each field maps to the per-process label of the extraction tier that won it during the
 gap-fill merge in `biblio/extract.py`:
 
 * `doi` -- a resolved DOI record (`doi-service`)
 * `pdfmeta` -- the PDF Info dict (`pdf-info`)
-* `pdftext` -- text/layout extraction, including the chunk-heading title
-  fallback (`docling`, `layout-regex`, `regex`, `chunk-heading`)
-* `unknown` -- no attributable source, e.g. the filename-stem title fallback
-* `bibtex` -- a field imported from a BibTeX file by `map-bib`
+* `docling` -- Docling's structured metadata (`docling`)
+* `layout-regex` -- regex over the layout-region text (`layout-regex`)
+* `regex` -- regex over the full document text (`regex`)
+* `chunk-heading` -- the first chunk heading, used as a title fallback
+  (`chunk-heading`)
+* `filename-stem` -- the filename stem, used as a last-resort title
+  (`filename-stem`)
+* `bibtex` -- a field imported by `map-bib` (`bibtex`)
+* `unknown` -- no attributable source
 
 Derived keys inherit their source (`url_doi` from `doi`, `url_<n>` from
 `urls`), and an unrecognised tier or label collapses to `unknown` instead of

@@ -356,7 +356,7 @@ def _merge_tiers(
     :param file_path: Source file path (for the stem title fallback)
     :returns: Flat metadata dict with the internal keys
     """
-    from .provenance import FIELD_SOURCE_KEY
+    from .provenance import FIELD_SOURCE_KEY, label_for_tier
 
     metadata: dict = {}
     sources: list[str] = []
@@ -367,8 +367,9 @@ def _merge_tiers(
 
     if "title" not in metadata:
         metadata["title"] = Path(file_path).stem
-        # Last resort: the filename stem has no bibliographic source.
-        field_sources["title"] = "unknown"
+        # Last resort: the filename stem is not a bibliographic source, but
+        # it is a labelled process in the provenance vocabulary.
+        field_sources["title"] = label_for_tier("filename-stem")
 
     if record is not None:
         complete = bool(record.title and record.authors and record.year)
@@ -414,7 +415,7 @@ def _gap_fill(
     Fields already present in *metadata* are never overwritten, which is
     what gives the cascade its most-authoritative-first precedence.  The
     tier that wins a field is also recorded in *field_sources*, mapping the
-    field to its coarse label (see
+    field to its provenance label (see
     :func:`~klea_utils.biblio.provenance.label_for_tier`), so a field is
     labelled exactly once, by the most authoritative tier that set it.
 
@@ -422,7 +423,7 @@ def _gap_fill(
     :param source: The tier's field dict
     :param label: Tier label, e.g. ``"doi-service"``
     :param sources: Ordered contributing tier labels (mutated in place)
-    :param field_sources: ``{field: coarse label}`` provenance map (mutated)
+    :param field_sources: ``{field: provenance label}`` map (mutated)
     """
     from .provenance import label_for_tier
 

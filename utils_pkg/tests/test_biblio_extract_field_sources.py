@@ -36,7 +36,7 @@ def test_highest_precedence_tier_labels_each_field():
     assert field_sources["title"] == "doi"
     assert field_sources["year"] == "pdfmeta"
     assert field_sources["url"] == "pdfmeta"
-    assert field_sources["keywords"] == "pdftext"
+    assert field_sources["keywords"] == "regex"
     assert result["_sources"] == ["doi-service", "pdf-info", "regex"]
 
 
@@ -51,7 +51,7 @@ def test_empty_tier_value_does_not_claim_a_field():
     field_sources = result[FIELD_SOURCE_KEY]
 
     assert result["title"] == "Regex Title"
-    assert field_sources["title"] == "pdftext"
+    assert field_sources["title"] == "regex"
     assert "authors" not in result
     assert "doi-service" not in result["_sources"]
 
@@ -95,13 +95,13 @@ def test_url_index_inherits_urls_label():
     assert "url_3" not in field_sources
 
 
-def test_filename_stem_fallback_title_is_unknown():
-    """The stem title fallback carries no bibliographic source."""
+def test_filename_stem_fallback_title_is_labelled_filename_stem():
+    """The stem title fallback carries the filename-stem process label."""
     result = _merge_tiers([], None, {}, "SinhaEtAl2025.pdf")
     logger.info(f"stem fallback result: {result}")
 
     assert result["title"] == "SinhaEtAl2025"
-    assert result[FIELD_SOURCE_KEY]["title"] == "unknown"
+    assert result[FIELD_SOURCE_KEY]["title"] == "filename-stem"
     assert "unknown" in SOURCE_LABELS
 
 
@@ -135,5 +135,5 @@ def test_from_text_records_valid_field_sources():
     assert field_sources
     assert set(field_sources.values()) <= SOURCE_LABELS
     assert all(not key.startswith("_") for key in field_sources)
-    assert field_sources.get("keywords") == "pdftext"
+    assert field_sources.get("keywords") == "regex"
     assert result["_metadata_complete"] is False

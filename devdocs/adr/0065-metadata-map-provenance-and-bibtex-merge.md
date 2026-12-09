@@ -34,7 +34,7 @@ versioned block written to the `DEFAULT` entry of the metadata map:
 ```json
 "_provenance": {
   "version": 1,
-  "fields": {"title": "pdftext", "year": "pdfmeta", "doi": "doi"}
+  "fields": {"title": "docling", "year": "pdfmeta", "doi": "doi"}
 }
 ```
 
@@ -44,9 +44,15 @@ to the answer LLM. Labels come from a small, fixed set:
 
 - `doi` -- a resolved DOI record (tier `doi-service`)
 - `pdfmeta` -- the PDF Info dict (tier `pdf-info`)
-- `pdftext` -- text/layout extraction, including the chunk-heading title
-  fallback (`docling`, `layout-regex`, `regex`, `chunk-heading`)
-- `unknown` -- no attributable source, e.g. the filename-stem title fallback
+- `docling` -- Docling's structured metadata (tier `docling`)
+- `layout-regex` -- regex over the layout-region text (tier `layout-regex`)
+- `regex` -- regex over the full document text (tier `regex`)
+- `chunk-heading` -- the first chunk heading used as a title fallback
+  (tier `chunk-heading`)
+- `filename-stem` -- the filename stem used as a last-resort title
+  (tier `filename-stem`)
+- `bibtex` -- a field imported by `map-bib` (tier `bibtex`)
+- `unknown` -- no attributable source
 
 An unrecognised tier or label collapses to `unknown` instead of failing, so a
 newly added tier can never break the block.
@@ -122,8 +128,10 @@ year normalisation, the `problems` report contract, and the
   patching the map by hand.
 - The metadata map grows by one small, versioned, non-authoritative block per
   file; existing maps stay valid and lint unchanged.
-- The label set is deliberately coarse. Finer labels can be added by bumping
-  `PROVENANCE_VERSION` without breaking existing readers.
+- The label set names the extraction process that produced each field
+  (`doi`, `pdfmeta`, `docling`, `layout-regex`, `regex`, `chunk-heading`,
+  `filename-stem`, `bibtex`), so a reviewer can see which stage won a field.
+  The block shape is unchanged, so `PROVENANCE_VERSION` stays 1.
 - `map-bib` must extend `TIER_TO_LABEL` (or fall back to `unknown`) so imported
   fields stay inside the same contract.
 
@@ -137,6 +145,5 @@ unlabelled, and an optional label distribution -- computed from a new
 over source-file entries only, so heading-keyed map entries cannot inflate the
 total, and the summary never affects the exit status.
 
-Backfilling maps written before the block existed, and finer labels behind a
-`PROVENANCE_VERSION` bump, remain deferred (tracked in
-`devdocs/backlog.md`).
+Backfilling maps written before the block existed remains deferred (tracked in
+`devdocs/backlog.md`); the finer per-process labels are now implemented.

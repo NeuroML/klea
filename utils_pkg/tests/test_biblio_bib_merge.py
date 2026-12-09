@@ -65,8 +65,8 @@ def _map() -> dict:
                 PROVENANCE_KEY: {
                     "version": PROVENANCE_VERSION,
                     "fields": {
-                        "title": "pdftext",
-                        "authors": "pdftext",
+                        "title": "docling",
+                        "authors": "docling",
                         "year": "pdfmeta",
                         "doi": "doi",
                         "journal": "doi",
@@ -184,8 +184,8 @@ def test_existing_provenance_labels_are_preserved():
     default = data["SinhaEtAl2025.pdf"]["DEFAULT"]
     provenance = get_field_provenance(default)
     logger.info(f"provenance: {provenance}")
-    assert provenance["title"] == "pdftext"
-    assert provenance["authors"] == "pdftext"
+    assert provenance["title"] == "docling"
+    assert provenance["authors"] == "docling"
     assert provenance["year"] == "pdfmeta"
     assert provenance["doi"] == "doi"
     assert provenance["journal"] == "doi"
@@ -217,7 +217,7 @@ def test_overwrite_replaces_conflicting_values():
     provenance = get_field_provenance(default)
     assert provenance["year"] == "bibtex"
     assert provenance["authors"] == "bibtex"
-    assert provenance["title"] == "pdftext"
+    assert provenance["title"] == "docling"
     # The overwritten DOI label still wins; doi itself was not rewritten.
     assert provenance["doi"] == "doi"
     assert {item["field"] for item in report["conflicts"]} == {"authors", "year"}

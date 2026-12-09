@@ -30,7 +30,17 @@ def test_constants():
     assert FIELD_SOURCE_KEY == "_field_sources"
     assert PROVENANCE_VERSION == 1
     assert SOURCE_LABELS == frozenset(
-        {"doi", "pdfmeta", "pdftext", "bibtex", "unknown"}
+        {
+            "doi",
+            "pdfmeta",
+            "docling",
+            "layout-regex",
+            "regex",
+            "chunk-heading",
+            "filename-stem",
+            "bibtex",
+            "unknown",
+        }
     )
 
 
@@ -40,8 +50,14 @@ def test_label_for_tier_maps_known_tiers():
         assert label_for_tier(tier) == label
     assert label_for_tier("doi-service") == "doi"
     assert label_for_tier("pdf-info") == "pdfmeta"
-    for tier in ("docling", "layout-regex", "regex", "chunk-heading"):
-        assert label_for_tier(tier) == "pdftext"
+    for tier in (
+        "docling",
+        "layout-regex",
+        "regex",
+        "chunk-heading",
+        "filename-stem",
+    ):
+        assert label_for_tier(tier) == tier
     assert label_for_tier("bibtex") == "bibtex"
 
 
@@ -52,6 +68,7 @@ def test_label_for_tier_unknown_default():
         assert label_for_tier(tier) == "unknown"
     assert "unknown" in SOURCE_LABELS
     assert "bibtex" in SOURCE_LABELS
+    assert "filename-stem" in SOURCE_LABELS
 
 
 def test_bibtex_label_round_trips_through_provenance():
@@ -69,14 +86,14 @@ def test_bibtex_label_round_trips_through_provenance():
 def test_build_provenance_block_happy_path():
     """A per-field map becomes a versioned block with the same labels."""
     block = build_provenance_block(
-        {"title": "pdftext", "authors": "pdftext", "year": "pdfmeta"}
+        {"title": "docling", "authors": "docling", "year": "pdfmeta"}
     )
     logger.info(f"block: {block}")
     assert block == {
         "version": PROVENANCE_VERSION,
         "fields": {
-            "title": "pdftext",
-            "authors": "pdftext",
+            "title": "docling",
+            "authors": "docling",
             "year": "pdfmeta",
         },
     }
@@ -94,19 +111,19 @@ def test_build_provenance_block_skips_internal_keys():
     """Internal underscore keys never appear in the block."""
     block = build_provenance_block(
         {
-            "title": "pdftext",
-            "_metadata_complete": "pdftext",
+            "title": "docling",
+            "_metadata_complete": "docling",
             "_sources": "doi",
         }
     )
     logger.info(f"filtered block: {block}")
-    assert block["fields"] == {"title": "pdftext"}
+    assert block["fields"] == {"title": "docling"}
     assert all(not key.startswith("_") for key in block["fields"])
 
 
 def test_build_provenance_block_derives_url_doi_from_doi():
     """``url_doi`` inherits the ``doi`` field's label."""
-    block = build_provenance_block({"doi": "doi", "title": "pdftext"})
+    block = build_provenance_block({"doi": "doi", "title": "docling"})
     assert block["fields"]["doi"] == "doi"
     assert block["fields"]["url_doi"] == "doi"
 
@@ -114,21 +131,21 @@ def test_build_provenance_block_derives_url_doi_from_doi():
 def test_build_provenance_block_url_index_inherits_urls_label():
     """A ``url_<n>`` key inherits the ``urls`` field's label."""
     block = build_provenance_block(
-        {"urls": "pdftext", "url_1": "unknown", "url_2": "unknown"}
+        {"urls": "docling", "url_1": "unknown", "url_2": "unknown"}
     )
     logger.info(f"derived block: {block}")
-    assert block["fields"]["url_1"] == "pdftext"
-    assert block["fields"]["url_2"] == "pdftext"
-    assert block["fields"]["urls"] == "pdftext"
+    assert block["fields"]["url_1"] == "docling"
+    assert block["fields"]["url_2"] == "docling"
+    assert block["fields"]["urls"] == "docling"
 
 
 def test_get_field_provenance_happy_path():
     """A well-formed block round-trips through the reader."""
-    block = build_provenance_block({"title": "pdftext", "doi": "doi"})
+    block = build_provenance_block({"title": "docling", "doi": "doi"})
     metadata = {"title": "A title", PROVENANCE_KEY: block}
     provenance = get_field_provenance(metadata)
     logger.info(f"provenance: {provenance}")
-    assert provenance["title"] == "pdftext"
+    assert provenance["title"] == "docling"
     assert provenance["doi"] == "doi"
     assert provenance["url_doi"] == "doi"
 
@@ -163,8 +180,8 @@ def test_get_field_provenance_filters_invalid_labels():
     metadata = {
         PROVENANCE_KEY: {
             "version": PROVENANCE_VERSION,
-            "fields": {"title": "pdftext", "year": "from-mars"},
+            "fields": {"title": "docling", "year": "from-mars"},
         }
     }
     provenance = get_field_provenance(metadata)
-    assert provenance == {"title": "pdftext"}
+    assert provenance == {"title": "docling"}

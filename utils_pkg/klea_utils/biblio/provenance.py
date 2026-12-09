@@ -29,17 +29,31 @@ FIELD_SOURCE_KEY = "_field_sources"
 #: Schema version stamped into every provenance block.
 PROVENANCE_VERSION = 1
 
-#: The only labels a field's provenance may carry.
-SOURCE_LABELS = frozenset({"doi", "pdfmeta", "pdftext", "bibtex", "unknown"})
+#: The only labels a field's provenance may carry: one per extraction tier,
+#: so the block names the process that produced a field.
+SOURCE_LABELS = frozenset(
+    {
+        "doi",
+        "pdfmeta",
+        "docling",
+        "layout-regex",
+        "regex",
+        "chunk-heading",
+        "filename-stem",
+        "bibtex",
+        "unknown",
+    }
+)
 
-#: Extraction tier label (as recorded in ``_sources``) -> coarse source label.
+#: Extraction tier label (as recorded in ``_sources``) -> provenance label.
 TIER_TO_LABEL: dict[str, str] = {
     "doi-service": "doi",
     "pdf-info": "pdfmeta",
-    "docling": "pdftext",
-    "layout-regex": "pdftext",
-    "regex": "pdftext",
-    "chunk-heading": "pdftext",
+    "docling": "docling",
+    "layout-regex": "layout-regex",
+    "regex": "regex",
+    "chunk-heading": "chunk-heading",
+    "filename-stem": "filename-stem",
     "bibtex": "bibtex",
 }
 
@@ -59,7 +73,7 @@ __all__ = [
 
 
 def label_for_tier(tier: str) -> str:
-    """Return the coarse source label for an extraction *tier*.
+    """Return the provenance label for an extraction *tier*.
 
     Unknown tiers map to ``"unknown"`` so a newly added tier never breaks
     the block; it simply carries no more specific provenance.

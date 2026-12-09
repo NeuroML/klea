@@ -771,6 +771,3 @@ remaining ordered phases and deferred items.
 - Backfill `_provenance` blocks for metadata maps written before the block
   existed, so their fields gain a recorded extraction tier instead of reading
   as `unknown`.
-- Add finer provenance labels than the current coarse `doi`/`pdfmeta`/`pdftext`/
-  `bibtex`/`unknown` set, behind a `PROVENANCE_VERSION` bump so existing readers
-  keep falling back safely.

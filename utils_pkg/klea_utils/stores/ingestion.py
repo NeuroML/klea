@@ -460,8 +460,8 @@ class StoresBuilder:
         # _field_sources is internal and must never reach the written map;
         # collapse it into a versioned _provenance block instead.  Two title
         # labels are applied here because those overrides happen outside the
-        # extraction merge loop: a chunk-heading title is PDF text, and the
-        # filename-stem fallback has no bibliographic source.
+        # extraction merge loop: a chunk-heading title is labelled
+        # chunk-heading, and the filename-stem fallback filename-stem.
         raw_field_sources = default_metadata.pop(FIELD_SOURCE_KEY, {})
         if isinstance(raw_field_sources, dict):
             field_sources = dict(raw_field_sources)
@@ -470,7 +470,7 @@ class StoresBuilder:
         title = default_metadata.get("title")
         if isinstance(title, str):
             if title == Path(file_name).stem:
-                field_sources["title"] = "unknown"
+                field_sources["title"] = label_for_tier("filename-stem")
             elif field_sources.get("title") in (None, "unknown"):
                 heading_title = _first_heading_title(docs)
                 if heading_title and title == heading_title:
