@@ -73,7 +73,9 @@ here:
    a separate, loopback-only runtime carrier (cwd/env/interpreter) that is
    explicitly never placed in graph state.
 3. The assurance literal implemented in state is `unverified`, not
-   `unassured`; it defaults to `unverified` and nothing sets `verified`.
+   `unassured`; it defaults to `unverified` and is derived at the answer
+   delivery node, so it becomes `verified` only for a fully verified
+   evidence-requiring scientific run.
 4. The files assert the additive relationship explicitly (ADR-0035 near line
    187 and ADR-0036 sections on the boundary: "the scientific path is the
    general base plus an additive correctness layer").  The single-graph
@@ -99,8 +101,9 @@ Dissolved:
   never downgrade.  Only the ask itself is open (`ModeDecision`,
   `ModeInformer` and `Mode.note` already exist as a skeleton).
 - (5) "Assurance is never set to verified."  The field exists
-  (`Mode.assurance`, default `unverified`); the deferral is explicit and
-  correct while no verification exists.
+   (`Mode.assurance`, default `unverified`) and the aggregate now sets it:
+   the answer delivery node derives `verified` from the run's own claim and
+   evidence records, and every other run keeps `unverified`.
 - (6) "The C4 diagram shows a scientific layer that does not exist."  The
   layer is draft/proposed, so the depiction is aspirational; a caption or
   pointer is documentation hygiene, not a design conflict.
@@ -113,8 +116,9 @@ Dissolved:
   tool for general, in-process compulsory node for scientific, one shared
   resolver) is drafted but unratified.
 - (11) "Accepted correctness invariants without implementation."  ADR-0029
-  states invariants as requirements with no confirmation claim; only the
-  operational evaluator exists and assurance stays `unverified`.
+   states invariants as requirements with no confirmation claim; the
+   operational evaluator and the claim verifier exist, and assurance stays
+   `unverified` unless every claim that can verify does.
 
 Amended (a real open decision, not a contradiction):
 
@@ -274,8 +278,9 @@ ADR-0030 stay `accepted`, ADR-0035 and ADR-0036 stay `proposed`.
    verification may set `verified`, everything else stays `unverified`.
    Rationale: ADR-0030 makes assurance structured state
    (scientific-mode.md:39); ADR-0036 reserves `verified` for the epistemic
-   evaluator's passing results (adr/0036:60-62); the implemented literal is
-   `unverified` and nothing sets `verified` (scientific-mode.md:61-62).
+   evaluator's passing results (adr/0036:60-62); the implemented literal
+   defaults to `unverified`, and the delivery node's pure aggregate
+   (`assurance_from_run`) sets `verified` only for a fully verified run.
    Status: decided as the rule (section 9.3, "Verdict writer and assurance
    conditions").  Only the planned `Verifying claims` node writes
    `claim_verification` verdicts (its `_update_state` is the sole writer of
@@ -813,7 +818,16 @@ and when the run-level assurance may become `verified`.
   rendering the claim, its `origin`, its `cited_step` or `user_attribution` and
   its `reason` with no locator, and never rewrites or authors a verdict.
 - **When `verified` is set.** Only when every claim of every evidence-requiring
-  step verifies; otherwise assurance stays the literal `unverified`.
+  step verifies; otherwise assurance stays the literal `unverified`.  The
+  aggregate is implemented as the pure `assurance_from_run` helper in
+  `agent_pkg/klea_agent/nodes/verifying_claims.py`, and `AnswerUser.execute`
+  writes its result onto `mode` at the single delivery point.  "Every claim"
+  means every claim that can verify, i.e. every `store` claim (a
+  `user_supplied` claim is attributed and a `prior_work` claim's verdict is
+  left to `Evaluating`), and at least one such claim must exist.  A run with
+  no record, a failed or recordless evidence step, or any non-verified store
+  claim stays `unverified`, as do general mode and the refused, held and
+  cancelled terminals.
 - **Two values suffice.** Per-claim granularity is carried by the records, so
   the run-level assurance needs only `verified`/`unverified`.
   `EvaluationSchema` gains neither `claim_coverage` nor `claim_reason`; the

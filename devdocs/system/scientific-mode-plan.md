@@ -12,7 +12,7 @@ place.  The decisions of record stay in the ADR; this plan adds no
 obligation the ADR does not already carry, it only sequences the
 implementation and records what is still open.
 
-Last updated: 2026-12-08.
+Last updated: 2026-12-09.
 
 ## Scope
 
@@ -298,6 +298,24 @@ no longer written only at task entry.
 **Artefacts.** `agent_pkg/klea_agent/nodes/verifying_claims.py` (the pure
 aggregate), `agent_pkg/klea_agent/nodes/answer_user.py` (the write site), and
 tests.
+
+**Status.** Done (2026-12-09).  The pure `assurance_from_run` in
+`agent_pkg/klea_agent/nodes/verifying_claims.py` derives the two-valued label
+from the run's own records, and `AnswerUser.execute`
+(`agent_pkg/klea_agent/nodes/answer_user.py`), the last node on every answer
+path, writes the derived label onto `mode` only when it differs from the
+checkpointed one, preserving `requested`, `resolved`, `note` and
+`general_locked`; the held, refused and cancelled terminals never reach it and
+keep `unverified`.  It returns `verified` only for a scientific run with a
+non-empty record set where every evidence step has a record, no evidence step
+is a failed-only lookup, and at least one `store` claim exists with every
+`store` claim `verified`; `user_supplied` and `prior_work` records do not
+block, per the reading recorded in the scope above.  Verification: 50 targeted
+tests pass across `tests/test_assurance_aggregate.py`,
+`tests/test_answer_user.py` and `tests/test_verifying_claims.py`; `ruff check`,
+`ruff format --check` and the import-sort check are clean; and `ty check`
+reports no diagnostic in a touched file (the remaining errors all sit in
+pre-existing, untouched files).
 
 ### Phase 6 - Batch the verifier over a multi-step round
 
