@@ -28,11 +28,20 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 
 from rich.text import Text
+from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
-from textual.widgets import Button, Collapsible, Input, RadioButton, RadioSet, Rule
+from textual.widgets import (
+    Button,
+    Collapsible,
+    Input,
+    RadioButton,
+    RadioSet,
+    Rule,
+    TextArea,
+)
 
 from klea_utils.ui.tui.components.buttons import action_button
 from klea_utils.ui.tui.components.input import QueryTextArea
@@ -76,7 +85,7 @@ class HitlDecisionPanel(Vertical):
     app removes it and resumes the run.  It is a sibling of the transcript (not
     a modal), so the chat stays scrollable while the ask is open.  It is
     bounded (``max-height``); only the prompt text scrolls, inside the inner
-    ``.hitl-text`` region, while the answer controls stay pinned in the
+    ``.hitl-text`` region, while the action buttons stay pinned in the
     ``.hitl-footer`` row so a long plan/digest cannot hide them.
     """
 
@@ -135,7 +144,7 @@ class HitlDecisionPanel(Vertical):
         max-height: 8;
         border: tall $primary 40%;
         background: $primary 15%;
-        margin-top: 0;
+        margin-top: 1;
         /* Keep the buttons below the field from sitting flush against it. */
         margin-bottom: 1;
     }
@@ -203,8 +212,9 @@ class HitlPanel(HitlDecisionPanel):
     def compose(self) -> ComposeResult:
         """Compose the review or input form.
 
-        Only the prompt text lives in the scrolling ``.hitl-text`` region; the
-        answer fields and the action buttons are composed into the pinned
+        Only the prompt text lives in the scrolling ``.hitl-text`` region,
+        together with an input ask's answer fields, which sit under their own
+        questions; only the action buttons are composed into the pinned
         ``.hitl-footer`` row so a long plan/digest cannot push them off screen.
         """
         kind = self.ask.get("kind", "input")
@@ -289,7 +299,6 @@ class HitlPanel(HitlDecisionPanel):
             submit_on_enter=False,
             placeholder="Feedback (required to revise)",
         )
-        yield SelectableStatic("", id="hitl-feedback-hint", classes="hitl-hint")
         with Horizontal(classes="actions"):
             yield action_button(
                 "Continue", id="hitl-approve", variant="primary", compact=True
@@ -300,7 +309,11 @@ class HitlPanel(HitlDecisionPanel):
             )
 
     def _compose_input_text(self) -> ComposeResult:
-        """Compose the input ask's prompt text (sections and questions)."""
+        """Compose the input ask's prompt text (sections and questions).
+
+        Each answer field is emitted directly under its own question, so it
+        stays inside the scrolling payload and moves with that question.
+        """
         yield from self._compose_sections()
         questions = self.ask.get("questions")
         if not isinstance(questions, list) or not questions:
@@ -313,11 +326,12 @@ class HitlPanel(HitlDecisionPanel):
             if index:
                 yield Rule(classes="hitl-question-divider")
             yield SelectableStatic(str(question.get("question", "")))
+            # The answer field sits inside the scrolling payload directly under
+            # its question; only the action buttons stay pinned in the footer.
+            yield Input(id=f"hitl-answer-{index}")
 
     def _compose_input_controls(self) -> ComposeResult:
-        """Compose the input ask's answer fields and action buttons."""
-        for index in range(len(self._questions)):
-            yield Input(id=f"hitl-answer-{index}")
+        """Compose the input ask's action buttons (the fields live with their questions)."""
         with Horizontal(classes="actions"):
             yield action_button(
                 "Answer", id="hitl-answer", variant="primary", compact=True
@@ -327,10 +341,28 @@ class HitlPanel(HitlDecisionPanel):
             )
 
     def on_mount(self) -> None:
-        """Focus the first field: the feedback textarea, else the first input."""
+        """Focus the first field and gate Revise on the initial feedback text."""
         fields = list(self.query(Input)) or list(self.query(QueryTextArea))
         if fields:
             fields[0].focus()
+        # A review ask's Revise button is inert until the feedback field holds
+        # non-blank text: the dimmed disabled state is the "feedback required"
+        # cue (the field's placeholder repeats it), so no always-present hint
+        # row has to reserve space between the field and the buttons.
+        for button in self.query("#hitl-revise"):
+            button.disabled = True
+
+    @on(TextArea.Changed)
+    def on_feedback_changed(self, event: TextArea.Changed) -> None:
+        """Toggle Revise as the review feedback field is filled or emptied.
+
+        :param event: The ``TextArea.Changed`` event.
+        """
+        if event.text_area.id != "hitl-feedback":
+            return
+        feedback = event.text_area.text or ""
+        for button in self.query("#hitl-revise"):
+            button.disabled = not feedback.strip()
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         """Post the decision for the pressed button.
@@ -343,12 +375,10 @@ class HitlPanel(HitlDecisionPanel):
         elif button_id == "hitl-revise":
             field = self.query_one("#hitl-feedback", QueryTextArea)
             feedback = field.text or ""
-            hint = self.query_one("#hitl-feedback-hint", SelectableStatic)
             if not feedback.strip():
-                hint.update("Feedback (required to revise)")
+                # Safety net: the disabled button normally cannot be pressed.
                 field.focus()
                 return
-            hint.update("")
             self.post_message(
                 self.Decided(HitlDecision({"decision": "revise", "feedback": feedback}))
             )

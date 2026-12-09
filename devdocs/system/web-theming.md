@@ -268,21 +268,25 @@ themes:
   height of an ancestor.  Its `.hitl-ask-body` restores the `margin` and
   `line-height` that the code-block reset collapses, but the body itself neither
   scrolls nor carries any height cap.
-- `.hitl-ask .hitl-ask-text` / `.hitl-ask .hitl-ask-footer` -- the prompt text
-  and the answer controls of all three web HITL forms: the review/input ask and
-  the path-permission form (`chat_area.py`), and the state editor
-  (`state_edit.py`).  The prompt body sits in a `hitl-ask-text` column, which is
+- `.hitl-ask .hitl-ask-text` / `.hitl-ask .hitl-ask-footer` -- the scrolling
+  prompt region and the pinned action controls of the web HITL forms: the
+  review/input ask and the path-permission form (`chat_area.py`), and the state
+  editor (`state_edit.py`).  The body sits in a `hitl-ask-text` column, which is
   the only region that scrolls: it carries a definite `40vh` `max-height`
   (`vh`, not a percentage, so it resolves without any ancestor height and does
   not depend on the pane's layout -- the same recipe as
   `.inspector-entry-body`) plus `overflow-y: auto` with
   `overscroll-behavior: contain`, so its scroll never chains into the
-  transcript.  The Submit/Cancel or Save/Cancel controls stay in a
-  `hitl-ask-footer` column laid out directly below the text region in normal
-  flow and declared `flex: none`, so it never shrinks; because nothing clips the
-  ask, those controls stay visible however long the prompt is and whatever the
-  pane height.  Like `.status-entry-body` these are plain (unlayered) layout
-  rules, not colour rules, so they need no `@layer overrides`.
+  transcript.  In the input ask the answer fields render inside that scrolling
+  region directly under each question, one per `.hitl-question-set`, so the
+  fields scroll with their questions while only the Answer/Cancel buttons stay
+  in the `hitl-ask-footer` column; the review/permission and state-editor
+  controls remain in the footer.  The footer sits directly below the text
+  region in normal flow and is declared `flex: none`, so it never shrinks;
+  because nothing clips the ask, those controls stay visible however long the
+  prompt is and whatever the pane height.  Like `.status-entry-body` these are
+  plain (unlayered) layout rules, not colour rules, so they need no
+  `@layer overrides`.
 - `.hitl-question-set` -- the wrapper around one question and its input in a
   multi-question ask.  Consecutive sets are separated by an adjacent-sibling
   `border-top` rule (`.hitl-question-set + .hitl-question-set`), so N
