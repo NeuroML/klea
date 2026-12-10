@@ -181,13 +181,13 @@ def register_tools(mcp: FastMCP, modules: list[ModuleType]):
             # no hints carries no annotations object.
             annotations_kwargs: dict[str, Any] = {}
             if metadata.read_only is not None:
-                annotations_kwargs["readOnlyHint"] = metadata.read_only
+                annotations_kwargs["read_only_hint"] = metadata.read_only
             if metadata.destructive is not None:
-                annotations_kwargs["destructiveHint"] = metadata.destructive
+                annotations_kwargs["destructive_hint"] = metadata.destructive
             if metadata.idempotent is not None:
-                annotations_kwargs["idempotentHint"] = metadata.idempotent
+                annotations_kwargs["idempotent_hint"] = metadata.idempotent
             if metadata.open_world is not None:
-                annotations_kwargs["openWorldHint"] = metadata.open_world
+                annotations_kwargs["open_world_hint"] = metadata.open_world
             if annotations_kwargs:
                 kwargs["annotations"] = ToolAnnotations(**annotations_kwargs)
 

@@ -4,7 +4,7 @@ Consolidated open-work backlog, so deferred items are not lost across dated
 session logs (`.agents/`).  Add items here when a session defers something;
 remove them when implemented (git log records the work).
 
-Last updated: 2026-12-04.
+Last updated: 2026-12-08.
 
 ## Cancellation / concurrency
 
@@ -129,6 +129,19 @@ Last updated: 2026-12-04.
   Job Objects on Windows) or a `psutil`-style recursive walk, which adds a
   dependency and stays racy.  Both callers work without it: a timeout is
   reported and never halts the run.  See ADR-0038 and ADR-0062.
+- FastMCP task-based API for tool-call cancellation, **deferred** (investigated
+  but not adopted): adopting the MCP tasks extension as the cancellation
+  mechanism is deferred because `fastmcp_tasks` is not importable on the
+  installed stack (fastmcp 4.2.8 / mcp 2.3.0), the bundled server would need
+  `TasksExtension` registered plus `task=True` tools, the Docket `memory://`
+  backend is ephemeral and single-process, and task cancellation is
+  cooperative, so it adds nothing over the courtesy `notifications/cancelled`
+  the MCP SDK client sends on abandon plus the per-call timeout backstop.  See
+  `system/fastmcp-task-api.md`.
+- `utils_pkg/uv.lock`: the lockfile is neither committed nor listed in
+  `.gitignore`, so a local `uv` run leaves it as an untracked leftover in
+  `git status`.  Decide once whether to commit it for reproducible installs
+  against the `fastmcp>=4` pin or to ignore it, and record the outcome.
 
 ## Scientific mode / correctness / evaluation
 
@@ -151,14 +164,6 @@ remaining ordered phases and deferred items.
   machine-checkable `criteria` predicate form and the scale-rubric pass
   threshold.  Any future judge must be opt-in, pin and record its model id,
   cache verdicts and be strictly non-gating, under its own ADR.
-- Run diagnostics record (settled), **done** in ``caa71c05``.  Known limit: a
-  handled failure still discards the ``.tmp`` tree (``run_manager.py:355``), so
-  the record survives a completed run or a hard crash only.
-
-- Retention granularity, **done**: deferred known current limitations (recorded
-  in the Retention bullet of `devdocs/system/agent-evaluation-harness.md`):
-  re-hydrating an archived run's artifacts, and a second purge horizon for
-  already-archived runs.
 - Provider credentials are additive only, **accepted**: applying a run's models
   stores one key per provider that needs one and no inverse route exists to
   remove a written credential, so a failed setup path can leave a stored key
@@ -756,6 +761,15 @@ remaining ordered phases and deferred items.
   `_get_default_error_result` returns an all-default `RetrievalQueryOutput()`
   (empty `search_query`); decide whether that should degrade to a clear
   failure/known sentinel.
+- FastMCP v4 warning cleanup in the bundled-server tests, **deferred**: the
+  annotation-hint test still emits `FastMCPDeprecationWarning` during the
+  suite (reported at `utils_pkg/tests/test_bundled_server.py:251` and `:255`,
+  where the assertions are already snake_case: `read_only_hint` /
+  `destructive_hint` / `open_world_hint`).  The only camelCase remnants in the
+  test tree are docstrings -- `readOnlyHint` at `test_bundled_server.py:236-237`,
+  `inputSchema` at `utils_pkg/tests/test_graph_base.py:207`, `mimeType` at
+  `utils_pkg/tests/test_nodes_tools_caller.py:1101` -- so this is warning-level
+  cleanup, not a failing test (the suite's 6 failures are GPU/logger/TUI).
 
 ## Frontends / TUI (deferred commands)
 

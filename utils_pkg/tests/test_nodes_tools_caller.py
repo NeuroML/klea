@@ -1103,7 +1103,7 @@ def test_tool_display_entries_from_image_content_block():
     tool_calls = [ToolCallSchema(tool="plot")]
     results = [
         CallToolResult(
-            content=[ImageContent(type="image", data="BBBB", mimeType="image/png")],
+            content=[ImageContent(type="image", data="BBBB", mime_type="image/png")],
             structured_content=None,
             meta=None,
         )
