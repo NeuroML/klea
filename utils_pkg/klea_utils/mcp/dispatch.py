@@ -319,6 +319,20 @@ async def _call_tool(
     both cases the MCP SDK client sends the courtesy
     ``notifications/cancelled`` so the server stops running the tool.
 
+    Cancellation: Klea issues no ``client.cancel`` call and keeps no
+    request-id bookkeeping of its own.  The trigger is abandoning the
+    ``client.call_tool(...)`` await, either because the enclosing task is
+    cancelled (the user stopped the run) or because the ``timeout=`` Klea
+    passes expires.  The installed MCP SDK then handles that abandon with
+    ``cancel_on_abandon`` (enabled by default), emitting
+    ``notifications/cancelled`` with its own wire request id in a shielded,
+    time-bounded write.  That notification is deliberately not sent for
+    ``initialize``/server discovery, for calls that opt out, or for requests
+    never written to the wire.  Over streamable HTTP it additionally aborts
+    that request's POST.  At Klea's boundary nothing changes:
+    ``_is_timeout_error`` still maps the SDK timeout to the synthetic
+    non-halting timeout result.
+
     :param client: The connected MCP client.
     :param call: The tool call to make.
     :param timeout: Per-call timeout in seconds, or ``None``.
