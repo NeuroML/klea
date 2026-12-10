@@ -1425,7 +1425,7 @@ class KleaAgentState(BaseGraphSchema):
             if step.kind == "review":
                 line += "  (human review)"
             lines.append(line)
-        body = "\n".join(lines) or "(no pending steps)"
+        body = "\n\n".join(lines) or "(no pending steps)"
         count = _count(len(work_pending), "step")
         sections: list[dict[str, str]] = []
         progress = self.review_progress.strip()
