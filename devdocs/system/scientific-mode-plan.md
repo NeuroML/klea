@@ -12,7 +12,7 @@ place.  The decisions of record stay in the ADR; this plan adds no
 obligation the ADR does not already carry, it only sequences the
 implementation and records what is still open.
 
-Last updated: 2026-12-09.
+Last updated: 2026-12-10.
 
 ## Scope
 
@@ -321,7 +321,9 @@ pre-existing, untouched files).
 
 **Scope.** Verify every step a homogeneous batch dispatches in one round (a
 per-step claim map) instead of only the first `pending` step, mirroring the
-deferred `Reasoning` batching under ADR-0041.
+deferred `Reasoning` batching under ADR-0041, and make the same round-based
+move on the retrieval side: one per-round decision call carrying one
+`EvidenceStepDecision` per step, then a per-step lookup inside that same label.
 
 **Dependency.** Phase 3, and Phase 4 so the cannot-ground ask can block
 several steps.
@@ -329,8 +331,41 @@ several steps.
 **Exit criteria.** A two-step round yields records for both steps; the ask
 still fires exactly once.
 
-**Artefacts.** `agent_pkg/klea_agent/nodes/verifying_claims.py` and its
-prompt pair, and tests.
+**Artefacts.** `agent_pkg/klea_agent/nodes/verifying_claims.py` and its prompt
+pair, `agent_pkg/klea_agent/nodes/retrieving_evidence.py` and its prompt pair,
+and tests.
+
+**Status.** Done (2026-12-10).  The verifier half landed in `6f3b4aea` and was
+extended in `f45e2826`; the retrieval half, the prompt layout and the schema
+hygiene landed in `f45e2826`.  The verifier
+(`agent_pkg/klea_agent/nodes/verifying_claims.py`) makes a single call
+over `plan.next_batch(MAX_BATCH_STEPS)` and returns one record list per step,
+each record carrying its `step_number`, its per-step `expected_domain` and its
+verdict; it synthesises an explicit `NO_CLAIM_TEXT`/`NO_CLAIM_REASON` record
+for a selected step the model omits and rejects a record for a step it was not
+given.  The retrieval side
+(`agent_pkg/klea_agent/nodes/retrieving_evidence.py`) makes one decision call
+per round (one `EvidenceStepDecision` per step) and then performs the per-step
+lookup, writing `evidence`, `evidence_domain` and `evidence_attempts` per step,
+capping each step at `MAX_RETRIEVALS`, and raising one combined cannot-ground
+ask for the capped steps of the round; the node docstring is corrected and the
+decision schema carries no prose description fields.  Both prompt pairs were
+re-laid out static-to-system with the dynamic placeholders last.  Verification:
+162 `agent_pkg` tests and 2 schema-hygiene tests pass, `ruff check` and
+`ruff format --check` are clean, `ty check` stays at the 46-diagnostic
+pre-existing baseline with no diagnostic in a touched file, and the work is
+committed as `f45e2826`.
+
+**Follow-up.** Two things need a second look before the frontend phase.  (a) A
+round's per-step lookups still run sequentially inside the single node
+invocation: `manager.retrieve` is synchronous and `BaseLLMNode.execute` applies
+the result through a synchronous `_update_state`.  A round is capped at
+`MAX_BATCH_STEPS` (8) local store queries, so this is not a bottleneck, and the
+deferred limitation is tracked in the backlog for the parallel-retrieval
+follow-up.  (b) Batching changed the cannot-ground ask behaviour: a round now
+raises one combined `needs_input` plan update that blocks every capped step of
+the round, and a synthesised `NO_CLAIM` record never raises it, so the ask
+semantics need a second look before the frontend renders them.
 
 ### Phase 7 - Frontend scientific UX
 

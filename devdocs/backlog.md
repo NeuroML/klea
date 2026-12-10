@@ -141,13 +141,35 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
   `unverified`.  The two-valued aggregate over `claim_verification` and the
   Evaluator's operational verdicts is the open work Phase 5 sequences.
 
-- Verifier batching (ADR-0065, Phase 6 of
-  `system/scientific-mode-plan.md`): scheduled to Phase 6, not yet
-  implemented.  `Verifying claims` resolves only the first `pending` plan step
-  from the plan frontier, so a homogeneous batch that dispatches several steps
-  in one round is verified for that single step only.  Batching the verifier
-  over the whole round (a per-step claim map, mirroring the deferred `Reasoning`
-  batching under ADR-0041) is the work Phase 6 sequences.
+- Verifier and retrieval batching (ADR-0065, Phase 6 of
+  `system/scientific-mode-plan.md`): **done** in `f45e2826`.  `Verifying claims`
+  now makes one call over `plan.next_batch(MAX_BATCH_STEPS)` and writes a
+  per-step claim map, synthesising an explicit `NO_CLAIM` record for an omitted
+  selected step and rejecting a stray record, and `Retrieving evidence` makes
+  one per-round decision call (one `EvidenceStepDecision` per step) followed by
+  the per-step lookup, cap and combined cannot-ground ask.  Both prompt pairs
+  now put the static layout in the system prompt with the dynamic placeholders
+  last.
+
+- Sequential per-step lookups (ADR-0065, Phase 6 of
+  `system/scientific-mode-plan.md`): accepted deferred limitation.  The
+  `Retrieving evidence` round decision is one model call, but the lookups it
+  then performs run one after another inside that single node invocation:
+  `manager.retrieve` is synchronous, and `BaseLLMNode.execute` applies the
+  result through a synchronous `_update_state`.  A round is capped at
+  `MAX_BATCH_STEPS` (8) local store queries, so this is not a bottleneck.
+  Follow-up: first confirm the vector and BM25 stores support async retrieval,
+  then add an async `manager.retrieve` and/or parallelise a round's lookups.
+  The `search_stores` MCP tool is currently an async wrapper around the same
+  synchronous implementation, so it would benefit from the same work.
+
+- Cannot-ground ask semantics after batching (ADR-0065, Phase 6 of
+  `system/scientific-mode-plan.md`): needs a second look before the frontend
+  phase.  Batching changed the ask behaviour.  A round now raises one combined
+  `needs_input` plan update that blocks every capped step of the round rather
+  than the single step the node used to resolve, and a synthesised `NO_CLAIM`
+  record never raises the ask at all, so a selected step the round omitted is
+  never blocked.  Review both before the per-claim verdicts are rendered.
 
 ## Evaluation harness (`eval_pkg`)
 

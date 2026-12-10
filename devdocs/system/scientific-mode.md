@@ -571,7 +571,16 @@ general path keeps every node it has today.
   added or changed.  The in-label per-step domain and query decision is one
   merged call per batch inside that same label, over the steps the Planner
   already hands out via `next_batch` (agent_pkg/klea_agent/schemas.py:314-326);
-  it adds no label and no node.
+  it adds no label and no node.  That one round decision returns one
+  `EvidenceStepDecision` per dispatched step, and the per-step lookups then run
+  inside the same single node invocation.  Honest limitation: those lookups run
+  sequentially, because `manager.retrieve` is synchronous and
+  `BaseLLMNode.execute` applies the result through a synchronous
+  `_update_state`; a round is capped at `MAX_BATCH_STEPS` (8) local store
+  queries, so this is not a bottleneck, and the async-retrieval follow-up is
+  tracked in `devdocs/backlog.md`.  A round that spends the `MAX_RETRIEVALS` cap
+  on several steps raises one combined cannot-ground ask that blocks every
+  capped step of that round.
 - Option (i), reusing the RAG query generator, was rejected:
   `GenerateRetrievalQuery` is an LLM node (`model_role = "chat"`, temperature
   0.3, `memory=True`, generate_retrieval_query.py:40-43, :67), already
@@ -717,7 +726,11 @@ subsection supplies the concrete field shape, the container keying and the
   `depends_on` closure, and renders the records for those step numbers as one
   more optional prompt block, in the same way as the recent-tool-failures
   block.  `Verifying claims` runs before `Evaluating`, so the records are
-  present when it reads them.
+  present when it reads them.  The verifier makes that single call over
+  `plan.next_batch(MAX_BATCH_STEPS)`, not one call per step, and returns one
+  record list per step; a selected step the model omits gets a synthesised
+  explicit `NO_CLAIM` record, and a record for a step the call was not given is
+  rejected.
 - **Composition with the per-step verdicts.** The composition rule is the
   bounded re-query loop in "Bounded re-query loop for an unverified claim",
   and the writer rule is "Verdict writer and assurance conditions" below,
