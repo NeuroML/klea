@@ -386,7 +386,11 @@ deferred ADR-0041 open item.
 * ``step_outputs: dict[int, list[StepOutput]]`` (per-step results; a
   ``StepOutput.result`` is either a ``CallToolResult`` or, for a reasoning
   step, a plain ``str`` conclusion).  Plan-scoped: cleared by ``ResetState``
-  at a task boundary and by the Planner when it authors a new plan.
+  at a task boundary; when the Planner authors a new plan it retains only the
+  entries the revised plan still needs (the pending frontier's transitive
+  ``depends_on`` closure, failed and Evaluator-flagged steps, and the last
+  completed step) and drops the rest, guarded on step number, ``kind``,
+  ``suggested_tools`` and ``status``.
 * ``tool_calls`` / ``tool_results`` (current batch; shared with RAG).
 * ``tool_retry_counts: dict[int, int]`` (consecutive tool-error batches per
   step; ADaPT re-pick budget).
@@ -439,8 +443,9 @@ State lifetime is split so a bounded working set carries across a run while
 only curated results cross into later tasks:
 
 * **Plan-scoped working memory** (`step_outputs`, the retry/attempt counters)
-  is visible to later steps and cleared by ``ResetState`` at a task boundary
-  and by the Planner when it authors a new plan.
+  is visible to later steps and cleared by ``ResetState`` at a task boundary;
+  a new plan written by the Planner keeps the observations it still needs
+  (dependency-scoped retention) and drops the rest.
 * **Run-scoped plan history** (`plan_history`) is retained across plans, human
   input and review revisions within the run; ``ResetState`` clears it at a new
   task/continue boundary.

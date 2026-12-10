@@ -58,6 +58,9 @@
 - The status panes in the web and terminal clients now show the token usage broken down per model beneath the thread total, taken from the breakdown the context endpoint returns.
 - The status panes now present the token usage as a collapsible: the thread total stays visible in the heading as a compact abbreviated figure while the exact counts are kept in the expanded rows, which list the models grouped under their provider with each model's input and output totals on separate indented lines beneath it, so spend across providers can be compared at a glance, and a single divider still closes the group as part of the static usage area, so the scrolling state sections follow with no extra blank line between them. The models group now sits directly above the usage group and the two follow one another as one border-free fixed block: no separator, no blank spacer row and no drawn top border between them.
 - A reusable `klea_utils.skills` API that discovers, validates and loads skills, so any Klea package can consume them.
+- Plan review content now appears in the transcript as separate collapsed entries -- the headline with its question, then one entry per plan section -- while the ask itself is a compact action bar, so a long plan no longer crowds the answer controls.
+- A paused plan review is persisted faithfully, so a reloaded chat shows the same entries under the same ask instead of duplicating or dropping them.
+- A permission ask now shows the plan step each requested path serves when several paths are requested; a single path keeps the unchanged flat layout.
 
 
 ### Changed
@@ -97,6 +100,7 @@
 
 ### Fixed
 
+- Replanning now keeps the recorded observations of the steps the plan still needs, instead of discarding all of them.
 - The plan section heading in the terminal status pane now wraps so the whole truncated goal is readable, while every other section heading stays on a single line.
 - Web UI: the usage block's text now starts flush left with the other status-pane labels.
 - Web UI: the usage collapsible's expand arrow is now right-aligned like the chat-name collapsible's.

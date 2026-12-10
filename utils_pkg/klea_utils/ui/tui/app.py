@@ -654,6 +654,35 @@ class KleaTuiApp(App[None]):
         logger.debug("re-presenting pending interrupt: chat=%s", self.ctx.chat_id)
         self._open_hitl(pending)
 
+    async def append_plan_entries(self, ask: Mapping[str, Any]) -> None:
+        """Append a transcript row per plan section for a review ask.
+
+        The plan a review ask is about is shown in the transcript as ordinary
+        collapsible blocks (ADR-0046), so a live pause appends them here, just
+        before the panel opens.  A chat hydrated from the server already holds
+        these rows, so they are not appended twice: a row whose ``interrupt_id``
+        matches the ask's means the entries are already present.
+
+        :param ask: The interrupt ``data``.
+        """
+        # Lazy: the shared reducer is only needed when a review pause opens.
+        from klea_utils.ui.state import ensure_chat
+        from klea_utils.ui.stream_events import plan_review_messages
+
+        entries: list[Any] = plan_review_messages(ask)
+        if not entries:
+            return
+        chat = ensure_chat(self.ctx.user_id, self.ctx.chat_id)
+        interrupt_id = ask.get("interrupt_id")
+        for message in chat["messages"]:
+            if (message.get("meta") or {}).get("interrupt_id") == interrupt_id:
+                return
+        if self._screen is None:
+            return
+        chat["messages"].extend(entries)
+        for message in entries:
+            await self._screen.append_message(message)
+
     async def submit(self, text: str) -> None:
         """Route submitted *text*: an escaped slash, a command, or a query.
 
@@ -1087,8 +1116,15 @@ class KleaTuiApp(App[None]):
     def _on_hitl_decided(self, event: HitlDecisionPanel.Decided) -> None:
         """Remove the answered panel, restore the composer, and resume.
 
+        A second ``Decided`` (for example Escape after a button press) finds no
+        live ask -- the panel is already removed and the interrupt id consumed
+        -- so it is ignored instead of appending a second decision or resuming
+        the same run twice.
+
         :param event: The panel's ``Decided`` message.
         """
+        if self._hitl_panel is None and self._hitl_id is None:
+            return
         if self._hitl_panel is not None:
             self._hitl_panel.remove()
             self._hitl_panel = None
@@ -1133,10 +1169,14 @@ class KleaTuiApp(App[None]):
         if screen is not None:
             await screen.append_message(chat["messages"][-1])
         chat.pop("interrupt", None)
+        # Consume the interrupt id once, so a later duplicate ``Decided``
+        # (Escape after a button press) cannot answer the same interrupt again.
+        interrupt_id = self._hitl_id
+        self._hitl_id = None
         self.start_run(
             "",
             interrupt_response=decision.response,
-            interrupt_id=self._hitl_id,
+            interrupt_id=interrupt_id,
             interrupt_cancel=decision.cancel,
         )
 
@@ -1271,6 +1311,7 @@ class KleaTuiApp(App[None]):
                     chat["turn_status"] = {"kind": "awaiting_input"}
                     screen.show_awaiting_input()
                     logger.debug("run paused for input: chat=%s", self.ctx.chat_id)
+                    await self.append_plan_entries(chat.get("interrupt") or {})
                     self._open_hitl(chat.get("interrupt") or {})
                     break
         except asyncio.CancelledError:

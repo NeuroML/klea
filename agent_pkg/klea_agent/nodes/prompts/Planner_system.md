@@ -113,7 +113,10 @@
     steps as `"skipped"` (`[SKIPPED]`); do not re-do them, do not remove them.
 * Replanning: on failure or unexpected output, adjust the **remaining** steps using
   `replan_reason` and `observations`.  If `validation_feedback` is present, fix
-  exactly that and return the complete plan.  Do not repeat an abandoned
+  exactly that and return the complete plan.  A completed step you carry
+  forward must keep its `step_number`, `kind` and `suggested_tools`
+  unchanged, so its retained observation stays attached to the same step and
+  the same tools.  Do not repeat an abandoned
   approach from `previous_plans`; change the approach and say what changed in
   `reason`.  If no workable alternative exists, return `unplannable` or a
   blocked `needs_input` step.

@@ -362,6 +362,109 @@ class TestPermissionPanelHelpers:
         assert PermissionPanel._step_lines({}) == []
         assert PermissionPanel._step_lines({"steps": []}) == []
 
+    def test_per_path_headings_lowest_step_with_coverage_on_first(self):
+        """Each request gets its lowest step heading; coverage lands on the first."""
+        requests = [
+            {
+                "path": "/a",
+                "steps": [
+                    {"step_number": 2, "summary": "Second"},
+                    {"step_number": 1, "summary": "First"},
+                ],
+            },
+            {"path": "/b", "steps": [{"step_number": 1, "summary": "First"}]},
+            {"path": "/c", "steps": [{"step_number": 3, "summary": "Third"}]},
+        ]
+
+        headings = PermissionPanel._per_path_headings(requests)
+
+        assert headings[1][0] == "Step 1: First"
+        assert headings[2][0] == "Step 1: First"
+        # The group's coverage counts appear once, on its first path only.
+        assert headings[1][1] == "2 paths: 2 unknown"
+        assert headings[2][1] == ""
+        assert headings[3] == ("Step 3: Third", "1 path: 1 unknown")
+
+    def test_per_path_headings_empty_without_step_context(self):
+        """A request carrying no step context gets no per-path heading."""
+        assert PermissionPanel._per_path_headings([{"path": "/a"}]) == {}
+
+    async def test_compose_puts_each_heading_inside_its_own_request_pane(self):
+        """A multi-request ask moves the step heading into each path's pane."""
+        from klea_utils.ui.tui.components.selectable import SelectableStatic
+        from textual.app import App
+
+        ask = {
+            "kind": "permission",
+            "requests": [
+                {"path": "/a", "steps": [{"step_number": 1, "summary": "First"}]},
+                {"path": "/b", "steps": [{"step_number": 2, "summary": "Second"}]},
+            ],
+            "interrupt_id": "i1",
+        }
+
+        class _Harness(App):
+            def compose(self):
+                yield PermissionPanel(ask)
+
+        app = _Harness()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            panel = app.query_one(PermissionPanel)
+            panes = list(panel.query(".perm-request"))
+            assert len(panes) == 2
+            first = [
+                str(widget.render()) for widget in panes[0].query(SelectableStatic)
+            ]
+            second = [
+                str(widget.render()) for widget in panes[1].query(SelectableStatic)
+            ]
+            assert any("Step 1: First" in text for text in first)
+            assert any("1. Outside project path: /a" in text for text in first)
+            assert any("Step 2: Second" in text for text in second)
+            assert any("2. Outside project path: /b" in text for text in second)
+            # Each heading is rendered exactly once, inside its own path pane,
+            # never a second time as a group heading above the panes.
+            all_texts = [
+                str(widget.render()) for widget in panel.query(SelectableStatic)
+            ]
+            assert sum("Step 1: First" in text for text in all_texts) == 1
+            assert sum("Step 2: Second" in text for text in all_texts) == 1
+
+    async def test_compose_single_request_keeps_flat_grouped_layout(self):
+        """One request keeps the flat layout: heading above, path in the pane."""
+        from klea_utils.ui.tui.components.selectable import SelectableStatic
+        from textual.app import App
+
+        ask = {
+            "kind": "permission",
+            "requests": [
+                {"path": "/a", "steps": [{"step_number": 1, "summary": "First"}]},
+            ],
+            "interrupt_id": "i1",
+        }
+
+        class _Harness(App):
+            def compose(self):
+                yield PermissionPanel(ask)
+
+        app = _Harness()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            panel = app.query_one(PermissionPanel)
+            panes = list(panel.query(".perm-request"))
+            assert len(panes) == 1
+            pane_texts = [
+                str(widget.render()) for widget in panes[0].query(SelectableStatic)
+            ]
+            assert any("1. Outside project path: /a" in text for text in pane_texts)
+            # The single path keeps the group heading above its pane.
+            assert not any("Step 1: First" in text for text in pane_texts)
+            payload_texts = [
+                str(widget.render()) for widget in panel.query(SelectableStatic)
+            ]
+            assert sum("Step 1: First" in text for text in payload_texts) == 1
+
     def test_step_static_is_a_bold_heading_set_apart(self):
         """The step heading is bold and carries a blank line above it."""
         heading = PermissionPanel._step_static("Step 1: Read the config")

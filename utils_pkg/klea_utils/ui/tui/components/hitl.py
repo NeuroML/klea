@@ -174,6 +174,10 @@ class HitlDecisionPanel(Vertical):
     HitlDecisionPanel .hitl-footer {
         height: auto;
     }
+    HitlDecisionPanel.hitl-review-bar {
+        height: auto;
+        max-height: 100%;
+    }
     """
 
     class Decided(Message):
@@ -208,29 +212,33 @@ class HitlPanel(HitlDecisionPanel):
         super().__init__()
         self.ask = ask
         self._questions: list[dict[str, Any]] = []
+        if ask.get("kind", "input") == "review":
+            # A review ask is a footer-only action bar: the plan it asks about
+            # now lives in the transcript, so the panel must not claim the tall
+            # body height the input and permission forms still use.
+            self.add_class("hitl-review-bar")
 
     def compose(self) -> ComposeResult:
-        """Compose the review or input form.
+        """Compose the review action bar or the input form.
 
-        Only the prompt text lives in the scrolling ``.hitl-text`` region,
-        together with an input ask's answer fields, which sit under their own
-        questions; only the action buttons are composed into the pinned
-        ``.hitl-footer`` row so a long plan/digest cannot push them off screen.
+        A review ask renders only its label and the pinned action bar: the
+        plan or digest it is asking about lives in the transcript as ordinary
+        collapsible blocks, so the panel itself carries no body to scroll.  An
+        input ask keeps its prompt text and answer fields in the scrolling
+        ``.hitl-text`` region, with only its action buttons in the pinned
+        ``.hitl-footer`` row so a long ask cannot push them off screen.
         """
         kind = self.ask.get("kind", "input")
-        with VerticalScroll(id="hitl-text", classes="hitl-text"):
-            yield SelectableStatic(
-                "Plan review" if kind == "review" else "User input", id="hitl-title"
-            )
-            if kind == "review":
-                yield from self._compose_review_text()
-            else:
-                yield from self._compose_input_text()
-        with Vertical(classes="hitl-footer"):
-            if kind == "review":
+        if kind == "review":
+            yield SelectableStatic("Plan review", id="hitl-title")
+            with Vertical(classes="hitl-footer"):
                 yield from self._compose_review_controls()
-            else:
-                yield from self._compose_input_controls()
+            return
+        with VerticalScroll(id="hitl-text", classes="hitl-text"):
+            yield SelectableStatic("User input", id="hitl-title")
+            yield from self._compose_input_text()
+        with Vertical(classes="hitl-footer"):
+            yield from self._compose_input_controls()
 
     def _compose_sections(self) -> ComposeResult:
         """Compose optional ask sections (a review's plan/progress content).
@@ -276,21 +284,6 @@ class HitlPanel(HitlDecisionPanel):
                     classes="hitl-section-body",
                     markup=False,
                 )
-
-    def _compose_review_text(self) -> ComposeResult:
-        """Compose the review's prompt text (headline, question, sections).
-
-        The payload's ``headline`` and ``sections`` adapt to the review's
-        position (a plan approval or a progress checkpoint; ADR-0051); both
-        frontends render the same sections.
-        """
-        headline = self.ask.get("headline")
-        if headline:
-            yield SelectableStatic(str(headline), id="hitl-headline", markup=False)
-        question = self.ask.get("question")
-        if question:
-            yield SelectableStatic(str(question), id="hitl-question", markup=False)
-        yield from self._compose_sections()
 
     def _compose_review_controls(self) -> ComposeResult:
         """Compose the review's feedback field and action buttons."""
@@ -836,6 +829,46 @@ class PermissionPanel(HitlDecisionPanel):
             groups.append((cls.OTHER_HEADING, others))
         return groups
 
+    @classmethod
+    def _per_path_headings(cls, requests: list[Any]) -> dict[int, tuple[str, str]]:
+        """Return each request's own ``Step N: summary`` heading and coverage.
+
+        With more than one requested path the plan-step heading moves into the
+        path's own pane (ADR-0007), so a long ask can be read path by path
+        instead of scanning headings far above the decision they label.  A
+        request is labelled with its lowest step number and that step's summary
+        from the request's own ``steps`` context; the group's aggregate
+        coverage line is attached to the group's first path only, so the counts
+        appear once per group rather than once per path.  The key is the
+        request's global 1-based display number, the same number its
+        ``perm-{index}`` radio ids use, so the read-back is unchanged.
+
+        :param requests: The serialized requests, in payload order.
+        :returns: ``{index: (heading, coverage)}``; a request carrying no step
+            context is absent, so it renders no heading.
+        """
+        headings: dict[int, tuple[str, str]] = {}
+        for heading, group in cls._groups(requests):
+            coverage = cls._group_coverage(group) if heading else ""
+            for position, (index, request, _) in enumerate(group):
+                numbers = cls._request_steps(request)
+                if not numbers:
+                    continue
+                summary = ""
+                steps = request.get("steps")
+                if isinstance(steps, list):
+                    for step in steps:
+                        if not isinstance(step, Mapping):
+                            continue
+                        if step.get("step_number") == numbers[0]:
+                            summary = str(step.get("summary") or "")
+                            break
+                headings[index] = (
+                    cls._step_heading(numbers[0], summary),
+                    coverage if position == 0 else "",
+                )
+        return headings
+
     def compose(self) -> ComposeResult:
         """Compose one heading per plan step, then that step's requests."""
         with VerticalScroll(id="perm-text", classes="hitl-text"):
@@ -856,23 +889,36 @@ class PermissionPanel(HitlDecisionPanel):
             ):
                 for step_line in self._step_lines(self.ask):
                     yield self._step_static(step_line)
+            # With several requested paths the plan-step heading moves into
+            # each path's own pane, so the ask is read path by path; a single
+            # path keeps the flat layout unchanged.
+            per_path_headings = (
+                self._per_path_headings(requests) if len(requests) > 1 else {}
+            )
             shown = False
             for heading, group in self._groups(requests):
-                if heading:
+                if heading and not per_path_headings:
                     yield self._step_static(heading, self._group_coverage(group))
                     also_serves = self._group_also(group)
                     if also_serves:
                         yield SelectableStatic(
                             also_serves, classes="hitl-hint", markup=False
                         )
-                for index, request, _ in group:
+                for index, request, hint in group:
                     if shown:
                         yield Rule()
                     shown = True
+                    per_path = per_path_headings.get(index)
                     with Vertical(classes="perm-request"):
+                        if per_path is not None:
+                            yield self._step_static(*per_path)
                         yield SelectableStatic(
                             f"{index}. {self._title(request)}", markup=False
                         )
+                        if hint and per_path is not None:
+                            yield SelectableStatic(
+                                hint, classes="hitl-hint", markup=False
+                            )
                         scope = _permission_scope(request)
                         if scope:
                             yield SelectableStatic(

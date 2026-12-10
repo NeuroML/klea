@@ -156,12 +156,29 @@ def server_message_to_data(message: Mapping[str, Any]) -> MessageData:
     stamp = datetime.fromtimestamp(message["created_at"]).strftime("%X")
     if message.get("role") == "notice":
         meta = message.get("metadata") or {}
+        kind = meta.get("kind", "progress")
+        if kind == "plan_review":
+            # A plan-review row also carries the interrupt it asked about, so a
+            # hydrated entry can be matched against the live ask and is not
+            # appended twice.
+            return {
+                "text": message["content"],
+                "stamp": stamp,
+                "role": "plan",
+                "header": meta.get("header", ""),
+                "kind": kind,
+                "meta": {"kind": kind, "interrupt_id": meta.get("interrupt_id")},
+            }
         return {
             "text": message["content"],
             "stamp": stamp,
-            "role": "notice",
+            # A plan-review row is stored as a notice carrying its section
+            # title in ``header`` and ``kind="plan_review"``; map it back to the
+            # dedicated ``plan`` transcript role so a reloaded chat renders the
+            # same plan entries as the live stream.
+            "role": "plan" if kind == "plan_review" else "notice",
             "header": meta.get("header", ""),
-            "kind": meta.get("kind", "progress"),
+            "kind": kind,
         }
     if message.get("role") == "tool":
         meta = message.get("metadata") or {}

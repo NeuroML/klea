@@ -202,17 +202,20 @@ Human-in-the-loop
 
 When the agent needs input, the ask replaces the composer below the
 transcript (the input box is hidden while it is active, so the chat stays
-scrollable): a plan awaiting review shows the plan with **Continue** /
-**Revise with feedback** / **Cancel** controls (the feedback field wraps and
-submits only through the button; Enter inserts a newline), a plan blocked on a
+scrollable): a plan awaiting review appears in the transcript as separate
+collapsed entries -- the headline with its question, then one entry per plan
+section, which expand like any other message and reappear unchanged when the
+chat is reloaded -- while the ask itself is a compact **Continue** / **Revise
+with feedback** / **Cancel** action bar (the feedback field wraps and submits
+only through the button; Enter inserts a newline), a plan blocked on a
 missing fact
 shows one field per question, and a tool call that would touch a path outside
 the project directory (or a sensitive file inside it, such as ``.env``) shows
 one **Once** / **Session** / **Deny** choice per path.  Answering (or
 requesting a revision) resumes the same run with its state intact.  A long HITL
 prompt scrolls only its text, while the answer box and its action buttons stay
-visible at the bottom; that holds for every ask, including the path-approval
-form.
+visible at the bottom; the plan of a review ask stays in the transcript above
+it, so the review bar is always compact.
 
 Identity
 --------
