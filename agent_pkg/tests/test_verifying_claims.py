@@ -291,7 +291,296 @@ def test_update_state_with_no_claims_keeps_existing_records():
     state.claim_verification = {1: [_store_record(step_number=1)]}
     update = _node()._update_state(ClaimVerificationSchema(), state, LLMNodeContext())
     assert set(update) == {"claim_verification"}
-    assert sorted(update["claim_verification"]) == [1]
+    # The earlier record survives untouched, and the step the round selected --
+    # which the empty result said nothing about -- still ends with one explicit
+    # fail-closed record instead of a missing one.
+    assert update["claim_verification"][1] == state.claim_verification[1]
+    for number in set(update["claim_verification"]) - {1}:
+        records = update["claim_verification"][number]
+        assert [record.verdict for record in records] == ["unverified"]
+
+
+# --- Phase 6: batching the verifier over a multi-step round ----------------
+
+
+def _batch_state(step_numbers, done=()):
+    """Return a state whose plan frontier is every step not in *done*."""
+    from klea_agent.schemas import KleaAgentState, Mode, PlanSchema, StepSchema
+
+    steps = [
+        StepSchema(
+            step_number=number,
+            summary=f"work for step {number}",
+            kind="tool",
+            status="done" if number in done else "pending",
+        )
+        for number in step_numbers
+    ]
+    return KleaAgentState(
+        mode=Mode(requested="scientific", resolved="scientific"),
+        plan=PlanSchema(status="in_progress", step_list=steps),
+    )
+
+
+def _store_claim(step_number, domain="docs", verdict="verified"):
+    """Return a store-origin claim record for *step_number*."""
+    from klea_agent.schemas import ClaimVerification, StoreClaimSource
+
+    return ClaimVerification(
+        step_number=step_number,
+        claim=f"claim for step {step_number}",
+        origin="store",
+        source=StoreClaimSource(domain=domain, file_name="reference.md"),
+        quote="the supporting excerpt",
+        verdict=verdict,
+        reason="" if verdict == "verified" else "the quote does not support it",
+    )
+
+
+def test_prompt_variables_render_every_step_of_the_round():
+    """A two-step round renders both steps, both domains and both outputs."""
+    from klea_agent.schemas import StepEvidence, StepOutput
+
+    state = _batch_state([1, 2])
+    state.evidence = {1: [StepEvidence(query="q", domain="docs", file_name="a.md")]}
+    state.evidence_domain = {1: "docs", 2: "code"}
+    state.step_outputs = {2: [StepOutput(result="the step said this")]}
+
+    variables = _node()._get_prompt_variables(state, None)
+
+    assert "### Step 1" in variables["step_block"]
+    assert "### Step 2" in variables["step_block"]
+    assert "work for step 1" in variables["step_block"]
+    assert "work for step 2" in variables["step_block"]
+    assert "- a.md" in variables["evidence_block"]
+    assert "the step said this" in variables["step_output_block"]
+    assert "Step 1: docs" in variables["domain_line"]
+    assert "Step 2: code" in variables["domain_line"]
+
+
+def test_update_state_stores_records_for_every_step_of_the_round():
+    """A two-step round ends with records for both steps, not only the first."""
+    state = _batch_state([1, 2])
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[_store_claim(1), _store_claim(2)]),
+        state,
+        LLMNodeContext(),
+    )
+
+    records = update["claim_verification"]
+    assert sorted(records) == [1, 2]
+    assert [record.verdict for record in records[1]] == ["verified"]
+    assert [record.verdict for record in records[2]] == ["verified"]
+
+
+def test_update_state_leaves_a_resolved_sibling_step_untouched():
+    """A step outside the round keeps the records an earlier round stored."""
+    state = _batch_state([1, 2, 3], done=(1,))
+    earlier = _store_claim(1)
+    state.claim_verification = {1: [earlier]}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[_store_claim(2), _store_claim(3)]),
+        state,
+        LLMNodeContext(),
+    )
+
+    records = update["claim_verification"]
+    assert records[1] == [earlier]
+    assert sorted(records) == [1, 2, 3]
+
+
+def test_a_fully_verified_two_step_round_yields_a_verified_assurance():
+    """Batching closes the hole: every step of the round is judged and verifies."""
+    from klea_agent.nodes.verifying_claims import assurance_from_run
+    from klea_agent.schemas import StepEvidence
+
+    state = _batch_state([1, 2])
+    state.evidence = {
+        1: [StepEvidence(query="q", domain="docs", file_name="a.md")],
+        2: [StepEvidence(query="q", domain="docs", file_name="b.md")],
+    }
+    state.evidence_domain = {1: "docs", 2: "docs"}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[_store_claim(1), _store_claim(2)]),
+        state,
+        LLMNodeContext(),
+    )
+    state.claim_verification = update["claim_verification"]
+
+    assert assurance_from_run(state) == "verified"
+
+
+def test_a_mixed_two_step_round_stays_unverified():
+    """One unverified step of the round keeps the whole run unverified."""
+    from klea_agent.nodes.verifying_claims import assurance_from_run
+    from klea_agent.schemas import StepEvidence
+
+    state = _batch_state([1, 2])
+    state.evidence = {
+        1: [StepEvidence(query="q", domain="docs", file_name="a.md")],
+        2: [StepEvidence(query="q", domain="docs", file_name="b.md")],
+    }
+    state.evidence_domain = {1: "docs", 2: "docs"}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1), _store_claim(2, verdict="unverified")]
+        ),
+        state,
+        LLMNodeContext(),
+    )
+    state.claim_verification = update["claim_verification"]
+
+    assert assurance_from_run(state) == "unverified"
+
+
+def test_a_failed_only_lookup_in_a_batched_round_stays_unverified():
+    """A failed-only evidence step in the round is never a pass."""
+    from klea_agent.nodes.verifying_claims import assurance_from_run
+    from klea_agent.schemas import StepEvidence
+
+    state = _batch_state([1, 2])
+    state.evidence = {
+        1: [StepEvidence(query="q", domain="docs", failed=True)],
+        2: [StepEvidence(query="q", domain="docs", file_name="b.md")],
+    }
+    state.evidence_domain = {1: "docs", 2: "docs"}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[_store_claim(1), _store_claim(2)]),
+        state,
+        LLMNodeContext(),
+    )
+    state.claim_verification = update["claim_verification"]
+
+    assert assurance_from_run(state) == "unverified"
+
+
+def test_an_omitted_step_gets_a_fail_closed_record():
+    """A selected step the model skipped still ends with an explicit record."""
+    from klea_agent.nodes.verifying_claims import NO_CLAIM_REASON
+
+    state = _batch_state([1, 2])
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[_store_claim(1)]),
+        state,
+        LLMNodeContext(),
+    )
+
+    records = update["claim_verification"][2]
+    assert len(records) == 1
+    assert records[0].verdict == "unverified"
+    assert records[0].reason == NO_CLAIM_REASON
+
+
+def test_a_store_claim_from_another_steps_domain_is_rejected():
+    """A store claim must repeat its own step's retrieval domain."""
+    state = _batch_state([1, 2])
+    state.evidence_domain = {1: "docs", 2: "code"}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1), _store_claim(2, domain="docs")]
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    record = update["claim_verification"][2][0]
+    assert record.verdict == "unverified"
+    assert "code" in record.reason
+    assert "docs" in record.reason
+
+
+def test_a_record_for_an_unselected_step_is_ignored():
+    """A stray record cannot overwrite a step outside the round."""
+    state = _batch_state([1, 2, 3], done=(1,))
+    earlier = _store_claim(1)
+    state.claim_verification = {1: [earlier]}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1, verdict="unverified"), _store_claim(2)]
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    records = update["claim_verification"]
+    assert records[1] == [earlier]
+    assert [record.verdict for record in records[2]] == ["verified"]
+
+
+def test_two_cap_spent_steps_raise_one_combined_plan_ask():
+    """Two blocked steps of one round produce a single needs_input plan update."""
+    from klea_agent.schemas import StepEvidence
+
+    state = _batch_state([1, 2])
+    state.evidence = {
+        1: [StepEvidence(query="q", domain="docs", failed=True)],
+        2: [StepEvidence(query="q", domain="docs", failed=True)],
+    }
+    state.evidence_domain = {1: "docs", 2: "docs"}
+    state.evidence_attempts = {1: MAX_RETRIEVALS, 2: MAX_RETRIEVALS}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[
+                _store_claim(1, verdict="unverified"),
+                _store_claim(2, verdict="unverified"),
+            ]
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    assert set(update) == {"claim_verification", "plan"}
+    plan = update["plan"]
+    assert plan.status == "needs_input"
+    blocked = [step for step in plan.step_list if step.status == "failed"]
+    assert [step.step_number for step in blocked] == [1, 2]
+    assert all(step.needs_input for step in blocked)
+
+
+def test_execute_verifies_a_two_step_round_in_one_model_call(monkeypatch):
+    """One invocation covers the whole round (no per-step model call)."""
+    import asyncio
+    import json
+
+    from langchain_core.messages import AIMessage
+
+    state = _batch_state([1, 2])
+    calls = []
+
+    def fake_configure(ctx):
+        return None, {"configurable": {}}
+
+    async def fake_invoke(ctx):
+        calls.append(ctx.prompt)
+        return {
+            "raw": AIMessage(content=json.dumps({"claims": []})),
+            "parsed": ClaimVerificationSchema(
+                claims=[_store_claim(1), _store_claim(2)]
+            ),
+            "parsing_error": None,
+        }
+
+    node = _node()
+    monkeypatch.setattr(node, "write_custom_stream", lambda event: None)
+    monkeypatch.setattr(node, "_configure_llm", fake_configure)
+    monkeypatch.setattr(node, "_invoke_llm", fake_invoke)
+
+    update = asyncio.run(node.execute(state))
+
+    assert len(calls) == 1
+    prompt_text = calls[0].to_string()
+    assert "### Step 1" in prompt_text
+    assert "### Step 2" in prompt_text
+    assert sorted(update["claim_verification"]) == [1, 2]
 
 
 def test_update_state_fails_closed_on_an_invalid_record():
@@ -311,13 +600,17 @@ def test_update_state_fails_closed_on_an_invalid_record():
 
 
 def _prompt_state(*, evidence=None, outputs=None, domain=None):
-    """Build a duck-typed state for ``_get_prompt_variables`` (prompt only).
+    """Build a state whose plan is a real, one-step round for the hook.
 
-    The hook reads only ``plan.step_list``, ``evidence``, ``step_outputs`` and
-    ``evidence_domain``, so this small stand-in exercises the conditional
-    section rendering without building a full checkpoint state.
+    ``_get_prompt_variables`` selects the round through ``PlanSchema.next_batch``
+    and reads only ``evidence``, ``step_outputs`` and ``evidence_domain``
+    besides the plan, so this stand-in carries a real one-step plan -- step 1,
+    still ``pending`` -- and leaves the rest duck-typed, without building a full
+    checkpoint state.
     """
-    step = SimpleNamespace(
+    from klea_agent.schemas import PlanSchema, StepSchema
+
+    step = StepSchema(
         step_number=1,
         summary="retrieve the evidence",
         success_criteria="evidence retrieved",
@@ -325,33 +618,31 @@ def _prompt_state(*, evidence=None, outputs=None, domain=None):
         status="pending",
     )
     return SimpleNamespace(
-        plan=SimpleNamespace(step_list=[step]),
+        plan=PlanSchema(step_list=[step]),
         evidence=evidence or {},
         step_outputs=outputs or {},
         evidence_domain=domain,
     )
 
 
-def test_prompt_omits_the_conditional_sections_when_there_is_nothing_to_show():
-    """An absent block renders as the empty string, not a bare heading."""
-    variables = _node()._get_prompt_variables(
-        cast(Any, _prompt_state()), LLMNodeContext()
-    )
+def test_prompt_omits_the_conditional_sections_when_no_step_is_selected():
+    """With no step in the round the optional blocks render as ``""``."""
+    state = _prompt_state()
+    # A resolved step is no longer part of the round's batch.
+    state.plan.step_list[0].status = "done"
 
+    variables = _node()._get_prompt_variables(cast(Any, state), LLMNodeContext())
+
+    assert variables["step_block"] == "(no runnable step)"
     assert variables["evidence_block"] == ""
     assert variables["step_output_block"] == ""
     assert variables["domain_line"] == "(none)"
     assert "## Retrieved evidence" not in variables["evidence_block"]
     assert "## Step output" not in variables["step_output_block"]
-    assert variables["step_block"] == (
-        "Step 1: retrieve the evidence\n"
-        "Success criteria: evidence retrieved\n"
-        "Kind: tool"
-    )
 
 
 def test_prompt_renders_the_conditional_sections_when_they_are_populated():
-    """A populated block carries its heading, a blank line and the body."""
+    """A populated block carries its heading, a blank line and the step body."""
     record = SimpleNamespace(
         domain="neuro",
         file_name="paper.md",
@@ -365,25 +656,33 @@ def test_prompt_renders_the_conditional_sections_when_they_are_populated():
 
     variables = _node()._get_prompt_variables(cast(Any, state), LLMNodeContext())
 
+    assert variables["step_block"] == (
+        "### Step 1\n\nretrieve the evidence\n"
+        "Success criteria: evidence retrieved\n"
+        "Kind: tool"
+    )
     assert variables["evidence_block"] == (
-        "## Retrieved evidence\n\nDomain: neuro\n- paper.md (Results / Mechanism)"
+        "## Retrieved evidence\n\n"
+        "### Step 1\nDomain: neuro\n- paper.md (Results / Mechanism)"
     )
     assert variables["step_output_block"] == (
-        "## Step output\n\nFound that X causes Y."
+        "## Step output\n\n### Step 1\nFound that X causes Y."
     )
-    assert variables["domain_line"] == "neuro"
+    assert variables["domain_line"] == "Step 1: neuro"
 
 
 def test_prompt_renders_each_conditional_section_independently():
-    """Only the populated block gains a heading; the other stays empty."""
+    """Each block renders its own body; an empty one states so explicitly."""
     output = SimpleNamespace(render=lambda: "Found that X causes Y.")
     state = _prompt_state(outputs={1: [output]})
 
     variables = _node()._get_prompt_variables(cast(Any, state), LLMNodeContext())
 
-    assert variables["evidence_block"] == ""
+    assert variables["evidence_block"] == (
+        "## Retrieved evidence\n\n### Step 1\nNo evidence was retrieved for this step."
+    )
     assert variables["step_output_block"] == (
-        "## Step output\n\nFound that X causes Y."
+        "## Step output\n\n### Step 1\nFound that X causes Y."
     )
 
 
@@ -395,8 +694,13 @@ def test_prompt_notes_a_failed_lookup_in_the_evidence_block():
     variables = _node()._get_prompt_variables(cast(Any, state), LLMNodeContext())
 
     assert variables["evidence_block"] == (
-        "## Retrieved evidence\n\nThe lookup failed; no source was retrieved."
+        "## Retrieved evidence\n\n"
+        "### Step 1\nThe lookup failed; no source was retrieved."
     )
+    assert variables["step_output_block"] == (
+        "## Step output\n\n### Step 1\nNo output was recorded for this step."
+    )
+    assert variables["domain_line"] == "Step 1: neuro"
 
 
 # --- cannot-ground ask (deterministic, raised in code) ----------------

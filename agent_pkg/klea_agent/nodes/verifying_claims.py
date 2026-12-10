@@ -25,6 +25,7 @@ import logging
 from typing import Any, ClassVar, Literal, override
 
 from klea_utils.nodes.base import BaseLLMNode
+from klea_utils.nodes.tools_picker import MAX_BATCH_STEPS
 from pydantic import BaseModel, Field
 
 from klea_agent.schemas import ClaimVerification, KleaAgentState
@@ -40,6 +41,34 @@ CANNOT_GROUND_QUESTION = (
     "No supporting source was found for this step after 2 re-retrievals. "
     "Supply a source, switch to general explicitly, or cancel the run."
 )
+
+#: The claim text written into the fail-closed record a selected step gets when
+#: the model returned no claim for it (ADR-0065).  It names the gap instead of
+#: leaving the step without a record, and its ``store`` origin keeps the run
+#: ``unverified``.
+NO_CLAIM_TEXT = "(no claim was assessed for this step)"
+
+#: The reason carried by a :data:`NO_CLAIM_TEXT` fail-closed record.
+NO_CLAIM_REASON = "no claim was assessed for this step, so nothing could be verified"
+
+
+def _selected_steps(state: KleaAgentState) -> list[Any]:
+    """Return the plan steps this invocation verifies: one homogeneous round.
+
+    The verifier judges every step a batch dispatched in one round, so it uses
+    the same batch key as the operational evaluator: ``PlanSchema.next_batch``
+    capped at ``MAX_BATCH_STEPS``.  The steps are still ``pending`` when this
+    node runs, because ``Verifying claims`` resolves them before ``Evaluating``
+    does.
+
+    :param state: The graph state holding the plan.
+    :returns: The round's steps, in step order; ``[]`` when the plan is absent
+        or carries no batch.
+    """
+    plan = getattr(state, "plan", None)
+    if plan is None or not hasattr(plan, "next_batch"):
+        return []
+    return list(plan.next_batch(MAX_BATCH_STEPS))
 
 
 class ClaimVerificationSchema(BaseModel):
@@ -259,13 +288,13 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
 
     @override
     def _get_prompt_variables(self, state: KleaAgentState, ctx: Any) -> dict:
-        """Build the prompt variables for the single verification call.
+        """Build the prompt variables for the round's single verification call.
 
-        Resolves the routed step the way ``RetrievingEvidence`` does (the first
-        pending plan step) and renders the four placeholders
-        ``prompts/VerifyingClaims_user.md`` consumes.  The two optional blocks
-        go through :meth:`_optional_section`, so an absent block renders as the
-        empty string rather than a bare heading.
+        Verifies every step of the round, so it renders the four placeholders
+        ``prompts/VerifyingClaims_user.md`` consumes for each selected step,
+        grouped per step.  The two optional blocks go through
+        :meth:`_optional_section`, so a wholly absent block renders as the empty
+        string rather than a bare heading.
 
         :param state: The graph state.
         :param ctx: Per-run node context; accepted to match the base hook and
@@ -273,68 +302,80 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         :returns: ``step_block``, ``evidence_block``, ``step_output_block``
             and ``domain_line``.
         """
-        step = next(
-            (
-                item
-                for item in state.plan.step_list
-                if str(getattr(item, "status", "") or "").strip().lower() == "pending"
-            ),
-            None,
-        )
-        step_number = int(getattr(step, "step_number", 0) or 0)
-        evidence = (state.evidence or {}).get(step_number, [])
-        outputs = state.step_outputs.get(step_number, [])
-
+        steps = _selected_steps(state)
         domains = getattr(state, "evidence_domain", None)
-        domain = ""
-        if isinstance(domains, dict):
-            domain = str(domains.get(step_number, "") or "")
-        elif domains:
-            domain = str(domains)
+        evidence_map = state.evidence or {}
 
-        summary = str(getattr(step, "summary", "") or "")
-        step_lines = [f"Step {step_number}: {summary}"]
-        criteria = str(getattr(step, "success_criteria", "") or "")
-        if criteria:
-            step_lines.append(f"Success criteria: {criteria}")
-        kind = str(getattr(step, "kind", "") or "")
-        if kind:
-            step_lines.append(f"Kind: {kind}")
+        step_blocks: list[str] = []
+        evidence_blocks: list[str] = []
+        output_blocks: list[str] = []
+        domain_lines: list[str] = []
+        for step in steps:
+            step_number = int(getattr(step, "step_number", 0) or 0)
+            summary = str(getattr(step, "summary", "") or "")
+            step_lines = [f"### Step {step_number}", "", summary or "(no summary)"]
+            criteria = str(getattr(step, "success_criteria", "") or "")
+            if criteria:
+                step_lines.append(f"Success criteria: {criteria}")
+            kind = str(getattr(step, "kind", "") or "")
+            if kind:
+                step_lines.append(f"Kind: {kind}")
+            step_blocks.append("\n".join(step_lines))
 
-        evidence_lines: list[str] = []
-        for record in evidence:
-            record_domain = str(getattr(record, "domain", "") or "")
-            if record_domain:
-                evidence_lines.append(f"Domain: {record_domain}")
-            file_name = str(getattr(record, "file_name", "") or "")
-            if file_name:
-                raw_headings = getattr(record, "headings", None) or []
-                headings = " / ".join(str(item) for item in raw_headings)
-                line = f"- {file_name}"
-                if headings:
-                    line = f"{line} ({headings})"
-                evidence_lines.append(line)
-            if getattr(record, "failed", False):
-                evidence_lines.append("The lookup failed; no source was retrieved.")
+            record_lines: list[str] = [f"### Step {step_number}"]
+            for record in evidence_map.get(step_number, []):
+                record_domain = str(getattr(record, "domain", "") or "")
+                if record_domain:
+                    record_lines.append(f"Domain: {record_domain}")
+                file_name = str(getattr(record, "file_name", "") or "")
+                if file_name:
+                    raw_headings = getattr(record, "headings", None) or []
+                    headings = " / ".join(str(item) for item in raw_headings)
+                    line = f"- {file_name}"
+                    if headings:
+                        line = f"{line} ({headings})"
+                    record_lines.append(line)
+                if getattr(record, "failed", False):
+                    record_lines.append("The lookup failed; no source was retrieved.")
+            if len(record_lines) == 1:
+                record_lines.append("No evidence was retrieved for this step.")
+            evidence_blocks.append("\n".join(record_lines))
 
-        output_lines = [entry.render() for entry in outputs]
+            output_lines: list[str] = [f"### Step {step_number}"]
+            outputs = state.step_outputs.get(step_number, [])
+            output_lines.extend(entry.render() for entry in outputs)
+            if len(output_lines) == 1:
+                output_lines.append("No output was recorded for this step.")
+            output_blocks.append("\n".join(output_lines))
+
+            domain = ""
+            if isinstance(domains, dict):
+                domain = str(domains.get(step_number, "") or "")
+            elif domains:
+                domain = str(domains)
+            domain_lines.append(f"Step {step_number}: {domain or '(none)'}")
+
+        self.logger.debug(f"{len(steps) = }")
         return {
-            "step_block": "\n".join(step_lines),
+            "step_block": "\n\n".join(step_blocks) or "(no runnable step)",
             "evidence_block": self._optional_section(
-                "Retrieved evidence", "\n".join(evidence_lines)
+                "Retrieved evidence", "\n\n".join(evidence_blocks)
             ),
             "step_output_block": self._optional_section(
-                "Step output", "\n\n".join(output_lines)
+                "Step output", "\n\n".join(output_blocks)
             ),
-            "domain_line": domain or "(none)",
+            "domain_line": "\n".join(domain_lines) or "(none)",
         }
 
     @override
     def _get_default_error_result(self, ctx: Any) -> ClaimVerificationSchema:
         """Return an empty claim set when the model produced no usable output.
 
-        Nothing is stored for the failed invocation: an absent record never
-        becomes a silent success, and :meth:`_update_state` stays the only
+        No claim is stored for the failed call itself: the empty set flows
+        through :meth:`_update_state`, which writes one explicit
+        ``unverified`` record for every step of the round it returned nothing
+        for, so a failed invocation never reads as a silent success and an
+        earlier record is never overwritten.  ``_update_state`` stays the only
         place that writes ``claim_verification``.
         """
         self.logger.error(
@@ -415,20 +456,26 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         """Store the checked claim records as the sole writer of the key.
 
         Writes ``claim_verification``: the state's existing records are
-        copied, and only the step keys present in ``result.claims`` are
-        replaced, so an earlier step's records survive.  The deterministic
-        cannot-ground ask adds a ``plan`` update too; no other channel is
-        written (ADR-0065).
+        copied, and only the steps this invocation judged are replaced, so an
+        earlier step's records survive.  The deterministic cannot-ground ask
+        adds a ``plan`` update too; no other channel is written (ADR-0065).
 
-        Each record passes :func:`claim_record_error` first.  An inadmissible
-        record is replaced by an explicit ``unverified`` record carrying the
-        rule it broke, so the step still ends with a record present and never
-        with a silent success.
+        Every selected step of the round ends with at least one record.  Each
+        returned record passes :func:`claim_record_error` first, with the
+        step's own ``evidence_domain`` entry as ``expected_domain``; an
+        inadmissible record is replaced by an explicit ``unverified`` record
+        carrying the rule it broke.  A record whose ``step_number`` is not a
+        selected step is dropped, so a stray record cannot overwrite another
+        step's records.  A selected step the model returned no claim for --
+        and that carries no earlier record -- gets one explicit
+        ``unverified`` record (:data:`NO_CLAIM_REASON`), so a missing record
+        never reads as a silent success.
 
         When a step's claims stay ``unverified`` after its evidence lookup
         spent the ``MAX_RETRIEVALS`` cap, :meth:`_cannot_ground_ask` raises the
         ask in code: the blocked step gains its question and the plan becomes
-        ``needs_input`` (ADR-0065).
+        ``needs_input`` (ADR-0065).  The ask reads only the records the model
+        returned, so a synthesised record never raises it.
         """
         self.logger.debug(
             "VerifyingClaims._update_state: entry claims=%d steps=%s",
@@ -436,9 +483,23 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
             sorted({record.step_number for record in result.claims}),
         )
 
+        selected_numbers = {
+            int(getattr(step, "step_number", 0) or 0) for step in _selected_steps(state)
+        }
+        domains = dict(state.evidence_domain or {})
+
         per_step: dict[int, list[ClaimVerification]] = {}
         for record in result.claims:
-            error = claim_record_error(record, expected_domain=None)
+            if selected_numbers and record.step_number not in selected_numbers:
+                self.logger.warning(
+                    "VerifyingClaims._update_state: ignoring %s claim for "
+                    "unselected step %d",
+                    record.origin,
+                    record.step_number,
+                )
+                continue
+            step_domain = str(domains.get(record.step_number, "") or "")
+            error = claim_record_error(record, expected_domain=step_domain or None)
             if error:
                 self.logger.warning(
                     "VerifyingClaims._update_state: rejected %s claim for step %d: %s",
@@ -457,9 +518,22 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
 
         records = dict(state.claim_verification)
         records.update(per_step)
+        missing = sorted(number for number in selected_numbers if number not in records)
+        for step_number in missing:
+            records[step_number] = [
+                ClaimVerification(
+                    step_number=step_number,
+                    claim=NO_CLAIM_TEXT,
+                    origin="store",
+                    verdict="unverified",
+                    reason=NO_CLAIM_REASON,
+                )
+            ]
         self.logger.debug(
-            "VerifyingClaims._update_state: stored steps=%s total_steps=%d",
+            "VerifyingClaims._update_state: stored steps=%s synthesised=%s "
+            "total_steps=%d",
             sorted(per_step),
+            missing,
             len(records),
         )
         update: dict[str, Any] = {"claim_verification": records}
