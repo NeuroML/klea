@@ -2,8 +2,9 @@
 
 Status: investigation only, **not adopted**. Nothing in this document is
 implemented; it records what the MCP task API is, whether Klea can use it on
-its current dependency pin, and why `client.cancel` stays the cancellation
-mechanism for now. Indexed from `devdocs/backlog.md`.
+its current dependency pin, and why cancellation stays with the MCP SDK
+client's courtesy `notifications/cancelled` for now. Indexed from
+`devdocs/backlog.md`.
 
 Related: the fastmcp 4 migration is complete.  The requirement is
 `fastmcp>=4` (pinned in `utils_pkg/setup.cfg`; installed fastmcp 4.2.8 /
@@ -14,8 +15,8 @@ is left to the MCP SDK client's courtesy `notifications/cancelled`, and no
 ## 1. Scope and status
 
 - This is a design/investigation note, not an ADR and not a plan of record.
-- The task API was evaluated against the pinned stack: fastmcp 4.2.7,
-mcp 2.3.0, mcp-types 2.3.0, Python 3.14.
+- The task API was evaluated against the pinned stack: fastmcp 4.2.7
+(4.2.8 is installed now), mcp 2.3.0, mcp-types 2.3.0, Python 3.14.
 - Verdict: **not available** in the pinned stack and **not needed** for the
 current tool catalogue. See sections 4 and 6.
 - Revisit only if the triggers in section 8 fire.
@@ -54,36 +55,32 @@ Runtime and protocol constraints:
 Klea does not use the task API. Cancellation is driven client-side from
 `utils_pkg/klea_utils/mcp/dispatch.py`:
 
-- `_CALL_ID_SEQ` (line ~62) and the `_sent_call_ids` ContextVar (lines
-  ~67-72) hold the JSON-RPC ids of the `tools/call` requests sent by the
-  current call, so parallel calls on one client each see only their own id.
-- `_record_call_ids` (lines ~327-379) wraps
-  `session._dispatcher.send_raw_request` and injects
-  `CallOptions['request_id']` with a Klea-minted `klea-call-<n>` id (lines
-  ~348-361). Both that minted-id path and its read-only `send_request` fallback
-  (keyed off `getattr(session, '_request_id', None)`, line ~369, for
-  sessionless fakes) have since been removed: Klea no longer records request
-  ids or calls `client.cancel`.
-- Cancellation is left to the MCP SDK client, which sends the courtesy
-  `notifications/cancelled` itself when a tool call is abandoned (its
-  dispatcher's `cancel_on_abandon` defaults to on for both the timeout and the
-  caller-cancellation paths, verified against `mcp` 2.3.0).
-- `_call_tool` (lines ~403-439) no longer sends a cancel of its own: the SDK's
-  courtesy cancel carries the reason `caller cancelled` for a stopped run and
-  `timed out after ...` for a timeout, and the 900 s
-  `tool_call_timeout_seconds` backstop is unchanged.
-- `DEFAULT_TOOL_CALL_TIMEOUT_SECONDS` (900 s, lines ~53-57) is the wall-clock
-  backstop, overridable through `KLEA_TOOL_CALL_TIMEOUT` and read by
-  `tool_call_timeout_seconds` (see lines ~550 and ~753-758), so the cancel
-  and shutdown paths stay decoupled from the caller.
+- Klea records no JSON-RPC request ids: `_CALL_ID_SEQ`, the `_sent_call_ids`
+  ContextVar, `_record_call_ids` and `CANCEL_SEND_TIMEOUT_SECONDS` have all
+  been removed, and Klea issues no `client.cancel` call. The contract is
+  stated in the `_call_tool` docstring (`dispatch.py:322`).
+- Cancellation is left to the MCP SDK client, which mints the wire id and
+  sends the courtesy `notifications/cancelled` itself when a tool call is
+  abandoned (its dispatcher's `cancel_on_abandon` defaults to on for both the
+  timeout and the caller-cancellation paths, verified against `mcp` 2.3.0).
+- `_call_tool` sends no cancel of its own: the SDK's courtesy cancel carries
+  the reason `caller cancelled` for a stopped run and `timed out after ...`
+  for a timeout. `_is_timeout_error` still turns the SDK timeout into the
+  synthetic non-halting result, so the graph receives an error result rather
+  than an exception.
+- `DEFAULT_TOOL_CALL_TIMEOUT_SECONDS` (900 s) is the wall-clock backstop,
+  overridable through `KLEA_TOOL_CALL_TIMEOUT` and read by
+  `tool_call_timeout_seconds`, so the cancel and shutdown paths stay decoupled
+  from the caller.
 
-The wire behaviour is standard MCP: a `tools/call` request with an id, then a
-`notifications/cancelled` for that id. Klea relies on the server observing the
-notification, i.e. Klea already assumes cooperative cancellation.
+The wire behaviour is standard MCP: a `tools/call` request with the
+SDK-minted id, then a `notifications/cancelled` for that id. Klea relies on the
+server observing the notification, i.e. Klea already assumes cooperative
+cancellation.
 
 ## 4. Availability probe verdict
 
-Probe under fastmcp 4.2.7, mcp 2.3.0, mcp-types 2.3.0, Python 3.14:
+Probe under fastmcp 4.2.7 (installed is now 4.2.8), mcp 2.3.0, mcp-types 2.3.0, Python 3.14:
 
 - `fastmcp_tasks` is **absent**: `import fastmcp_tasks` raises
   `ModuleNotFoundError`, as do the imports of `TasksExtension`,
@@ -125,9 +122,8 @@ Each blocker is tied to the evidence in section 4 or to the code in section 3.
   (`SessionMCPClients`), so in-memory tasks add nothing over the in-process
   session; persistence or multi-worker would need Redis, a new dependency and
   operational surface.
-- **Protocol era gate.** Tasks exist only on the modern `2026-07-28` era; the
-  migration plan still pins `mode="auto"`, so task behaviour cannot be assumed
-  across all sessions.
+- **Protocol era gate.** Tasks exist only on the modern `2026-07-28` era, so
+  task behaviour cannot be assumed across all sessions.
 - **Cooperative cancellation only.** A running tool that ignores the cancel
   notification survives, exactly like today's `notifications/cancelled`; the
   MCP SDK client's courtesy cancel and the 900 s `tool_call_timeout_seconds`

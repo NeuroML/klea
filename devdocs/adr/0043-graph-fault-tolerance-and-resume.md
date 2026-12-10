@@ -99,14 +99,16 @@ window (option A cannot).
   contract, ADR-0019).  The registry is in-process by design (single
   uvicorn worker); multi-worker deployments would need sticky routing or a
   distributed signal.
-  - *Remote tools (amended 2026-12-04, issue 254):* cancelling the local
-    task alone leaves the MCP server-side tool running.  Dispatch records
-    each call's JSON-RPC request id (a wrapper on the session's
-    `send_request`) and, when the call is cancelled or times out, sends
-    `Client.cancel(request_id)` (MCP `notifications/cancelled`, honoured
-    by the MCP SDK server).  This is best effort: a sync tool running in
-    a worker thread, or a server that ignores the notification, keeps
-    running, so the "may still be running" notice in the chat stays.
+  - *Remote tools (amended 2026-12-04, issue 254; simplified after the
+    fastmcp 4 migration):* cancelling the local task alone leaves the MCP
+    server-side tool running.  Klea records no JSON-RPC request ids and
+    signals no cancel itself: the MCP SDK client's dispatcher owns the wire
+    id and, when the call is abandoned by a cancellation or a timeout, sends
+    the courtesy `notifications/cancelled` for it (`cancel_on_abandon`,
+    default on, on `mcp` 2.3.0), which the MCP SDK server honours.  This is
+    best effort: a sync tool running in a worker thread, or a server that
+    ignores the notification, keeps running, so the "may still be running"
+    notice in the chat stays.
 
 ### Consequences
 
@@ -182,5 +184,6 @@ window (option A cannot).
   `devdocs/adr/0035-general-operational-agent-path.md` (loop budgets).
 * HITL `interrupt`/`Command(resume=...)` reuses this resume path
   (`devdocs/adr/0046-hitl-interrupt-resume.md`).
-* FastMCP server-side tool cancellation: PrefectHQ/fastmcp#1305
-  (used via `Client.cancel` since issue 254).
+* FastMCP server-side tool cancellation: PrefectHQ/fastmcp#1305 (the
+  courtesy cancel is now sent by the MCP SDK client; Klea calls no
+  `Client.cancel` itself).
