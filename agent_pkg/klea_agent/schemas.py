@@ -8,6 +8,12 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
+# LLM output schemas are structure-only: field names, types, enums and defaults
+# only -- no class docstring and no ``Field(description=...)``.  The semantics
+# live in each node's ``*_system.md`` prompt, and developer notes (provenance,
+# ADR references, rationale) stay in ``#`` comments above the class or field.
+# See devdocs/system/prompt-conventions.md, Rule 6.
+
 import logging
 from datetime import UTC, datetime
 from graphlib import CycleError, TopologicalSorter
@@ -1153,18 +1159,12 @@ class StepEvidence(BaseModel):
     failed: bool = False
 
 
+# Holds exactly the locators ``search_stores`` exposes on a hit: the
+# ``domain``, the ``file_name`` within it and the ``headings`` that locate the
+# passage.  ``rank`` and ``score`` are deliberately excluded because they are
+# per-query and unstable, so they are not provenance (the same exclusion as
+# ``StepEvidence``).
 class StoreClaimSource(BaseModel):
-    """The store locator carried only when ``origin == "store"``.
-
-    Holds exactly the locators ``search_stores`` exposes on a hit: the
-    ``domain``, the ``file_name`` within it and the ``headings`` that locate
-    the passage.  It is a pure admissible locator: ``rank`` and ``score`` are
-    deliberately excluded because they are per-query and unstable, so they
-    are not provenance.  A claim is backed only by a source whose ``domain``
-    is a configured stores-catalogue domain and whose locator came from that
-    step's own retrieval hit.
-    """
-
     #: The configured stores-catalogue domain the hit came from.
     domain: str = ""
     #: The file name of the hit inside that domain.
@@ -1173,20 +1173,12 @@ class StoreClaimSource(BaseModel):
     headings: list[str] = []
 
 
+# Identity is positional: a claim's integer identity is its position in
+# ``claim_verification[step_number]``, and ``step_number`` is the
+# back-reference, mirroring :attr:`KleaAgentState.step_outputs`.  There is no
+# ``claim_id`` field and no step-side claim list.  The sole writer of a verdict
+# is the ``Verifying claims`` node (ADR-0065).
 class ClaimVerification(BaseModel):
-    """One per-claim verdict record, carried under ``claim_verification``.
-
-    Identity is positional: a claim's integer identity is its position in
-    ``claim_verification[step_number]``, and ``step_number`` is the
-    back-reference, mirroring :attr:`KleaAgentState.step_outputs`.  There is
-    no ``claim_id`` field and no step-side claim list.  The sole writer of a
-    verdict is the ``Verifying claims`` node (ADR-0065).
-
-    Each record also carries its provenance: the ``origin`` class of the
-    claim, plus the ``cited_step`` / ``user_attribution`` / ``source`` that
-    backs the claim for that class.
-    """
-
     step_number: int = 0
     #: One atomic, self-contained assertion, so it can be checked against a
     #: single passage.

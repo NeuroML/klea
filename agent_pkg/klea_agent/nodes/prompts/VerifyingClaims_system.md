@@ -21,7 +21,8 @@ The task prompt carries four pieces of information:
 - the listed steps of the round: each with its number, its summary, its success
   criteria and its kind. A record's `step_number` is the number of the step
   whose output makes the claim, and every listed step must receive at least one
-  record;
+  record. Treat each step's success criteria as the check that step's claims
+  must meet;
 - the material retrieved for each step, when a lookup was made: that step's
   domain and the documents its lookup returned, each with its file name and the
   headings it matched. A lookup that failed is reported there, and a step whose
@@ -31,7 +32,9 @@ The task prompt carries four pieces of information:
 - the approved retrieval domain of each step. A store claim's `source.domain`
   must repeat its own step's domain exactly and its `source.file_name` must be
   one of that step's documents; `(none)` means no domain was approved for that
-  step.
+  step, so none of its claims can rest on a store document: record its `store`
+  claims as `unverified` with a reason, or use the origin that actually
+  applies.
 
 A step reported with no evidence or no output is not an error, and it is not
 evidence that the step failed: judge its claims from what the step does state.

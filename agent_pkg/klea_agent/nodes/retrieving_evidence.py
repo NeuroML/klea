@@ -2,14 +2,18 @@
 """
 ``Retrieving evidence`` node for scientific mode (ADR-0065).
 
-This module implements Phase 2 of ``devdocs/system/scientific-mode-plan.md``.
-For each executable plan step it is routed for, the node decides in one place
-whether evidence is required, which configured stores-catalogue domain the
-lookup is confined to, and the query.  It then performs one deterministic,
-RRF-fused lookup and records the outcome as per-step evidence.
+This module implements the ``Retrieving evidence`` node of
+``devdocs/system/scientific-mode-plan.md``.  For each executable plan step of
+the round it is routed for, the node decides in one place whether evidence is
+required, which configured stores-catalogue domain the lookup is confined to,
+and the query.  It then performs a deterministic, RRF-fused lookup per
+evidence-requiring step and records the outcome as per-step evidence.
 
-The node is not registered in the graph yet; that wiring is Phase 3, so this
-module adds no node or edge registration.  It writes the per-step evidence,
+The node is registered once in ``agent_pkg/klea_agent/klea_agent.py``
+(``self._retrieving_evidence_node``) and reached only through the
+scientific-mode gates on the planner, review and evaluation edges; it runs
+before the execution entry, so the round's steps are still ``pending``.  It
+writes the per-step evidence,
 the chosen domain, the query and the attempt/failure marker, and -- once the
 re-retrieval cap is spent without a candidate -- the deterministic
 cannot-ground ``needs_input`` ask (ADR-0065).  It never decides or records a
@@ -33,6 +37,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from klea_utils.nodes.base import BaseLLMNode
+from klea_utils.nodes.tools_picker import MAX_BATCH_STEPS
 from klea_utils.stores.config import RetrieverConfig
 from klea_utils.stores.utils import rrf_merge
 from pydantic import BaseModel, Field, create_model
@@ -89,13 +94,18 @@ def _catalogue_domains(
 def _build_decision_model(domains: tuple[str, ...]) -> type[BaseModel]:
     """Build the structured decision schema for one node instance.
 
-    The ``domain`` field is an ``enum.Enum`` over the configured catalogue
-    domain keys, so the model can only ever choose one of the real domains and
-    never free text.  When no catalogue is configured the field degrades to
-    ``str``, because an enum with no members is not constructible.
+    One call decides the whole round, so the schema is a flat list of per-step
+    decisions rather than a single decision: a dynamic-key object is closed to
+    ``{}`` by strict structured-output modes, so code groups the list by
+    ``step_number`` instead, mirroring the evaluator's per-step verdict list.
+
+    Each decision's ``domain`` field is an ``enum.Enum`` over the configured
+    catalogue domain keys, so the model can only ever choose one of the real
+    domains and never free text.  When no catalogue is configured the field
+    degrades to ``str``, because an enum with no members is not constructible.
 
     :param domains: The configured stores-catalogue domain names.
-    :returns: A pydantic model class for the single constrained call.
+    :returns: A pydantic model class for the constrained round decision.
     """
     domain_type: Any = str
     default_domain = ""
@@ -109,48 +119,43 @@ def _build_decision_model(domains: tuple[str, ...]) -> type[BaseModel]:
             type=str,
         )
         default_domain = domains[0]
+    step_decision = create_model(
+        "EvidenceStepDecision",
+        # The plan step this decision is for; positive.
+        step_number=(int, Field(default=0)),
+        # True when the step needs supporting evidence.
+        evidence_required=(bool, Field(default=False)),
+        # The configured catalogue domain this step's lookup is confined to.
+        domain=(domain_type, Field(default=default_domain)),
+        # The lookup query for this step.
+        query=(str, Field(default="")),
+    )
+    # The element class is built at runtime, so the list type can
+    # only be a runtime expression; the field still validates each element.
+    decisions_type: Any = list[step_decision]  # ty: ignore[invalid-type-form]
     return create_model(
-        "EvidenceDecision",
-        evidence_required=(
-            bool,
-            Field(
-                default=False,
-                description="True when the step needs supporting evidence",
-            ),
-        ),
-        domain=(
-            domain_type,
-            Field(
-                default=default_domain,
-                description="Configured catalogue domain to confine the lookup to",
-            ),
-        ),
-        query=(
-            str,
-            Field(
-                default="",
-                description="The lookup query for this step",
-            ),
-        ),
+        "EvidenceDecisions",
+        # One decision per listed plan step; code groups them by step_number.
+        decisions=(decisions_type, Field(default_factory=list)),
     )
 
 
-def _resolve_step_number(state: Any) -> int:
-    """Resolve the plan frontier: the next pending step's number.
+def _selected_steps(state: Any) -> list[Any]:
+    """Return the plan steps this invocation decides: one homogeneous round.
+
+    The node decides every step a batch dispatches in one round, so it uses the
+    same batch key as the binder and the evaluator: ``PlanSchema.next_batch``
+    capped at ``MAX_BATCH_STEPS``.  The steps are still ``pending`` when this
+    node runs, because it is reached before the execution entry.
 
     :param state: The graph state.
-    :returns: The ``step_number`` of the first ``plan.step_list`` item whose
-        ``status`` is ``"pending"``, or ``0`` when no frontier is resolvable.
+    :returns: The round's steps, in step order; ``[]`` when the plan is absent
+        or carries no batch.
     """
-    steps = _field(_field(state, "plan"), "step_list", []) or []
-    for step in steps:
-        status = str(_field(step, "status", "") or "").strip().lower()
-        if status != "pending":
-            continue
-        number = _field(step, "step_number")
-        if isinstance(number, int) and not isinstance(number, bool):
-            return number
-    return 0
+    plan = _field(state, "plan", None)
+    if plan is None or not hasattr(plan, "next_batch"):
+        return []
+    return list(plan.next_batch(MAX_BATCH_STEPS))
 
 
 def _render_step(state: Any, step_number: int) -> str:
@@ -272,7 +277,30 @@ def _append_evidence(
     return current
 
 
-def _blocked_plan_update(state: Any, step_number: int) -> dict[str, Any]:
+def _merge_update(update: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+    """Merge one step's state update into the round's accumulated update.
+
+    The per-key maps (``evidence``, ``evidence_domain``, ``evidence_attempts``)
+    are merged entry by entry; every other key is replaced.  Each step's map is
+    a full snapshot of the state plus that step's own write, so for a step an
+    earlier decision of this round already wrote, the entry accumulated here is
+    the fresher one: keeping it means a later step's snapshot cannot drop an
+    earlier step's appended record or regress its advanced attempt count.
+
+    :param update: The accumulated round update, modified in place.
+    :param extra: One step's update to fold in.
+    :returns: The same accumulated update.
+    """
+    for key, value in extra.items():
+        current = update.get(key)
+        if isinstance(value, dict) and isinstance(current, dict):
+            update[key] = {**value, **current}
+        else:
+            update[key] = value
+    return update
+
+
+def _blocked_plan_update(state: Any, step_numbers: list[int]) -> dict[str, Any]:
     """Return the plan update that raises the cannot-ground ask.
 
     ADR-0065 raises the ask in code, not by the model: once a step's evidence
@@ -280,37 +308,40 @@ def _blocked_plan_update(state: Any, step_number: int) -> dict[str, Any]:
     step is blocked with its question (``StepSchema.needs_input``) and the plan
     becomes ``needs_input``, so the run pauses at the input HITL.
 
-    The ask fires once: the blocked step is no longer ``pending``, and the node
-    only ever resolves the first ``pending`` step, so a later invocation cannot
-    select it again.
+    The ask fires once per step: a blocked step is no longer ``pending``, so it
+    is not part of a later round's batch and cannot be selected again.  Every
+    step of the round that spent the cap is blocked in this one plan update.
 
     :param state: The graph state.
-    :param step_number: The step the failed lookup belongs to.
-    :returns: ``{"plan": <plan>}`` carrying the blocked step and the
-        ``needs_input`` status, or ``{}`` when no ask is due (no plan, an
-        unknown step, or a step that is no longer ``pending``).
+    :param step_numbers: The steps whose lookup spent the cap in this round.
+    :returns: ``{"plan": <plan>}`` carrying the blocked steps and the
+        ``needs_input`` status, or ``{}`` when no ask is due (no plan, unknown
+        steps, or steps that are no longer ``pending``).
     """
     # Imported here: ``VerifyingClaims`` imports this module's
     # ``MAX_RETRIEVALS``, so a module-level import would be circular.
     from klea_agent.nodes.verifying_claims import CANNOT_GROUND_QUESTION
 
     plan = _field(state, "plan", None)
-    if plan is None:
+    if plan is None or not step_numbers:
         return {}
+    wanted = set(step_numbers)
     steps = list(_field(plan, "step_list", []) or [])
+    blocked: list[int] = []
     for index, step in enumerate(steps):
-        if _field(step, "step_number") != step_number:
+        number = _field(step, "step_number")
+        if number not in wanted:
             continue
         status = str(_field(step, "status", "") or "").strip().lower()
         if status != "pending":
-            return {}
-        blocked = {"status": "failed", "needs_input": [CANNOT_GROUND_QUESTION]}
+            continue
+        changes = {"status": "failed", "needs_input": [CANNOT_GROUND_QUESTION]}
         if isinstance(step, dict):
-            steps[index] = {**step, **blocked}
+            steps[index] = {**step, **changes}
         else:
-            steps[index] = step.model_copy(update=blocked)
-        break
-    else:
+            steps[index] = step.model_copy(update=changes)
+        blocked.append(int(number))
+    if not blocked:
         return {}
     if isinstance(plan, dict):
         new_plan: Any = {**plan, "step_list": steps, "status": "needs_input"}
@@ -320,20 +351,24 @@ def _blocked_plan_update(state: Any, step_number: int) -> dict[str, Any]:
 
 
 class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
-    """Decide and retrieve one step's supporting evidence.
+    """Decide and retrieve the round's supporting evidence.
 
-    An LLM-backed node making a single constrained decision call (constrained
-    by the base node's ``output_schema``) that returns whether evidence is
-    required, the catalogue domain (an ``enum.Enum`` over the configured
-    domains, never free text) and the query.  It then runs one deterministic lookup
-    through the injected retriever callable, RRF-fusing a vector and a BM25
-    backend with :func:`klea_utils.stores.utils.rrf_merge` when both are
-    configured.
+    An LLM-backed node making one constrained decision call per round
+    (constrained by the base node's ``output_schema``) that returns one
+    decision per listed plan step: whether that step needs evidence, its
+    catalogue domain (an ``enum.Enum`` over the configured domains, never free
+    text) and its query.  It then runs a deterministic lookup per
+    evidence-requiring step through the injected retriever callable,
+    RRF-fusing a vector and a BM25 backend with
+    :func:`klea_utils.stores.utils.rrf_merge` when both are configured.
 
-    The node is not registered in the graph yet (Phase 3).  It writes the
-    per-step evidence, the chosen domain, the query and the attempt/failure
-    marker, plus the deterministic cannot-ground ``needs_input`` ask once the
-    re-retrieval cap is spent, and never a per-claim verification outcome.
+    The node is registered once in ``agent_pkg/klea_agent/klea_agent.py`` and
+    reached only through the scientific-mode gates on the planner, review and
+    evaluation edges; it runs before the execution entry, so the round's steps
+    are still ``pending``.  It writes the per-step evidence, the chosen domain,
+    the query and the attempt/failure marker, plus the deterministic
+    cannot-ground ``needs_input`` ask once the re-retrieval cap is spent, and
+    never a per-claim verification outcome.
     """
 
     prompt_prefix = "RetrievingEvidence"
@@ -410,79 +445,136 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         )
 
     def _get_prompt_variables(self, state: Any, ctx: Any) -> dict:
-        """Build the prompt variables for the single decision call.
+        """Build the prompt variables for the round's single decision call.
+
+        Renders every step of the round into ``step_block``, so one call decides
+        the whole batch, and keeps ``domains_block`` as the catalogue the
+        constrained ``domain`` may name.
 
         :param state: The graph state.
         :param ctx: Per-run node context; accepted to match the base hook and
             unused because the decision prompt reads the state alone.
         :returns: The ``step_block`` and ``domains_block`` prompt variables.
         """
-        step_number = _resolve_step_number(state)
+        step_blocks = [
+            _render_step(state, int(_field(step, "step_number", 0) or 0))
+            for step in _selected_steps(state)
+        ]
         return {
-            "step_block": _render_step(state, step_number),
+            "step_block": "\n\n".join(step_blocks) or "(no runnable step)",
             "domains_block": _render_domains(self.retriever_config),
         }
 
     def _get_default_error_result(self, ctx: Any) -> BaseModel:
-        """Return the no-evidence decision when the model produced no output.
+        """Return the empty round decision when the model produced no output.
 
         Failing closed here means a model failure can never be mistaken for
-        retrieved evidence: the decision says no evidence is required and
-        carries an empty query, so :meth:`retrieve` writes no state key at
-        all.
+        retrieved evidence: the decision list is empty, so :meth:`retrieve`
+        writes no state key at all.
 
         :param ctx: Per-run node context; accepted to match the base hook and
             unused because no state is read or written here.
-        :returns: The node's own decision schema with no evidence required.
+        :returns: The node's own decision schema with no decisions.
         """
         self.logger.error(
             "RetrievingEvidence._get_default_error_result: evidence decision "
             "failed; returning the no-evidence decision"
         )
         schema: Any = self._get_output_schema(None, ctx)
-        return schema(evidence_required=False, query="")
+        return schema(decisions=[])
 
     def retrieve(self, state: Any, decision: Any) -> dict[str, Any]:
-        """Apply one decision and return the per-step evidence update.
+        """Apply the round's decisions and return the per-step evidence update.
 
-        Enforces the cap of :data:`MAX_RETRIEVALS` re-retrievals per step: an
-        exhausted step is recorded as an evidence failure with the count
-        advanced and never as a pass.
+        Each decision is applied for its own ``step_number``: a step that needs
+        no evidence writes nothing, and every other step runs one deterministic
+        lookup and records it.  The cap of :data:`MAX_RETRIEVALS` re-retrievals
+        is enforced per step, so an exhausted step is recorded as an evidence
+        failure with the count advanced and never as a pass.
+
+        The round's writes are merged into one update, and every step whose
+        count reached the cap is blocked together in a single ``needs_input``
+        plan ask, so several blocked steps of one round ask once.
 
         :param state: The graph state.
-        :param decision: The parsed evidence decision.
+        :param decision: The parsed round decision (one item per listed step).
         :returns: The state update writing evidence, domain and attempts, plus
             the cannot-ground plan ask when the cap is spent.
         """
-        step_number = _resolve_step_number(state)
-        required = bool(_field(decision, "evidence_required", False))
-        chosen_domain = _field(decision, "domain", "") or ""
-        # Flatten an enum member to the plain string the state records.
-        domain = str(getattr(chosen_domain, "value", chosen_domain))
-        query = str(_field(decision, "query", "") or "")
-
-        if not required:
+        decisions = list(_field(decision, "decisions", []) or [])
+        if not decisions:
             return {}
 
-        attempts = dict(_field(state, "evidence_attempts", {}) or {})
-        used = int(attempts.get(step_number, 0))
+        selected = {
+            int(_field(step, "step_number", 0) or 0) for step in _selected_steps(state)
+        }
+        update: dict[str, Any] = {}
+        decided: set[int] = set()
+        blocked: list[int] = []
+        for item in decisions:
+            step_number = int(_field(item, "step_number", 0) or 0)
+            if step_number <= 0:
+                logger.warning(
+                    "RetrievingEvidence.retrieve: ignoring a decision without a "
+                    "positive step_number"
+                )
+                continue
+            if selected and step_number not in selected:
+                logger.warning(
+                    "RetrievingEvidence.retrieve: ignoring the decision for step "
+                    "%s, which is outside the round %s",
+                    step_number,
+                    sorted(selected),
+                )
+                continue
+            decided.add(step_number)
+            if not bool(_field(item, "evidence_required", False)):
+                continue
 
-        if used >= MAX_RETRIEVALS:
-            return self._record_failure(state, step_number, used, query, domain)
+            chosen_domain = _field(item, "domain", "") or ""
+            # Flatten an enum member to the plain string the state records.
+            domain = str(getattr(chosen_domain, "value", chosen_domain))
+            query = str(_field(item, "query", "") or "")
+            attempts = dict(_field(state, "evidence_attempts", {}) or {})
+            used = int(attempts.get(step_number, 0))
 
-        hits: list[dict[str, Any]] = []
-        try:
-            hits = self._lookup(query=query, domain=domain)
-        except Exception:
-            logger.debug(
-                "Evidence lookup failed for step %s", step_number, exc_info=True
+            if used >= MAX_RETRIEVALS:
+                step_update = self._record_failure(
+                    state, step_number, used, query, domain
+                )
+            else:
+                hits: list[dict[str, Any]] = []
+                try:
+                    hits = self._lookup(query=query, domain=domain)
+                except Exception:
+                    logger.debug(
+                        "Evidence lookup failed for step %s",
+                        step_number,
+                        exc_info=True,
+                    )
+                    hits = []
+                if hits:
+                    step_update = self._record_success(
+                        state, step_number, query, domain, hits
+                    )
+                else:
+                    step_update = self._record_failure(
+                        state, step_number, used + 1, query, domain
+                    )
+            # The per-step ask is replaced by the round's single combined one.
+            if step_update.pop("plan", None) is not None:
+                blocked.append(step_number)
+            _merge_update(update, step_update)
+
+        missing = sorted(selected - decided)
+        if missing:
+            logger.warning(
+                "RetrievingEvidence.retrieve: no decision was returned for step(s) %s",
+                missing,
             )
-            hits = []
-
-        if not hits:
-            return self._record_failure(state, step_number, used + 1, query, domain)
-
-        return self._record_success(state, step_number, query, domain, hits)
+        if blocked:
+            _merge_update(update, _blocked_plan_update(state, blocked))
+        return update
 
     def _record_success(
         self,
@@ -556,7 +648,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             # code (ADR-0065), blocking the step and setting the plan to
             # ``needs_input`` for the input HITL.  Below the cap the counted
             # failure stands alone and the next routing pass may retry.
-            update.update(_blocked_plan_update(state, step_number))
+            update.update(_blocked_plan_update(state, [step_number]))
         return update
 
     def _update_state(

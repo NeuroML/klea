@@ -71,15 +71,10 @@ def _selected_steps(state: KleaAgentState) -> list[Any]:
     return list(plan.next_batch(MAX_BATCH_STEPS))
 
 
+# The LLM output schema for this node (Rule 6 applies to it directly).
+# Identity is positional -- a claim is identified by its position in
+# ``claim_verification[step_number]`` -- so the records carry no id (ADR-0065).
 class ClaimVerificationSchema(BaseModel):
-    """The verifying-claims node's structured output.
-
-    Holds the claim records judged for the step(s) this invocation covers.
-    Identity is positional -- a claim is identified by its position in
-    ``claim_verification[step_number]`` -- so the records carry no id
-    (ADR-0065).
-    """
-
     #: One atomic, self-contained claim per record, each already annotated
     #: with its provenance (``origin`` plus ``source`` / ``cited_step`` /
     #: ``user_attribution``) and its supporting ``quote``.

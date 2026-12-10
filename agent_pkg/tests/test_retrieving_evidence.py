@@ -7,19 +7,27 @@ network or real retriever store is ever touched.
 File: tests/test_retrieving_evidence.py
 
 Copyright 2026 Ankur Sinha
-Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
+Author: Ankur Sinha <sanjay DOT ankur AT gmail dot com>
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 from typing import Any, cast
 
 import pytest
 from klea_agent.nodes.retrieving_evidence import MAX_RETRIEVALS, RetrievingEvidence
 from klea_agent.nodes.verifying_claims import CANNOT_GROUND_QUESTION
-from klea_agent.schemas import StepEvidence
+from klea_agent.schemas import (
+    KleaAgentState,
+    PlanSchema,
+    StepEvidence,
+    StepSchema,
+)
 from klea_utils.stores.config import RetrieverConfig
+from langchain_core.messages import AIMessage
 from pydantic import ValidationError
 
 LOGGER = logging.getLogger(__name__)
@@ -59,6 +67,18 @@ class _RecordingLookup:
         if self.error is not None:
             raise self.error
         return list(self.hits)
+
+
+class _SelectiveLookup(_RecordingLookup):
+    """Injected lookup fake that returns different hits per catalogue domain."""
+
+    def __init__(self, hits_by_domain: dict[str, list[dict[str, Any]]]) -> None:
+        super().__init__(hits=[])
+        self.hits_by_domain = hits_by_domain
+
+    def __call__(self, *, query: str, domain: str) -> list[dict[str, Any]]:
+        self.calls.append({"query": query, "domain": domain})
+        return list(self.hits_by_domain.get(domain, []))
 
 
 class _Doc:
@@ -112,36 +132,51 @@ def _agent_node(
 
 def _state(
     *,
-    step_number: int = 1,
-    status: str = "pending",
+    step_numbers: tuple[int, ...] = (1,),
+    done: tuple[int, ...] = (),
     attempts: dict[int, int] | None = None,
-) -> dict[str, Any]:
-    """Build a minimal graph state with one pending plan step."""
-    state: dict[str, Any] = {
-        "plan": {
-            "step_list": [
-                {
-                    "step_number": step_number,
-                    "status": status,
-                    "summary": "Retrieve supporting evidence",
-                    "success_criteria": "Evidence is located",
-                }
-            ]
-        }
-    }
+) -> KleaAgentState:
+    """Build a graph state whose plan carries one round of pending steps."""
+    steps = [
+        StepSchema(
+            step_number=number,
+            summary=f"Retrieve supporting evidence for step {number}",
+            success_criteria="Evidence is located",
+            kind="tool",
+            status="done" if number in done else "pending",
+        )
+        for number in step_numbers
+    ]
+    state = KleaAgentState(plan=PlanSchema(status="in_progress", step_list=steps))
     if attempts is not None:
-        state["evidence_attempts"] = dict(attempts)
+        state.evidence_attempts = dict(attempts)
     return state
 
 
-def _decision(node: RetrievingEvidence, **kwargs: Any) -> Any:
-    """Build a constrained decision object for the node's own schema."""
+def _step(
+    step_number: int,
+    *,
+    evidence_required: bool = False,
+    domain: str = "papers",
+    query: str = "",
+) -> dict[str, Any]:
+    """Return one per-step decision dict (the round schema coerces it)."""
+    return {
+        "step_number": step_number,
+        "evidence_required": evidence_required,
+        "domain": domain,
+        "query": query,
+    }
+
+
+def _decision(node: RetrievingEvidence, *steps: dict[str, Any]) -> Any:
+    """Build a round decision (one item per listed step) for the node's schema."""
     schema: Any = node._get_output_schema(_state(), None)
-    return schema(**kwargs)
+    return schema(decisions=list(steps))
 
 
 # ---------------------------------------------------------------------------
-# (1) Evidence not required
+# Evidence not required
 # ---------------------------------------------------------------------------
 
 
@@ -152,7 +187,7 @@ def test_not_required_skips_lookup() -> None:
 
     update = node.retrieve(
         _state(),
-        _decision(node, evidence_required=False, domain="papers", query=""),
+        _decision(node, _step(1, evidence_required=False, domain="papers", query="")),
     )
 
     assert update == {}
@@ -160,7 +195,7 @@ def test_not_required_skips_lookup() -> None:
 
 
 # ---------------------------------------------------------------------------
-# (2) Required: domain-confined lookup recorded as per-step evidence
+# Required: domain-confined lookup recorded as per-step evidence
 # ---------------------------------------------------------------------------
 
 
@@ -175,9 +210,12 @@ def test_required_lookup_records_evidence() -> None:
         _state(),
         _decision(
             node,
-            evidence_required=True,
-            domain="papers",
-            query="neuron morphology",
+            _step(
+                1,
+                evidence_required=True,
+                domain="papers",
+                query="neuron morphology",
+            ),
         ),
     )
 
@@ -201,7 +239,7 @@ def test_required_lookup_records_evidence() -> None:
 
 
 # ---------------------------------------------------------------------------
-# (3) Empty hits: a counted, recorded failure (never a pass)
+# Empty hits: a counted, recorded failure (never a pass)
 # ---------------------------------------------------------------------------
 
 
@@ -212,7 +250,10 @@ def test_empty_hits_record_counted_failure() -> None:
 
     update = node.retrieve(
         _state(),
-        _decision(node, evidence_required=True, domain="docs", query="anything"),
+        _decision(
+            node,
+            _step(1, evidence_required=True, domain="docs", query="anything"),
+        ),
     )
 
     assert len(lookup.calls) == 1
@@ -225,7 +266,7 @@ def test_empty_hits_record_counted_failure() -> None:
 
 
 # ---------------------------------------------------------------------------
-# (4) Cap of MAX_RETRIEVALS (2) exhausted: no lookup, count stays at the cap
+# Cap of MAX_RETRIEVALS (2) exhausted: no lookup, count stays at the cap
 # ---------------------------------------------------------------------------
 
 
@@ -238,17 +279,20 @@ def test_cap_exhaustion_skips_lookup() -> None:
 
     update = node.retrieve(
         _state(attempts={1: MAX_RETRIEVALS}),
-        _decision(node, evidence_required=True, domain="papers", query="retry"),
+        _decision(
+            node, _step(1, evidence_required=True, domain="papers", query="retry")
+        ),
     )
 
     assert lookup.calls == []
     record = update["evidence"][1][0]
     assert record.failed is True
     assert update["evidence_attempts"] == {1: MAX_RETRIEVALS}
+    assert update["plan"].status == "needs_input"
 
 
 # ---------------------------------------------------------------------------
-# (5) RRF fusion of the vector and BM25 backends
+# RRF fusion of the vector and BM25 backends
 # ---------------------------------------------------------------------------
 
 
@@ -284,7 +328,7 @@ def test_default_lookup_fuses_backends() -> None:
 
 
 # ---------------------------------------------------------------------------
-# (6) A single backend fault is swallowed; the other backend still returns
+# A single backend fault is swallowed; the other backend still returns
 # ---------------------------------------------------------------------------
 
 
@@ -315,37 +359,51 @@ def test_domain_schema_rejects_unknown_domain() -> None:
 
     with pytest.raises(ValidationError):
         schema(
-            evidence_required=True,
-            domain="astrophysics",
-            query="not a configured domain",
+            decisions=[
+                {
+                    "step_number": 1,
+                    "evidence_required": True,
+                    "domain": "astrophysics",
+                    "query": "not a configured domain",
+                }
+            ]
         )
 
-    accepted = schema(evidence_required=True, domain="papers", query="q")
-    accepted_domain = getattr(accepted, "domain", None)
+    accepted = schema(
+        decisions=[
+            {
+                "step_number": 1,
+                "evidence_required": True,
+                "domain": "papers",
+                "query": "q",
+            }
+        ]
+    )
+    accepted_domain = getattr(accepted.decisions[0], "domain", None)
     assert getattr(accepted_domain, "value", accepted_domain) == "papers"
 
 
 # ---------------------------------------------------------------------------
-# (7) The cannot-ground ask is raised in code once the cap is spent
+# The cannot-ground ask is raised in code once the cap is spent
 # ---------------------------------------------------------------------------
 
 
 def test_cap_spent_failure_raises_the_cannot_ground_ask() -> None:
-    """Spending the cap blocks the step and sets ``plan.status`` to needs_input."""
+    """Spending the cap blocks the step and sets the plan to needs_input."""
     lookup = _RecordingLookup(hits=[])
     node = _agent_node(lookup=lookup)
 
     update = node.retrieve(
         _state(attempts={1: MAX_RETRIEVALS - 1}),
-        _decision(node, evidence_required=True, domain="docs", query="retry"),
+        _decision(node, _step(1, evidence_required=True, domain="docs", query="retry")),
     )
 
     assert update["evidence_attempts"] == {1: MAX_RETRIEVALS}
     plan = update["plan"]
-    assert plan["status"] == "needs_input"
-    step = plan["step_list"][0]
-    assert step["status"] == "failed"
-    assert step["needs_input"] == [CANNOT_GROUND_QUESTION]
+    assert plan.status == "needs_input"
+    step = plan.step_list[0]
+    assert step.status == "failed"
+    assert step.needs_input == [CANNOT_GROUND_QUESTION]
 
     # The evidence record is still the counted failure, never a pass.
     assert update["evidence"][1][0].failed is True
@@ -359,7 +417,7 @@ def test_below_cap_failure_raises_no_ask() -> None:
 
     update = node.retrieve(
         _state(),
-        _decision(node, evidence_required=True, domain="docs", query="retry"),
+        _decision(node, _step(1, evidence_required=True, domain="docs", query="retry")),
     )
 
     assert update["evidence_attempts"] == {1: 1}
@@ -370,11 +428,193 @@ def test_the_cap_spent_ask_fires_only_once() -> None:
     """The blocked step is no longer pending, so a later pass cannot re-ask."""
     node = _agent_node(lookup=_RecordingLookup(hits=[]))
     state = _state(attempts={1: MAX_RETRIEVALS - 1})
-    decision = _decision(node, evidence_required=True, domain="docs", query="retry")
+    decision = _decision(
+        node, _step(1, evidence_required=True, domain="docs", query="retry")
+    )
 
     first = node.retrieve(state, decision)
     assert "plan" in first
 
-    state["plan"] = first["plan"]
+    state.plan = first["plan"]
+    state.evidence = first["evidence"]
+    state.evidence_attempts = first["evidence_attempts"]
     second = node.retrieve(state, decision)
     assert "plan" not in second
+
+
+# ---------------------------------------------------------------------------
+# Phase 6: one decision call and one lookup per step of the round
+# ---------------------------------------------------------------------------
+
+
+def test_prompt_renders_every_step_of_the_round() -> None:
+    """A two-step round renders both steps into the one decision prompt."""
+    node = _agent_node()
+    state = _state(step_numbers=(1, 2))
+
+    variables = node._get_prompt_variables(state, None)
+
+    assert "Step 1: Retrieve supporting evidence for step 1" in variables["step_block"]
+    assert "Step 2: Retrieve supporting evidence for step 2" in variables["step_block"]
+    assert "Success criteria: Evidence is located" in variables["step_block"]
+    assert "papers" in variables["domains_block"]
+    assert "docs" in variables["domains_block"]
+
+
+def test_a_round_records_one_lookup_per_evidence_step() -> None:
+    """Each evidence-requiring step gets its own confined lookup and record."""
+    lookup = _RecordingLookup(hits=[{"file_name": "a.md", "headings": ["Intro"]}])
+    node = _agent_node(lookup=lookup)
+
+    update = node.retrieve(
+        _state(step_numbers=(1, 2)),
+        _decision(
+            node,
+            _step(1, evidence_required=True, domain="papers", query="neuron"),
+            _step(2, evidence_required=True, domain="docs", query="config"),
+        ),
+    )
+
+    assert lookup.calls == [
+        {"query": "neuron", "domain": "papers"},
+        {"query": "config", "domain": "docs"},
+    ]
+    assert sorted(update["evidence"]) == [1, 2]
+    assert update["evidence"][1][0].domain == "papers"
+    assert update["evidence"][2][0].domain == "docs"
+    assert update["evidence_domain"] == {1: "papers", 2: "docs"}
+    assert "evidence_attempts" not in update
+
+
+def test_a_step_not_requiring_evidence_writes_nothing() -> None:
+    """A step decided not to need evidence writes no entry for itself."""
+    lookup = _RecordingLookup(hits=[{"file_name": "a.md", "headings": ["Intro"]}])
+    node = _agent_node(lookup=lookup)
+
+    update = node.retrieve(
+        _state(step_numbers=(1, 2)),
+        _decision(
+            node,
+            _step(1, evidence_required=True, domain="papers", query="neuron"),
+            _step(2, evidence_required=False, domain="docs", query=""),
+        ),
+    )
+
+    assert lookup.calls == [{"query": "neuron", "domain": "papers"}]
+    assert sorted(update["evidence"]) == [1]
+    assert update["evidence_domain"] == {1: "papers"}
+
+
+def test_a_cap_spent_on_one_step_blocks_only_that_step() -> None:
+    """A step that spent its cap is blocked; its sibling is still retrieved."""
+    lookup = _SelectiveLookup(
+        {"papers": [{"file_name": "fig1.md", "headings": ["Methods"]}]}
+    )
+    node = _agent_node(lookup=lookup)
+    state = _state(step_numbers=(1, 2), attempts={2: MAX_RETRIEVALS})
+
+    update = node.retrieve(
+        state,
+        _decision(
+            node,
+            _step(1, evidence_required=True, domain="papers", query="found"),
+            _step(2, evidence_required=True, domain="docs", query="spent"),
+        ),
+    )
+
+    # The exhausted step runs no lookup; the sibling still does.
+    assert [call["domain"] for call in lookup.calls] == ["papers"]
+    assert update["evidence_attempts"] == {2: MAX_RETRIEVALS}
+    assert update["evidence"][1][0].failed is False
+    assert update["evidence"][2][0].failed is True
+
+    plan = update["plan"]
+    assert plan.status == "needs_input"
+    blocked = [step for step in plan.step_list if step.status == "failed"]
+    assert [step.step_number for step in blocked] == [2]
+    assert blocked[0].needs_input == [CANNOT_GROUND_QUESTION]
+    pending = [step.step_number for step in plan.step_list if step.status == "pending"]
+    assert pending == [1]
+
+
+def test_a_failed_lookup_does_not_mask_a_successful_sibling() -> None:
+    """One step's failure is recorded without losing its sibling's hit."""
+    lookup = _SelectiveLookup(
+        {"papers": [{"file_name": "fig1.md", "headings": ["Methods"]}]}
+    )
+    node = _agent_node(lookup=lookup)
+
+    update = node.retrieve(
+        _state(step_numbers=(1, 2)),
+        _decision(
+            node,
+            _step(1, evidence_required=True, domain="papers", query="found"),
+            _step(2, evidence_required=True, domain="docs", query="missing"),
+        ),
+    )
+
+    assert [call["domain"] for call in lookup.calls] == ["papers", "docs"]
+    assert update["evidence"][1][0].failed is False
+    assert update["evidence"][1][0].file_name == "fig1.md"
+    assert update["evidence"][2][0].failed is True
+    assert update["evidence_attempts"] == {2: 1}
+    assert update["evidence_domain"] == {1: "papers", 2: "docs"}
+    assert "plan" not in update
+
+
+def test_a_decision_for_an_unselected_step_is_ignored() -> None:
+    """A decision for a step outside the round is dropped, not applied."""
+    lookup = _RecordingLookup(hits=[{"file_name": "a.md", "headings": ["Intro"]}])
+    node = _agent_node(lookup=lookup)
+    state = _state(step_numbers=(1, 2, 3), done=(1,))
+
+    update = node.retrieve(
+        state,
+        _decision(
+            node,
+            _step(1, evidence_required=True, domain="papers", query="resolved"),
+            _step(2, evidence_required=True, domain="papers", query="live"),
+        ),
+    )
+
+    assert lookup.calls == [{"query": "live", "domain": "papers"}]
+    assert 1 not in update["evidence"]
+    assert sorted(update["evidence"]) == [2]
+
+
+def test_execute_decides_a_two_step_round_in_one_model_call(monkeypatch) -> None:
+    """One invocation covers the whole round (one model call, one update)."""
+    lookup = _RecordingLookup()
+    node = _agent_node(lookup=lookup)
+    calls: list[Any] = []
+
+    async def fake_invoke(ctx: Any) -> dict[str, Any]:
+        calls.append(ctx.prompt)
+        schema: Any = node._get_output_schema(_state(), None)
+        parsed = schema(
+            decisions=[
+                _step(1, evidence_required=True, domain="papers", query="first"),
+                _step(2, evidence_required=True, domain="docs", query="second"),
+            ]
+        )
+        return {
+            "raw": AIMessage(content=json.dumps({"decisions": []})),
+            "parsed": parsed,
+            "parsing_error": None,
+        }
+
+    monkeypatch.setattr(node, "write_custom_stream", lambda event: None)
+    monkeypatch.setattr(
+        node, "_configure_llm", lambda ctx: (None, {"configurable": {}})
+    )
+    monkeypatch.setattr(node, "_invoke_llm", fake_invoke)
+
+    update = asyncio.run(node.execute(_state(step_numbers=(1, 2))))
+
+    assert len(calls) == 1
+    prompt_text = calls[0].to_string()
+    assert "Step 1: Retrieve supporting evidence for step 1" in prompt_text
+    assert "Step 2: Retrieve supporting evidence for step 2" in prompt_text
+    assert [call["domain"] for call in lookup.calls] == ["papers", "docs"]
+    assert sorted(update["evidence"]) == [1, 2]
+    assert update["evidence_domain"] == {1: "papers", 2: "docs"}
