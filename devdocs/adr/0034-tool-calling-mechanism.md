@@ -82,8 +82,9 @@ Evidence collected 2026-09-09:
   silent dropping is indistinguishable from "model chose not to act".
 * MCP tool surface: tools arrive as fastmcp ``Tool`` objects surfaced
   as ``ToolInfo`` descriptions; there is no ``BaseTool``/pydantic
-  conversion layer in our stack (``langchain-mcp-adapters`` is
-  declared in ``agent_pkg/setup.cfg`` but currently unimported);
+  conversion layer in our stack (``langchain-mcp-adapters`` was
+  declared in ``agent_pkg/setup.cfg`` but is unimported and has since
+  been dropped);
   adopting it or writing one is a new code path for no functional
   gain -- in both designs the tool descriptions end up as text in the
   model's context, the only difference is who injects and who parses

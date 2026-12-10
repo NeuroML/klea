@@ -135,8 +135,8 @@ Last updated: 2026-12-04.
   (fastmcp 4.2.7 / mcp 2.3.0), the bundled server would need
   `TasksExtension` registered plus `task=True` tools, the Docket `memory://`
   backend is ephemeral and single-process, and task cancellation is
-  cooperative, so it adds nothing over the existing minted-request-id cancel
-  (`_record_call_ids` + `_cancel_on_server`).  See
+  cooperative, so it adds nothing over the courtesy `notifications/cancelled`
+  the MCP SDK client sends on abandon plus the per-call timeout backstop.  See
   `system/fastmcp-task-api.md`.
 
 ## Scientific mode / correctness / evaluation

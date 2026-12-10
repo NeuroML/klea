@@ -57,14 +57,18 @@ Klea does not use the task API. Cancellation is driven client-side from
 - `_record_call_ids` (lines ~327-379) wraps
   `session._dispatcher.send_raw_request` and injects
   `CallOptions['request_id']` with a Klea-minted `klea-call-<n>` id (lines
-  ~348-361). Read-only `send_request` wrapper is the fallback, keyed off
-  `getattr(session, '_request_id', None)` (line ~369), which is for
-  sessionless test fakes that have no dispatcher.
-- `_cancel_on_server` (lines ~382-400) calls the client's `client.cancel(ids[0],
-  reason=...)` under `CANCEL_SEND_TIMEOUT_SECONDS` (5 s, line ~65).
-- `_call_tool` (lines ~403-439) handles cancellation of a dispatch: a shielded
-  cancel with reason `run stopped` for a cancelled run, or `timed out` for a
-  timeout.
+  ~348-361). Both that minted-id path and its read-only `send_request` fallback
+  (keyed off `getattr(session, '_request_id', None)`, line ~369, for
+  sessionless fakes) have since been removed: Klea no longer records request
+  ids or calls `client.cancel`.
+- Cancellation is left to the MCP SDK client, which sends the courtesy
+  `notifications/cancelled` itself when a tool call is abandoned (its
+  dispatcher's `cancel_on_abandon` defaults to on for both the timeout and the
+  caller-cancellation paths, verified against `mcp` 2.3.0).
+- `_call_tool` (lines ~403-439) no longer sends a cancel of its own: the SDK's
+  courtesy cancel carries the reason `caller cancelled` for a stopped run and
+  `timed out after ...` for a timeout, and the 900 s
+  `tool_call_timeout_seconds` backstop is unchanged.
 - `DEFAULT_TOOL_CALL_TIMEOUT_SECONDS` (900 s, lines ~53-57) is the wall-clock
   backstop, overridable through `KLEA_TOOL_CALL_TIMEOUT` and read by
   `tool_call_timeout_seconds` (see lines ~550 and ~753-758), so the cancel
@@ -122,18 +126,19 @@ Each blocker is tied to the evidence in section 4 or to the code in section 3.
   migration plan still pins `mode="auto"`, so task behaviour cannot be assumed
   across all sessions.
 - **Cooperative cancellation only.** A running tool that ignores the cancel
-  notification survives, exactly like today's `notifications/cancelled`;
-  `_cancel_on_server` and the 900 s backstop still have to exist, so the task
-  API does not remove the code it would supposedly replace.
+  notification survives, exactly like today's `notifications/cancelled`; the
+  MCP SDK client's courtesy cancel and the 900 s `tool_call_timeout_seconds`
+  backstop still have to exist, so the task API does not remove the code it
+  would supposedly replace.
 - **No long-running tool to host it.** The current bundled catalogue is
   short-lived filesystem/web tools; none needs task semantics.
 
 ## 7. Recommendation
 
-- **Keep `client.cancel` as the cancellation mechanism.**
-  `_record_call_ids` + `_cancel_on_server` + the shielded `_call_tool` cancel
-  already implement cooperative cancellation on the standard `tools/call` /
-  `notifications/cancelled` path, verified by the cancel tests in
+- **Leave cancellation to the MCP SDK client.** On `mcp` 2.3.0 the dispatcher's
+  `cancel_on_abandon` (default on) sends the courtesy `notifications/cancelled`
+  on the standard `tools/call` / `notifications/cancelled` path when a call is
+  abandoned by a timeout or a caller cancellation, verified by the cancel tests in
   `utils_pkg/tests/test_mcp_dispatch.py`.
 - Adopt a **hybrid only if** a genuinely long-running tool is added
   (minutes to hours, connection-drop survival matters). In that case

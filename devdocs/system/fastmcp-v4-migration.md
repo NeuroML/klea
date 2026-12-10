@@ -41,8 +41,8 @@ phase verification command both pass.
 | 8 | lifespan module | `utils_pkg/klea_utils/mcp/lifespan.py:16,39-53` (lifespan generator, context exposure) | [x] unchanged on v4: step 33 `test_bundle_server_registers_expected_tools` and `test_bundle_server_serves_via_inprocess_client` pass |
 | 9 | client construction | `utils_pkg/klea_utils/graph/base.py:27-28` (client imports) | [x] no source change: `Client` takes the config positionally and no removed kwarg is passed (4.2.7 signature) |
 | 10 | client call sites | `utils_pkg/klea_utils/graph/base.py:619,974-1027,1049-1074` (call / result handling) | [x] tool-meta and content-display reads moved to snake_case (`input_schema`, `mime_type`) |
-| 11 | request-id capture | `utils_pkg/klea_utils/mcp/dispatch.py:326-378` (`_record_call_ids`) | [x] steps 35-38: `VersionAwareClientSession` has no `_request_id` (the class now lives at `fastmcp/client/transports/base.py:70`, and `ClientSession.send_request` never surfaces the minted id), so Klea mints the id itself, `klea-call-<n>`, a non-integer string that cannot collide with the dispatcher's integer counter, and passes it through `CallOptions["request_id"]` on the session's dispatcher, recording the same id for `Client.cancel`. The `send_request` wrapper stays only as a defensive fallback with an absent-id guard for sessionless fakes. Tool requests are still `request.method == "tools/call"` (not `CallToolRequest` instances) and `mode="auto"` still decides the protocol era. Verified by `test_stopping_a_run_cancels_tools_on_the_server`, `test_timeout_cancels_the_tool_on_the_server` and `test_cancel_only_stops_the_cancelled_call` (step 38: 115 passed). |
-| 12 | timeout handling | `utils_pkg/klea_utils/mcp/dispatch.py:75-105,423-429,108-120,382-400` (timeout ceiling, `call_tool` timeout, timeout-error detection, server cancel) | [x] unchanged on v4: `tool_call_timeout_seconds` at `:75-105` is an env-driven ceiling (900 s default, `<=0` disables) applied only through `client.call_tool(..., timeout=timeout)` at `:423-429`, with `_is_timeout_error` at `:108-120` and `_cancel_on_server` at `:382-400`; on 4.2.7 `call_tool` still accepts the `timeout` keyword (fed to `read_timeout_seconds`) and `Client.cancel` still sends `notifications/cancelled`, so no source change was needed. Verified by the targeted run (597 items, 0 failures) that includes `test_timeout_cancels_the_tool_on_the_server`. |
+| 11 | request-id capture | `utils_pkg/klea_utils/mcp/dispatch.py:326-378` (`_record_call_ids`) | **superseded by section 8**: the minted-id machinery and its `send_request` fallback were removed outright, because the MCP SDK client sends the courtesy cancel itself, so Klea records no request ids and never calls `client.cancel`. Historical record, steps 35-38: `VersionAwareClientSession` has no `_request_id` (the class now lives at `fastmcp/client/transports/base.py:70`, and `ClientSession.send_request` never surfaces the minted id), so Klea mints the id itself, `klea-call-<n>`, a non-integer string that cannot collide with the dispatcher's integer counter, and passes it through `CallOptions["request_id"]` on the session's dispatcher, recording the same id for `Client.cancel`. The `send_request` fallback wrapper and the minted-id path were both removed in the close-out (section 8). Tool requests are still `request.method == "tools/call"` (not `CallToolRequest` instances) and `mode="auto"` still decides the protocol era. Verified by `test_stopping_a_run_cancels_tools_on_the_server`, `test_timeout_cancels_the_tool_on_the_server` and `test_cancel_only_stops_the_cancelled_call`, which now exercise the SDK-sent cancel (section 8). |
+| 12 | timeout handling | `utils_pkg/klea_utils/mcp/dispatch.py:75-105,423-429,108-120` (timeout ceiling, `call_tool` timeout, timeout-error detection; the server-cancel helper at `:382-400` is now removed, see section 8) | [x] unchanged on v4: `tool_call_timeout_seconds` at `:75-105` is an env-driven ceiling (900 s default, `<=0` disables) applied only through `client.call_tool(..., timeout=timeout)` at `:423-429`, with `_is_timeout_error` at `:108-120`; on 4.2.8 `call_tool` still accepts the `timeout` keyword (fed to `read_timeout_seconds`) and the SDK client sends the courtesy `notifications/cancelled` on abandon, so no timeout source change was needed --- Klea's own `_cancel_on_server` was later deleted as redundant (section 8). Verified by the targeted run (597 items, 0 failures) that includes `test_timeout_cancels_the_tool_on_the_server`. |
 
 ## 3. Risks
 
@@ -202,5 +202,61 @@ stay as documentation, not attribute reads; `test_nodes_tools_caller.py:1101` an
 | P6 import cleanup, R7 | bulk import rewrite | **closed, nothing to act on**: all six paths in use import as-is and the repo references no top-level `fastmcp.lifespan` (absent on 4.2.7, `ModuleNotFoundError`), so `fastmcp.server.lifespan` stands |
 | P6 full suite, R7 | re-run the suite after the import cleanup and expect it green | **closed: migration complete; not a strictly green suite**: the run exited 1 solely from 6 documented environmental failures -- logger-isolation level `10 != 30` in `test_plogging.py::TestSetupRootLogger::test_noisy_loggers_quieted_to_warning`; `GpuUnusableError` raised at `gpu_check.py:159` via `stores/ingestion.py:342` on a Quadro P1000 (cc 6.1) against torch 2.15.0+cu132, remedy `DOCLING_DEVICE=cpu`, in the three `test_stores_ingestion.py::TestIngestion::test_chunk_all_*` cases and `test_stores_create_cli.py::test_chunk_worker_options_produce_cache_and_template`; TUI/xdist `test_tui_regression.py::test_transcript_scroll_down_remounts_evicted_newest`. No class (a) failure and no fastmcp/mcp frame in any traceback. The class (b) camelCase reads were warning-level only and are now migrated in P7 (see 6.2). Caveat: failures 5-6 were classified by test id/class and the absence of any fastmcp reference, their tracebacks having been truncated in the capture; a targeted single-process / `DOCLING_DEVICE=cpu` re-run would confirm but is not required |
 | item 4, R4 | assume the field spelling changed and hints were dropped | **reverse**: spelling accepted, but reading `.readOnlyHint` is deprecated; prefer `read_only_hint` on new code |
-| item 12 | assumed covered by the probe | **closed**: timeout handling needed no source change -- `tool_call_timeout_seconds` at `dispatch.py:75-105` feeds only `client.call_tool(..., timeout=timeout)` at `:423-429`, and on 4.2.7 `call_tool` still accepts the `timeout` keyword (fed to `read_timeout_seconds`) while `Client.cancel` still sends `notifications/cancelled`; `_is_timeout_error` (`:108-120`) and `_cancel_on_server` (`:382-400`) are unchanged. Verified by the targeted run (597 items, 0 failures) including `test_timeout_cancels_the_tool_on_the_server` (items 3 and 11 stay closed -- transport literal verified unchanged in step 33, request id supplied via `CallOptions["request_id"]` in steps 35-38) |
+| item 12 | assumed covered by the probe | **closed**: timeout handling needed no source change -- `tool_call_timeout_seconds` at `dispatch.py:75-105` feeds only `client.call_tool(..., timeout=timeout)` at `:423-429`, and on 4.2.7 `call_tool` still accepts the `timeout` keyword (fed to `read_timeout_seconds`) while `Client.cancel` still sends `notifications/cancelled`; `_is_timeout_error` (`:108-120`) was unchanged. **Partly superseded (section 8)**: `_cancel_on_server` (`:382-400`) and the minted request-id plumbing of item 11 were later deleted as redundant, because the MCP SDK client sends the courtesy `notifications/cancelled` on both abandon paths itself. Item 3 stays closed (transport literal verified unchanged in step 33); the request-id half of item 11 is withdrawn. Verified by the targeted run (597 items, 0 failures) including `test_timeout_cancels_the_tool_on_the_server` |
 | P7 close-out | deferred test-side camelCase rewrites, CHANGELOG entry, ADR decision | **done**: every camelCase metadata site across the six utils_pkg test files is now snake_case (section 6.2 P7 record) and passes under the warning-as-error filter; prose-only spec-name mentions (test_read_file.py:115, test_bundled_server.py:236, test_graph_base.py:207, test_nodes_tools_caller.py:1101) and build/lib copies are deliberately left untouched; the CHANGELOG records that Klea no longer reads or constructs the MCP metadata in camelCase; no ADR is written --- the migration record stays in this devdoc plus the CHANGELOG, so ADR 0065 stays reserved |
+
+## 8. Close-out verdicts (2026-12-10)
+
+Three probe verdicts closed the migration, all recorded against the installed
+stack: fastmcp 4.2.8, `mcp` 2.3.0.
+
+1. **Klea's server-cancel helper is redundant, so it was removed.** The MCP
+   SDK already sends the cancellation Klea hand-rolled, on exactly Klea's two
+   trigger paths. `mcp/shared/dispatcher.py:103-104` defines
+   `cancel_on_abandon` as whether "abandoning this request (timeout or caller
+   cancellation) sends `notifications/cancelled`";
+   `mcp/shared/jsonrpc_dispatcher.py:244` defaults it on (it is cleared only
+   for resumption-token hints, which Klea never passes) and `:430-452` writes
+   the courtesy cancel on the `TimeoutError` path (`:430-441`) and on the anyio
+   caller-cancel path (`:443-452`, shielded there and bounded by
+   `_ABANDON_WRITE_TIMEOUT`), using the id the SDK itself put on the wire. So
+   Klea's own send was a duplicate at best.
+   Removed identifiers: `_cancel_on_server` (`:382-400`), `_record_call_ids`
+   (`:327-379`, whose only purpose was to feed `Client.cancel`), the
+   `_sent_call_ids` contextvar (`:70-72`), the `_CALL_ID_SEQ` counter
+   (`:59-62`), `CANCEL_SEND_TIMEOUT_SECONDS` (`:65`) and the `RequestId`
+   import; the in-call `except asyncio.CancelledError` / timeout cancel
+   branches went with the helper, while `_is_timeout_error` stays because it
+   still classifies the error for the synthetic timeout result.
+   `test_cancel_send_failure_still_returns_timeout_result` was deleted with the
+   failing-cancel branch it guarded; the three server-observed cancel tests
+   (`test_stopping_a_run_cancels_tools_on_the_server`,
+   `test_timeout_cancels_the_tool_on_the_server`,
+   `test_cancel_only_stops_the_cancelled_call`) remain as the gate.
+2. **CHANGELOG bullets were deduplicated, never invented.** Deleted as
+   migration bookkeeping or duplication: the `langchain-mcp-adapters` 0.3.1
+   pin downgrade; the second camelCase-metadata bullet and the FastMCP-v4
+   snake_case-fields bullet (both folded into the rewritten `fastmcp>=4`
+   dependency bullet); the bare permission-dialog bullet (subsumed by its
+   longer twin); the bare multi-question HITL bullet (a verbatim duplicate);
+   the second `### Dependencies` heading inside the same Unreleased section
+   (its `bibtexparser` bullet moved into the first one). The two bullets that
+   documented Klea's own `_cancel_on_server` work were replaced by a single
+   honest statement: stopping a run or timing out a call cancels the exact call
+   on the MCP server, and the SDK client now sends that cancellation. No
+   tagged release section was touched.
+3. **`langchain-mcp-adapters` was dropped.** The only source-level declaration
+   was `agent_pkg/setup.cfg:30`, and no `import`/`from langchain_mcp_adapters`
+   exists anywhere in the tree, so the declaration was removed; the
+   `agent_pkg/klea_agent.egg-info` entries regenerate, and the ADR-0034 wording
+   was reconciled in the same documentation pass. No CHANGELOG bullet was
+   added, because `agent_pkg` is unreleased (0.0.1, never tagged) and the
+   package is unimported, so nothing user-visible changes. Transitive presence
+   cannot be proven from source without an install and is therefore not
+   asserted.
+
+`devdocs/system/streams.md`: **unaffected** because the change is confined to
+the MCP client-side cancel plumbing in `utils_pkg/klea_utils/mcp/dispatch.py`;
+no streamed event, payload field, state key, section or lifecycle documented
+there is added, renamed or removed, and the synthetic timeout result keeps its
+existing `is_error` shape and wording.

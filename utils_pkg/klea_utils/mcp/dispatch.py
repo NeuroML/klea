@@ -9,16 +9,14 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
 import asyncio
-import itertools
 import logging
 import math
 import os
 from collections.abc import Callable, Collection, Mapping, Sequence
-from contextvars import ContextVar
 from typing import Any, cast
 
 from fastmcp.client.client import CallToolResult
-from mcp.types import RequestId, TextContent
+from mcp.types import TextContent
 
 from klea_utils.client_context import ClientContext
 from klea_utils.mcp.access import (
@@ -55,21 +53,6 @@ DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 900.0
 #: Process environment variable overriding the backstop (seconds).  A value
 #: of ``0`` or less disables it.
 TOOL_CALL_TIMEOUT_ENV_VAR = "KLEA_TOOL_CALL_TIMEOUT"
-
-#: Counter for Klea-supplied request ids.  The ``klea-call-<n>`` spelling is a
-#: non-integer string, so it never collides with the dispatcher's own integer
-#: counter and stays unique for the whole session.
-_CALL_ID_SEQ = itertools.count(1)
-
-#: Seconds to wait for a cancel notification to be sent to the server.
-CANCEL_SEND_TIMEOUT_SECONDS = 5.0
-
-#: JSON-RPC ids of the ``tools/call`` requests sent by the current call
-#: (issue 254).  A context variable so parallel calls on one client each
-#: see only their own id.
-_sent_call_ids: ContextVar[list[RequestId] | None] = ContextVar(
-    "_sent_call_ids", default=None
-)
 
 
 def tool_call_timeout_seconds() -> float | None:
@@ -324,92 +307,17 @@ def _step_ref_for_call(
     return StepRef(step_number=number, summary=bounded_step_summary(str(summary)))
 
 
-def _record_call_ids(client: Any) -> None:
-    """Make the client's MCP session record the id of each tool call.
-
-    ``Client.cancel`` needs the JSON-RPC request id, so Klea mints the id
-    itself and supplies it through ``CallOptions["request_id"]`` on the
-    dispatcher, recording that same id for the cancellation path.  Clients
-    without a dispatcher (test fakes) fall back to a ``send_request``
-    wrapper, and clients without a session are left alone.
-
-    :param client: The connected MCP client.
-    """
-    session = getattr(client, "session", None)
-    if session is None or getattr(session, "_klea_records_call_ids", False):
-        return
-    dispatcher = getattr(session, "_dispatcher", None)
-    send_raw_request = getattr(dispatcher, "send_raw_request", None)
-    if send_raw_request is not None:
-
-        async def recording_send_raw_request(
-            method: str,
-            params: Mapping[str, Any] | None,
-            opts: Any = None,
-            **kwargs: Any,
-        ) -> Any:
-            ids = _sent_call_ids.get()
-            if ids is not None and method == "tools/call":
-                # The id is chosen and recorded before the first await, so no
-                # other call can take it in between.
-                request_id = f"klea-call-{next(_CALL_ID_SEQ)}"
-                opts = dict(opts or {})
-                opts["request_id"] = request_id
-                ids.append(request_id)
-            return await send_raw_request(method, params, opts, **kwargs)
-
-        dispatcher.send_raw_request = recording_send_raw_request
-        session._klea_records_call_ids = True
-        return
-
-    send_request = session.send_request
-
-    async def recording_send_request(request: Any, *args: Any, **kwargs: Any) -> Any:
-        ids = _sent_call_ids.get()
-        request_id = getattr(session, "_request_id", None)
-        if (
-            ids is not None
-            and request_id is not None
-            and getattr(request, "method", None) == "tools/call"
-        ):
-            ids.append(request_id)
-        return await send_request(request, *args, **kwargs)
-
-    session.send_request = recording_send_request
-    session._klea_records_call_ids = True
-
-
-async def _cancel_on_server(client: Any, ids: list[RequestId], reason: str) -> None:
-    """Send ``notifications/cancelled`` for a tool call (issue 254).
-
-    Best effort: a failure is only logged, since the call has already
-    stopped on the client side.
-
-    :param client: The MCP client the call was made on.
-    :param ids: Request ids recorded for the call; nothing is sent if empty.
-    :param reason: Reason passed to the server.
-    """
-    if not ids:
-        return
-    try:
-        await asyncio.wait_for(
-            client.cancel(ids[0], reason=reason), CANCEL_SEND_TIMEOUT_SECONDS
-        )
-        logger.debug(f"Sent cancel to server\n{ids[0] = }\n{reason = }")
-    except Exception as exc:  # noqa: BLE001 - best effort
-        logger.warning(f"Could not send cancel to server\n{ids[0] = }\n{exc = }")
-
-
 async def _call_tool(
     client: Any,
     call: ToolCallSchema,
     timeout: float | None,
     extra_kwargs: Mapping[str, Any],
 ) -> Any:
-    """Call a tool, asking the server to stop it if the call is abandoned.
+    """Call a tool, leaving cancellation to the MCP SDK client.
 
     Stopping a run cancels this task, and a timeout gives up waiting; in
-    both cases the server would otherwise keep running the tool.
+    both cases the MCP SDK client sends the courtesy
+    ``notifications/cancelled`` so the server stops running the tool.
 
     :param client: The connected MCP client.
     :param call: The tool call to make.
@@ -417,26 +325,13 @@ async def _call_tool(
     :param extra_kwargs: Extra keyword arguments for ``call_tool``.
     :returns: The ``call_tool`` result.
     """
-    ids: list[RequestId] = []
-    token = _sent_call_ids.set(ids)
-    try:
-        return await client.call_tool(
-            name=call.tool,
-            arguments=call.args,
-            raise_on_error=False,
-            timeout=timeout,
-            **extra_kwargs,
-        )
-    except asyncio.CancelledError:
-        # Shielded so the notification still goes out on a stopped run.
-        await asyncio.shield(_cancel_on_server(client, ids, "run stopped"))
-        raise
-    except Exception as exc:
-        if _is_timeout_error(exc):
-            await _cancel_on_server(client, ids, "timed out")
-        raise
-    finally:
-        _sent_call_ids.reset(token)
+    return await client.call_tool(
+        name=call.tool,
+        arguments=call.args,
+        raise_on_error=False,
+        timeout=timeout,
+        **extra_kwargs,
+    )
 
 
 async def dispatch_tool_calls(
@@ -696,7 +591,6 @@ async def dispatch_tool_calls(
         if session_id is not None and mcp_session_pool is not None:
             client = await mcp_session_pool.get(session_id, client_context)
         async with client:
-            _record_call_ids(client)
             # Dispatch concurrently, but run calls that target the same
             # resource sequentially in call order (ADR-0041): two writes to one
             # file must not race, so a missed dependency edge costs parallelism,

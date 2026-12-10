@@ -10,9 +10,8 @@
 
 ### Dependencies
 
-- `klea_utils` now requires `fastmcp>=4`, resolving the MCP SDK v2 stack (`mcp` 2.3.0); `ToolAnnotations` are built and read with the snake_case `read_only_hint` / `destructive_hint` / `idempotent_hint` / `open_world_hint` fields, and the camelCase spellings keep working only through the MCP SDK v2 deprecation shim.
-- The same bump resolves `langchain-mcp-adapters` to 0.3.1, down from 0.3.2, the release that tracks MCP SDK v2; no call-site change was needed for it.
-- Klea no longer reads or constructs MCP metadata fields in camelCase --- tool schemas, resource and image `mime_type` and the `ToolAnnotations` hints are snake_case --- so Klea does not depend on the MCP SDK v2 camelCase deprecation shim, which remains available for third-party code.
+- `klea_utils` now requires `fastmcp>=4`, resolving the MCP SDK v2 stack (`mcp` 2.3.0); Klea reads and constructs MCP tool schemas, resource and image `mime_type` and the `ToolAnnotations` hints (`read_only_hint` / `destructive_hint` / `idempotent_hint` / `open_world_hint`) in snake_case, so tool parameter schemas and embedded media keep rendering unchanged and Klea does not rely on the SDK's camelCase deprecation shim.
+- `klea_utils`: new `bibtexparser>=2.1,<3` runtime dependency in the `ingest` extra, used to parse `.bib` files for `map-bib` (ADR-0065).
 
 ### Added
 
@@ -80,7 +79,6 @@
 - The hello-world sample suite's case fixtures now live under the run's `workspace/`, so the sample runs out of the box.
 - The `klea-eval` quickstart now documents the prerequisites for running an eval case.
 - Eval scoring is deterministic only (ADR-0061): a run's pass/fail, exit codes and metrics now derive solely from deterministic checks, with no judged verdict, and exit 4 means a rubric-declaring suite whose deterministic checks produced no grade.
-- Permission dialogs now group the requested paths under the plan step they belong to.
 - Permission dialogs now group the requested paths under the plan step they belong to, with the plan-step heading set apart and emphasised so the prompt is easier to read, a long step summary capped at two lines with `...`, one muted coverage line per step group (`N paths: X outside the project, Y sensitive`), a request's further steps shown once as `Also serves step N` beneath its heading, and a divider between adjacent step groups in the web form.
 - Status panes in both the terminal and web clients now cap each long state section, such as the plan, at a content-derived height and scroll it inside the pane, so the rest of the overview stays visible.
 - HITL ask sections now render their payload title verbatim, once per section, falling back to `Details` when the title is empty, so the synthetic `Option N` label no longer appears in either frontend.
@@ -92,10 +90,8 @@
 - Plain needs-input HITL prompts show only the blocked step and its question, without the abandoned plan versions, while the budget-exhausted guidance ask again shows the plan history.
 - HITL transcript entries now show each question with the user's answer beneath it, and a plan review is recorded as `Continue` or `Revise with feedback:` with the feedback on its own line.
 - Terminal UI: in the multi-question HITL prompt, the answer fields now sit under their questions while the Answer/Cancel buttons stay pinned, matching the web form.
-- In the multi-question HITL prompt, the answer fields now sit under their questions while the Answer/Cancel buttons stay pinned.
 - The agent now consumes the shared `klea_utils.skills` API for skill discovery and loading, with no change in behaviour.
 - `mcp_pkg` (the `neuroml_mcp` / `nml-mcp` NeuroML MCP server) moved to its own repository (https://github.com/NeuroML/neuroml_mcp) and is no longer part of this monorepo.
-- MCP tool metadata and message content now use FastMCP v4's snake_case fields, so tool parameter schemas and embedded media keep rendering after the SDK upgrade.
 - `klea-stores-create map-bib` now reports an unparsable BibTeX block with its source line number instead of a byte offset into the file.
 
 ### Fixed
@@ -106,13 +102,12 @@
 - Web UI: the usage collapsible's expand arrow is now right-aligned like the chat-name collapsible's.
 - Web UI: the status pane's sticky top section is no longer overlapped by the content scrolled beneath it.
 - Web UI: token usage entries now render as a list, with the provider shown as a list item.
-- Stopping a run, or a tool call timing out, now asks the MCP server to cancel the running tool instead of leaving it running on the server.
+- Stopping a run, or a tool call timing out, now cancels the exact call on the MCP server instead of leaving it running there, so a neighbouring call is no longer stopped by mistake; the MCP SDK v2 client sends that cancellation when a call is abandoned.
 - HITL dialogs in the terminal now keep their answer controls at the bottom of the panel with the prompt scrolling above them, so a long ask no longer hides or clips its buttons.
 - Stopping a run while a tool is running now leaves a block in the chat for each running call, saying it may still be running and should be terminated manually, and the block is still there after a reload.
 - The tool-execution status section no longer renders a dispatching round's raw tool-call records: it shows only the grouped per-tool lines, so no JSON blob appears in the pane.
 - Initial eval runs now take the per-run lock as well, so a plain run can no longer observe or discard a concurrent attempt's staging tree.
 - Eval retention now revalidates each planned purge or archive against the stored run record under that run's lock, so a stale plan entry is skipped instead of deleting a run.
-- Stopping a run or timing out a tool now cancels the exact call on the server, so a neighbouring call is no longer left running or cancelled by mistake.
 
 - TUI status pane: no longer draws two horizontal separators above the plan section.
 - Web UI: opening the same local server via `localhost`, a LAN IP, or a docker bridge IP now shares one `user_id` (and therefore the same chat sessions) instead of minting a new cookie identity per hostname; secondary LAN NICs are found via `ifaddr` (same approach as NiceGUI's welcome URLs) so multi-homed hosts no longer fall back to a cookie for one of their own IPs.
@@ -152,10 +147,6 @@
 - New chats now show the per-model token usage breakdown live, without needing a reload.
 - A long HITL prompt no longer pushes its answer controls out of view: in every ask, including the path-approval form, only the prompt text scrolls while the answer box and the action buttons stay visible at the bottom.
 - Listing and deleting chat sessions no longer block in-flight queries and streams, so a large session history cannot stall the other clients.
-
-### Dependencies
-
-- `klea_utils`: new `bibtexparser>=2.1,<3` runtime dependency in the `ingest` extra, used to parse `.bib` files for `map-bib` (ADR-0065).
 
 ## v0.6.0 (2026-11-08)  ---  `klea_utils` / `klea_rag`
 
