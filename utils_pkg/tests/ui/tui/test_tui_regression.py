@@ -197,7 +197,11 @@ async def test_transcript_scroll_down_remounts_evicted_newest(fake_backend, make
 
         def restored_newest() -> bool:
             current = _mounted_indices(transcript)
-            return bool(current) and current[-1] >= newest_bottom
+            return (
+                bool(current)
+                and current[-1] >= newest_bottom
+                and len(transcript._mounted_blocks()) <= Transcript.MAX_MOUNTED
+            )
 
         for _ in range(200):
             if restored_newest():
@@ -205,6 +209,11 @@ async def test_transcript_scroll_down_remounts_evicted_newest(fake_backend, make
             await app.workers.wait_for_complete()
             await _settle(pilot, rounds=2)
         assert restored_newest()
+
+        # Let the worker queue drain and the scene settle before sampling, so the
+        # final assertions observe the fully-restored, capped window.
+        await app.workers.wait_for_complete()
+        await _settle(pilot)
 
         restored_indices = _mounted_indices(transcript)
         assert set(evicted_newest).issubset(set(restored_indices))
