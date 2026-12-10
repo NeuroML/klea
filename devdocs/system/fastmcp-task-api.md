@@ -5,8 +5,11 @@ implemented; it records what the MCP task API is, whether Klea can use it on
 its current dependency pin, and why `client.cancel` stays the cancellation
 mechanism for now. Indexed from `devdocs/backlog.md`.
 
-Related: `devdocs/system/fastmcp-v4-migration.md` (the fastmcp 4 migration
-plan; this note depends on the same fastmcp 4.2.7 / mcp 2.3.0 pin).
+Related: the fastmcp 4 migration is complete.  The requirement is
+`fastmcp>=4` (pinned in `utils_pkg/setup.cfg`; installed fastmcp 4.2.8 /
+`mcp` 2.3.0), the MCP metadata fields are snake_case, tool-call cancellation
+is left to the MCP SDK client's courtesy `notifications/cancelled`, and no
+`langchain-mcp-adapters` dependency remains.
 
 ## 1. Scope and status
 

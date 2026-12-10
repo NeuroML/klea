@@ -138,6 +138,10 @@ Last updated: 2026-12-04.
   cooperative, so it adds nothing over the courtesy `notifications/cancelled`
   the MCP SDK client sends on abandon plus the per-call timeout backstop.  See
   `system/fastmcp-task-api.md`.
+- `utils_pkg/uv.lock`: the lockfile is neither committed nor listed in
+  `.gitignore`, so a local `uv` run leaves it as an untracked leftover in
+  `git status`.  Decide once whether to commit it for reproducible installs
+  against the `fastmcp>=4` pin or to ignore it, and record the outcome.
 
 ## Scientific mode / correctness / evaluation
 
