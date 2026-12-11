@@ -22,6 +22,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from functools import lru_cache
+from importlib.resources import files
 from pathlib import Path
 from textwrap import dedent
 from typing import Any, Literal, NamedTuple, cast
@@ -1800,17 +1801,24 @@ def _catalog_reasoning_option(caps: Any, option_type: str) -> dict[str, Any] | N
     return None
 
 
+@lru_cache(maxsize=1)
+def _model_parameter_rules() -> dict[str, dict[str, dict[str, Any]]]:
+    """Load packaged provider/model parameter rules once per process."""
+    resource = files("klea_utils").joinpath("model_parameter_rules.json")
+    return json.loads(resource.read_text(encoding="utf-8"))
+
+
 def apply_model_capabilities(overrides: dict[str, Any]) -> None:
     """Gate sampling parameters and inject reasoning settings (in place).
 
     Called once at the end of :meth:`LLMModel.build_config`, after the
     five-layer merge, so node-level temperatures are filtered too.  Models
-    that are missing from the models.dev catalogue (local ollama, an
-    uncatalogued model id, or an offline catalogue) are left completely
-    untouched, so existing behaviour is unchanged.
+    without a known exception and missing from the models.dev catalogue
+    (local ollama, an uncatalogued model id, or an offline catalogue) are
+    left untouched.
 
-    * ``temperature`` is removed only when the catalogue says the model
-      does not accept it.
+    * ``temperature`` is removed for known model exceptions or when the
+      catalogue says the model does not accept it.
     * ``reasoning_effort``, ``thinking_budget_tokens`` and
       ``enable_thinking`` are validated against the model's advertised
       ``reasoning_options`` and translated into the provider's wire
@@ -1824,10 +1832,16 @@ def apply_model_capabilities(overrides: dict[str, Any]) -> None:
     if not isinstance(model, str) or not model:
         return
 
+    rules = _model_parameter_rules().get(provider, {}).get(model, {})
+    if (
+        rules.get("temperature") is False
+        and overrides.pop("temperature", None) is not None
+    ):
+        logger.debug("%s/%s: omitting temperature (known limitation)", provider, model)
+
     caps = get_catalog_model_capabilities(provider, model)
     if caps is None:
-        # Uncatalogued provider/model or an unavailable catalogue: change
-        # nothing at all.
+        # No catalogue data: retain only the known local exception above.
         return
     logger.debug(f"apply_model_capabilities:\n{caps = }")
 

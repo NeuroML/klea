@@ -69,6 +69,46 @@ def patch_capabilities(value):
 class TestModelCapabilityGating:
     """``apply_model_capabilities`` runs at the end of ``build_config()``."""
 
+    @pytest.mark.parametrize("capabilities", [None, caps(temperature=True)])
+    def test_luna_omits_temperature_even_with_missing_or_permissive_catalogue(
+        self, capabilities
+    ):
+        with patch_capabilities(capabilities):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-6-luna", node_defaults={"temperature": 0.3}
+                )
+            )
+        assert "temperature" not in c
+        assert c["model"] == "gpt-6-luna"
+
+    def test_luna_preserves_reasoning_effort(self):
+        record = caps(
+            temperature=True,
+            reasoning=True,
+            reasoning_options=[{"type": "effort", "values": ["none", "high"]}],
+        )
+        with patch_capabilities(record):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-6-luna",
+                    node_defaults={"temperature": 0.3},
+                    context_overrides={"reasoning_effort": "high"},
+                )
+            )
+        assert "temperature" not in c
+        assert c["extra_body"]["reasoning_effort"] == "high"
+
+    def test_luna_override_does_not_apply_to_other_providers(self):
+        with patch_capabilities(caps(temperature=True)):
+            c = configurable(
+                build(
+                    model_name="anthropic:gpt-6-luna",
+                    node_defaults={"temperature": 0.3},
+                )
+            )
+        assert c["temperature"] == 0.3
+
     def test_temperature_removed_when_model_rejects_it(self):
         with patch_capabilities(caps(temperature=False)):
             c = configurable(

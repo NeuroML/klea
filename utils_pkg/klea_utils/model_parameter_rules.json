@@ -1,0 +1,7 @@
+{
+  "openai": {
+    "gpt-6-luna": {
+      "temperature": false
+    }
+  }
+}
