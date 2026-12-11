@@ -846,6 +846,32 @@ class TestPlanValidation:
 class TestCheckpointMsgpack:
     """Nested state models round-trip through the checkpoint serializer."""
 
+    def test_step_evidence_record_roundtrip(self):
+        """A step_evidence record round-trips through validation, with defaults."""
+        from klea_agent.schemas import StepEvidence, StepEvidenceRecord
+
+        record = StepEvidenceRecord(
+            required=False,
+            reason="compute-from-store step",
+            domain="docs",
+            attempts=1,
+            evidence=[StepEvidence(query="q", domain="docs", file_name="a.md")],
+        )
+        restored = KleaAgentState.model_validate({"step_evidence": {1: record}})
+        restored_record = restored.step_evidence[1]
+        assert restored_record.required is False
+        assert restored_record.reason == "compute-from-store step"
+        assert restored_record.domain == "docs"
+        assert restored_record.attempts == 1
+        assert restored_record.evidence[0].file_name == "a.md"
+
+        defaults = StepEvidenceRecord()
+        assert defaults.required is True
+        assert defaults.reason == ""
+        assert defaults.domain == ""
+        assert defaults.attempts == 0
+        assert defaults.evidence == []
+
     def test_claim_verification_roundtrip(self):
         """Claim records round-trip and stay typed (ADR-0065 Confirmation)."""
         from klea_agent.schemas import ClaimVerification, StoreClaimSource

@@ -144,7 +144,8 @@ wiring with a real `source_available`,
 `tests/test_config.py`, and ADR-0066.  The node makes a single constrained
 decision call whose catalogue domain is confined by a str-backed enum, and a
 deterministic RRF-fused lookup reusing the `search_stores` pattern.  It
-writes `evidence`, `evidence_domain` and `evidence_attempts` only, never a
+writes one merged `step_evidence` record per step (its `required`, `domain`
+and `attempts` fields plus the nested per-attempt list) only, never a
 verdict, and a failed lookup is counted as a failure with the cap of 2
 re-retrievals per step enforced rather than treated as a pass.  The node stays
 deliberately unregistered until Phase 3, so no run reaches it yet.
@@ -234,7 +235,8 @@ batching under ADR-0041) is now scheduled as Phase 6.
 
 **Status.** Done (2026-12-08).  The ask is raised in code by both nodes named
 below: `VerifyingClaims._cannot_ground_ask` blocks a step whose claims stay
-`unverified` once `evidence_attempts` has spent the `MAX_RETRIEVALS` cap, and
+`unverified` once its `step_evidence` record's `attempts` has spent the
+`MAX_RETRIEVALS` cap, and
 `RetrievingEvidence._record_failure` raises the same ask for the
 no-candidate/lookup-error case at the cap (through the module-level
 `_blocked_plan_update`).  Each writes the blocked step's question
@@ -346,8 +348,9 @@ for a selected step the model omits and rejects a record for a step it was not
 given.  The retrieval side
 (`agent_pkg/klea_agent/nodes/retrieving_evidence.py`) makes one decision call
 per round (one `EvidenceStepDecision` per step) and then performs the per-step
-lookup, writing `evidence`, `evidence_domain` and `evidence_attempts` per step,
-capping each step at `MAX_RETRIEVALS`, and raising one combined cannot-ground
+lookup, writing one merged `step_evidence` record per step (carrying
+`required`, `domain`, `attempts` and the nested per-attempt list), capping each
+step at `MAX_RETRIEVALS`, and raising one combined cannot-ground
 ask for the capped steps of the round; the node docstring is corrected and the
 decision schema carries no prose description fields.  Both prompt pairs were
 re-laid out static-to-system with the dynamic placeholders last.  Verification:

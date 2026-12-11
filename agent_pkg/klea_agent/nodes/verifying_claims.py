@@ -188,8 +188,14 @@ def assurance_from_run(state: KleaAgentState) -> Literal["unverified", "verified
     :returns: ``"verified"`` for a fully verified scientific run, otherwise
         ``"unverified"``.
     """
-    evidence = state.evidence or {}
+    step_records = dict(getattr(state, "step_evidence", None) or {})
     records_by_step = state.claim_verification or {}
+    # The merged per-step records carry ``required``, ``domain`` and
+    # ``attempts``; their nested list carries the individual attempts.
+    evidence = {
+        number: list(getattr(record, "evidence", None) or [])
+        for number, record in step_records.items()
+    }
     logger.debug(
         "assurance_from_run: entry mode=%s evidence_steps=%s claim_steps=%s",
         state.mode.resolved,
@@ -203,7 +209,13 @@ def assurance_from_run(state: KleaAgentState) -> Literal["unverified", "verified
         if not records_by_step:
             reason = "no claim record was written"
         else:
-            for step_number in sorted(evidence):
+            for step_number in sorted(set(evidence) | set(records_by_step)):
+                record = step_records.get(step_number)
+                # A step with no record is required (fail-closed); only an
+                # explicit ``required=False`` record exempts it from the
+                # document-need check, and only then are attempts inspected.
+                if record is not None and not bool(getattr(record, "required", True)):
+                    continue
                 records = records_by_step.get(step_number) or []
                 step_evidence = evidence.get(step_number) or []
                 if not records:
@@ -298,8 +310,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
             and ``domain_line``.
         """
         steps = _selected_steps(state)
-        domains = getattr(state, "evidence_domain", None)
-        evidence_map = state.evidence or {}
+        records = dict(getattr(state, "step_evidence", None) or {})
 
         step_blocks: list[str] = []
         evidence_blocks: list[str] = []
@@ -317,8 +328,16 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                 step_lines.append(f"Kind: {kind}")
             step_blocks.append("\n".join(step_lines))
 
+            step_record = records.get(step_number)
+            exempt = step_record is not None and not bool(
+                getattr(step_record, "required", True)
+            )
             record_lines: list[str] = [f"### Step {step_number}"]
-            for record in evidence_map.get(step_number, []):
+            if exempt:
+                record_lines.append(
+                    "Evidence not required: no lookup was run for this step."
+                )
+            for record in getattr(step_record, "evidence", None) or []:
                 record_domain = str(getattr(record, "domain", "") or "")
                 if record_domain:
                     record_lines.append(f"Domain: {record_domain}")
@@ -332,7 +351,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                     record_lines.append(line)
                 if getattr(record, "failed", False):
                     record_lines.append("The lookup failed; no source was retrieved.")
-            if len(record_lines) == 1:
+            if not exempt and len(record_lines) == 1:
                 record_lines.append("No evidence was retrieved for this step.")
             evidence_blocks.append("\n".join(record_lines))
 
@@ -343,11 +362,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                 output_lines.append("No output was recorded for this step.")
             output_blocks.append("\n".join(output_lines))
 
-            domain = ""
-            if isinstance(domains, dict):
-                domain = str(domains.get(step_number, "") or "")
-            elif domains:
-                domain = str(domains)
+            domain = str(getattr(step_record, "domain", "") or "")
             domain_lines.append(f"Step {step_number}: {domain or '(none)'}")
 
         self.logger.debug(f"{len(steps) = }")
@@ -411,17 +426,21 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         """
         from klea_agent.nodes.retrieving_evidence import MAX_RETRIEVALS
 
-        evidence = state.evidence or {}
-        attempts = state.evidence_attempts or {}
+        step_records = dict(getattr(state, "step_evidence", None) or {})
         step_list = list(state.plan.step_list)
         blocked: list[int] = []
         for step_number in sorted(round_records):
             records = round_records[step_number]
             if not any(record.verdict == "unverified" for record in records):
                 continue
-            if step_number not in evidence:
+            step_record = step_records.get(step_number)
+            # A step with no record is required (fail-closed) but has spent no
+            # attempt, so it stays below the cap.
+            if step_record is not None and not bool(
+                getattr(step_record, "required", True)
+            ):
                 continue
-            if int(attempts.get(step_number, 0) or 0) < MAX_RETRIEVALS:
+            if int(getattr(step_record, "attempts", 0) or 0) < MAX_RETRIEVALS:
                 continue
             for index, step in enumerate(step_list):
                 if int(getattr(step, "step_number", 0) or 0) != step_number:
@@ -461,7 +480,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
 
         Every selected step of the round ends with at least one record.  Each
         returned record passes :func:`claim_record_error` first, with the
-        step's own ``evidence_domain`` entry as ``expected_domain``; an
+        step's merged ``step_evidence`` record ``domain`` as ``expected_domain``; an
         inadmissible record is replaced by an explicit ``unverified`` record
         carrying the rule it broke.  A record whose ``step_number`` is not a
         selected step is dropped, so a stray record cannot overwrite another
@@ -487,7 +506,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         selected_numbers = {
             int(getattr(step, "step_number", 0) or 0) for step in _selected_steps(state)
         }
-        domains = dict(state.evidence_domain or {})
+        step_records = dict(getattr(state, "step_evidence", None) or {})
 
         per_step: dict[int, list[ClaimVerification]] = {}
         for record in result.claims:
@@ -499,7 +518,8 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                     record.step_number,
                 )
                 continue
-            step_domain = str(domains.get(record.step_number, "") or "")
+            step_record = step_records.get(record.step_number)
+            step_domain = str(getattr(step_record, "domain", "") or "")
             error = claim_record_error(record, expected_domain=step_domain or None)
             if error:
                 self.logger.warning(

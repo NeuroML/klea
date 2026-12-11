@@ -26,6 +26,7 @@ from klea_agent.schemas import (
     KleaAgentState,
     PlanSchema,
     StepEvidence,
+    StepEvidenceRecord,
     StepSchema,
     StoreClaimSource,
 )
@@ -342,8 +343,14 @@ def test_prompt_variables_render_every_step_of_the_round():
     from klea_agent.schemas import StepEvidence, StepOutput
 
     state = _batch_state([1, 2])
-    state.evidence = {1: [StepEvidence(query="q", domain="docs", file_name="a.md")]}
-    state.evidence_domain = {1: "docs", 2: "code"}
+    state.step_evidence = {
+        1: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            evidence=[StepEvidence(query="q", domain="docs", file_name="a.md")],
+        ),
+        2: StepEvidenceRecord(required=True, domain="code"),
+    }
     state.step_outputs = {2: [StepOutput(result="the step said this")]}
 
     variables = _node()._get_prompt_variables(state, None)
@@ -397,11 +404,18 @@ def test_a_fully_verified_two_step_round_yields_a_verified_assurance():
     from klea_agent.schemas import StepEvidence
 
     state = _batch_state([1, 2])
-    state.evidence = {
-        1: [StepEvidence(query="q", domain="docs", file_name="a.md")],
-        2: [StepEvidence(query="q", domain="docs", file_name="b.md")],
+    state.step_evidence = {
+        1: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            evidence=[StepEvidence(query="q", domain="docs", file_name="a.md")],
+        ),
+        2: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            evidence=[StepEvidence(query="q", domain="docs", file_name="b.md")],
+        ),
     }
-    state.evidence_domain = {1: "docs", 2: "docs"}
 
     update = _node()._update_state(
         ClaimVerificationSchema(claims=[_store_claim(1), _store_claim(2)]),
@@ -419,11 +433,18 @@ def test_a_mixed_two_step_round_stays_unverified():
     from klea_agent.schemas import StepEvidence
 
     state = _batch_state([1, 2])
-    state.evidence = {
-        1: [StepEvidence(query="q", domain="docs", file_name="a.md")],
-        2: [StepEvidence(query="q", domain="docs", file_name="b.md")],
+    state.step_evidence = {
+        1: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            evidence=[StepEvidence(query="q", domain="docs", file_name="a.md")],
+        ),
+        2: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            evidence=[StepEvidence(query="q", domain="docs", file_name="b.md")],
+        ),
     }
-    state.evidence_domain = {1: "docs", 2: "docs"}
 
     update = _node()._update_state(
         ClaimVerificationSchema(
@@ -443,11 +464,18 @@ def test_a_failed_only_lookup_in_a_batched_round_stays_unverified():
     from klea_agent.schemas import StepEvidence
 
     state = _batch_state([1, 2])
-    state.evidence = {
-        1: [StepEvidence(query="q", domain="docs", failed=True)],
-        2: [StepEvidence(query="q", domain="docs", file_name="b.md")],
+    state.step_evidence = {
+        1: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            evidence=[StepEvidence(query="q", domain="docs", failed=True)],
+        ),
+        2: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            evidence=[StepEvidence(query="q", domain="docs", file_name="b.md")],
+        ),
     }
-    state.evidence_domain = {1: "docs", 2: "docs"}
 
     update = _node()._update_state(
         ClaimVerificationSchema(claims=[_store_claim(1), _store_claim(2)]),
@@ -483,9 +511,14 @@ def test_an_omitted_cap_spent_step_raises_the_ask():
     from klea_agent.schemas import StepEvidence
 
     state = _batch_state([1, 2])
-    state.evidence = {2: [StepEvidence(query="q", domain="docs", failed=True)]}
-    state.evidence_domain = {1: "docs", 2: "docs"}
-    state.evidence_attempts = {2: MAX_RETRIEVALS}
+    state.step_evidence = {
+        2: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            attempts=MAX_RETRIEVALS,
+            evidence=[StepEvidence(query="q", domain="docs", failed=True)],
+        )
+    }
 
     update = _node()._update_state(
         ClaimVerificationSchema(claims=[_store_claim(1)]),
@@ -511,7 +544,10 @@ def test_an_omitted_cap_spent_step_raises_the_ask():
 def test_a_store_claim_from_another_steps_domain_is_rejected():
     """A store claim must repeat its own step's retrieval domain."""
     state = _batch_state([1, 2])
-    state.evidence_domain = {1: "docs", 2: "code"}
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, domain="docs"),
+        2: StepEvidenceRecord(required=True, domain="code"),
+    }
 
     update = _node()._update_state(
         ClaimVerificationSchema(
@@ -551,12 +587,20 @@ def test_two_cap_spent_steps_raise_one_combined_plan_ask():
     from klea_agent.schemas import StepEvidence
 
     state = _batch_state([1, 2])
-    state.evidence = {
-        1: [StepEvidence(query="q", domain="docs", failed=True)],
-        2: [StepEvidence(query="q", domain="docs", failed=True)],
+    state.step_evidence = {
+        1: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            attempts=MAX_RETRIEVALS,
+            evidence=[StepEvidence(query="q", domain="docs", failed=True)],
+        ),
+        2: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            attempts=MAX_RETRIEVALS,
+            evidence=[StepEvidence(query="q", domain="docs", failed=True)],
+        ),
     }
-    state.evidence_domain = {1: "docs", 2: "docs"}
-    state.evidence_attempts = {1: MAX_RETRIEVALS, 2: MAX_RETRIEVALS}
 
     update = _node()._update_state(
         ClaimVerificationSchema(
@@ -634,7 +678,7 @@ def _prompt_state(*, evidence=None, outputs=None, domain=None):
     """Build a state whose plan is a real, one-step round for the hook.
 
     ``_get_prompt_variables`` selects the round through ``PlanSchema.next_batch``
-    and reads only ``evidence``, ``step_outputs`` and ``evidence_domain``
+    and reads only ``step_evidence`` and ``step_outputs``
     besides the plan, so this stand-in carries a real one-step plan -- step 1,
     still ``pending`` -- and leaves the rest duck-typed, without building a full
     checkpoint state.
@@ -650,9 +694,19 @@ def _prompt_state(*, evidence=None, outputs=None, domain=None):
     )
     return SimpleNamespace(
         plan=PlanSchema(step_list=[step]),
-        evidence=evidence or {},
+        step_evidence={
+            number: SimpleNamespace(
+                required=True,
+                domain=(
+                    (domain or {}).get(number, "")
+                    if isinstance(domain, dict)
+                    else str(domain or "")
+                ),
+                evidence=entries,
+            )
+            for number, entries in (evidence or {}).items()
+        },
         step_outputs=outputs or {},
-        evidence_domain=domain,
     )
 
 
@@ -734,16 +788,44 @@ def test_prompt_notes_a_failed_lookup_in_the_evidence_block():
     assert variables["domain_line"] == "Step 1: neuro"
 
 
+def test_prompt_renders_an_exempt_step_distinctly_from_a_gap():
+    """A not-required step reads differently from a required step with no hits."""
+    node = _node()
+
+    exempt = _batch_state([1, 2])
+    exempt.step_evidence = {
+        1: StepEvidenceRecord(required=False),
+        2: StepEvidenceRecord(required=False),
+    }
+    exempt.step_outputs = {}
+
+    gap = _batch_state([1, 2])
+    gap.step_evidence = {
+        1: StepEvidenceRecord(required=True),
+        2: StepEvidenceRecord(required=True),
+    }
+    gap.step_outputs = {}
+
+    exempt_block = node._get_prompt_variables(exempt, None)["evidence_block"]
+    gap_block = node._get_prompt_variables(gap, None)["evidence_block"]
+
+    assert exempt_block != gap_block
+
+
 # --- cannot-ground ask (deterministic, raised in code) ----------------
 
 
 def _cap_spent_state(*, attempts: int = MAX_RETRIEVALS) -> KleaAgentState:
     """Build a state whose step 2 went through ``Retrieving evidence``."""
     state = _state()
-    state.evidence = {
-        2: [StepEvidence(query="X causes Y", domain="neuro", failed=True)]
+    state.step_evidence = {
+        2: StepEvidenceRecord(
+            required=True,
+            domain="neuro",
+            attempts=attempts,
+            evidence=[StepEvidence(query="X causes Y", domain="neuro", failed=True)],
+        )
     }
-    state.evidence_attempts = {2: attempts}
     return state
 
 
@@ -795,6 +877,30 @@ def test_the_ask_fires_only_once():
     assert set(second) == {"claim_verification"}
 
 
+def test_a_cap_spent_exempt_step_raises_no_ask():
+    """A not-required record never blocks the run, even with its cap spent."""
+    state = _state()
+    state.step_evidence = {
+        2: StepEvidenceRecord(
+            required=False,
+            domain="neuro",
+            attempts=MAX_RETRIEVALS,
+            evidence=[StepEvidence(query="q", domain="neuro", failed=True)],
+        )
+    }
+
+    update = _verify(state, _unverified_claim())
+
+    assert set(update) == {"claim_verification"}
+
+
+def test_a_recordless_step_is_required_but_below_the_cap():
+    """A step with no record stays required at zero attempts, so no ask fires."""
+    update = _verify(_state(), _unverified_claim())
+
+    assert set(update) == {"claim_verification"}
+
+
 def test_a_soft_unverified_claim_raises_no_ask():
     """Below the cap an unverified claim proceeds to Evaluating with no ask."""
     state = _cap_spent_state(attempts=MAX_RETRIEVALS - 1)
@@ -812,14 +918,34 @@ def test_a_verified_claim_at_the_cap_raises_no_ask():
     assert set(update) == {"claim_verification"}
 
 
-def test_a_step_that_never_retrieved_raises_no_ask():
-    """The ask needs a retrieval attempt record, not only an attempt count."""
-    state = _state()
-    state.evidence_attempts = {2: MAX_RETRIEVALS}
+def test_an_exempt_record_raises_no_cannot_ground_ask():
+    """A ``required=False`` step runs no lookup, so it never raises the ask."""
+    state = _cap_spent_state(attempts=MAX_RETRIEVALS)
+    state.step_evidence[2] = StepEvidenceRecord(
+        required=False, domain="neuro", attempts=MAX_RETRIEVALS
+    )
 
     update = _verify(state, _unverified_claim())
 
     assert set(update) == {"claim_verification"}
+
+
+def test_prompt_variables_render_an_exempt_step_distinctly():
+    """An exempt step renders as an exemption, not as missing evidence."""
+    state = _batch_state([1, 2])
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, domain="docs"),
+        2: StepEvidenceRecord(required=False, domain="code"),
+    }
+
+    variables = _node()._get_prompt_variables(state, None)
+
+    assert (
+        "Evidence not required: no lookup was run for this step."
+        in variables["evidence_block"]
+    )
+    assert "No evidence was retrieved for this step." in variables["evidence_block"]
+    assert "Step 2: code" in variables["domain_line"]
 
 
 def test_evaluation_schema_gains_no_groundedness_field():

@@ -24,6 +24,7 @@ from klea_agent.schemas import (
     KleaAgentState,
     PlanSchema,
     StepEvidence,
+    StepEvidenceRecord,
     StepSchema,
 )
 from klea_utils.stores.config import RetrieverConfig
@@ -149,7 +150,10 @@ def _state(
     ]
     state = KleaAgentState(plan=PlanSchema(status="in_progress", step_list=steps))
     if attempts is not None:
-        state.evidence_attempts = dict(attempts)
+        state.step_evidence = {
+            number: StepEvidenceRecord(required=True, attempts=count)
+            for number, count in attempts.items()
+        }
     return state
 
 
@@ -181,7 +185,7 @@ def _decision(node: RetrievingEvidence, *steps: dict[str, Any]) -> Any:
 
 
 def test_not_required_skips_lookup() -> None:
-    """A step needing no evidence yields no update and no lookup."""
+    """A step needing no evidence runs no lookup and keeps an exempt record."""
     lookup = _RecordingLookup()
     node = _agent_node(lookup=lookup)
 
@@ -190,8 +194,11 @@ def test_not_required_skips_lookup() -> None:
         _decision(node, _step(1, evidence_required=False, domain="papers", query="")),
     )
 
-    assert update == {}
     assert lookup.calls == []
+    record = update["step_evidence"][1]
+    assert record.required is False
+    assert record.attempts == 0
+    assert record.evidence == []
 
 
 # ---------------------------------------------------------------------------
@@ -221,19 +228,21 @@ def test_required_lookup_records_evidence() -> None:
 
     assert lookup.calls == [{"query": "neuron morphology", "domain": "papers"}]
 
-    records = update["evidence"][1]
+    records = update["step_evidence"][1].evidence
     assert len(records) == 1
     record = records[0]
     assert isinstance(record, StepEvidence)
+    assert update["step_evidence"][1].required is True
+    assert update["step_evidence"][1].attempts == 0
     assert record.query == "neuron morphology"
     assert record.domain == "papers"
     assert record.file_name == "fig1.md"
     assert list(record.headings) == ["Methods", "Results"]
     assert record.failed is False
 
-    assert update["evidence_domain"] == {1: "papers"}
-    # A success records no attempt count.
-    assert "evidence_attempts" not in update
+    assert update["step_evidence"][1].domain == "papers"
+    # A success keeps the attempt count at zero.
+    assert update["step_evidence"][1].attempts == 0
     # The node never touches the per-claim verification outcome.
     assert "claim_verification" not in update
 
@@ -257,11 +266,12 @@ def test_empty_hits_record_counted_failure() -> None:
     )
 
     assert len(lookup.calls) == 1
-    record = update["evidence"][1][0]
+    record = update["step_evidence"][1].evidence[0]
     assert record.failed is True
     assert record.domain == "docs"
-    assert update["evidence_attempts"] == {1: 1}
-    assert update["evidence_domain"] == {1: "docs"}
+    assert update["step_evidence"][1].required is True
+    assert update["step_evidence"][1].attempts == 1
+    assert update["step_evidence"][1].domain == "docs"
     assert "claim_verification" not in update
 
 
@@ -285,9 +295,9 @@ def test_cap_exhaustion_skips_lookup() -> None:
     )
 
     assert lookup.calls == []
-    record = update["evidence"][1][0]
+    record = update["step_evidence"][1].evidence[0]
     assert record.failed is True
-    assert update["evidence_attempts"] == {1: MAX_RETRIEVALS}
+    assert update["step_evidence"][1].attempts == MAX_RETRIEVALS
     assert update["plan"].status == "needs_input"
 
 
@@ -398,7 +408,7 @@ def test_cap_spent_failure_raises_the_cannot_ground_ask() -> None:
         _decision(node, _step(1, evidence_required=True, domain="docs", query="retry")),
     )
 
-    assert update["evidence_attempts"] == {1: MAX_RETRIEVALS}
+    assert update["step_evidence"][1].attempts == MAX_RETRIEVALS
     plan = update["plan"]
     assert plan.status == "needs_input"
     step = plan.step_list[0]
@@ -406,7 +416,7 @@ def test_cap_spent_failure_raises_the_cannot_ground_ask() -> None:
     assert step.needs_input == [CANNOT_GROUND_QUESTION]
 
     # The evidence record is still the counted failure, never a pass.
-    assert update["evidence"][1][0].failed is True
+    assert update["step_evidence"][1].evidence[0].failed is True
     assert "claim_verification" not in update
 
 
@@ -420,7 +430,7 @@ def test_below_cap_failure_raises_no_ask() -> None:
         _decision(node, _step(1, evidence_required=True, domain="docs", query="retry")),
     )
 
-    assert update["evidence_attempts"] == {1: 1}
+    assert update["step_evidence"][1].attempts == 1
     assert "plan" not in update
 
 
@@ -436,8 +446,7 @@ def test_the_cap_spent_ask_fires_only_once() -> None:
     assert "plan" in first
 
     state.plan = first["plan"]
-    state.evidence = first["evidence"]
-    state.evidence_attempts = first["evidence_attempts"]
+    state.step_evidence = first["step_evidence"]
     second = node.retrieve(state, decision)
     assert "plan" not in second
 
@@ -479,15 +488,17 @@ def test_a_round_records_one_lookup_per_evidence_step() -> None:
         {"query": "neuron", "domain": "papers"},
         {"query": "config", "domain": "docs"},
     ]
-    assert sorted(update["evidence"]) == [1, 2]
-    assert update["evidence"][1][0].domain == "papers"
-    assert update["evidence"][2][0].domain == "docs"
-    assert update["evidence_domain"] == {1: "papers", 2: "docs"}
-    assert "evidence_attempts" not in update
+    assert sorted(update["step_evidence"]) == [1, 2]
+    assert update["step_evidence"][1].evidence[0].domain == "papers"
+    assert update["step_evidence"][2].evidence[0].domain == "docs"
+    assert update["step_evidence"][1].domain == "papers"
+    assert update["step_evidence"][2].domain == "docs"
+    assert update["step_evidence"][1].attempts == 0
+    assert update["step_evidence"][2].attempts == 0
 
 
-def test_a_step_not_requiring_evidence_writes_nothing() -> None:
-    """A step decided not to need evidence writes no entry for itself."""
+def test_a_step_not_requiring_evidence_writes_an_exempt_record() -> None:
+    """A step decided not to need evidence writes an exempt record."""
     lookup = _RecordingLookup(hits=[{"file_name": "a.md", "headings": ["Intro"]}])
     node = _agent_node(lookup=lookup)
 
@@ -501,8 +512,12 @@ def test_a_step_not_requiring_evidence_writes_nothing() -> None:
     )
 
     assert lookup.calls == [{"query": "neuron", "domain": "papers"}]
-    assert sorted(update["evidence"]) == [1]
-    assert update["evidence_domain"] == {1: "papers"}
+    assert sorted(update["step_evidence"]) == [1, 2]
+    assert update["step_evidence"][1].domain == "papers"
+    # The not-required step keeps an exempt record: no lookup, no attempt.
+    assert update["step_evidence"][2].required is False
+    assert update["step_evidence"][2].attempts == 0
+    assert update["step_evidence"][2].evidence == []
 
 
 def test_a_cap_spent_on_one_step_blocks_only_that_step() -> None:
@@ -524,9 +539,9 @@ def test_a_cap_spent_on_one_step_blocks_only_that_step() -> None:
 
     # The exhausted step runs no lookup; the sibling still does.
     assert [call["domain"] for call in lookup.calls] == ["papers"]
-    assert update["evidence_attempts"] == {2: MAX_RETRIEVALS}
-    assert update["evidence"][1][0].failed is False
-    assert update["evidence"][2][0].failed is True
+    assert update["step_evidence"][2].attempts == MAX_RETRIEVALS
+    assert update["step_evidence"][1].evidence[0].failed is False
+    assert update["step_evidence"][2].evidence[0].failed is True
 
     plan = update["plan"]
     assert plan.status == "needs_input"
@@ -554,11 +569,12 @@ def test_a_failed_lookup_does_not_mask_a_successful_sibling() -> None:
     )
 
     assert [call["domain"] for call in lookup.calls] == ["papers", "docs"]
-    assert update["evidence"][1][0].failed is False
-    assert update["evidence"][1][0].file_name == "fig1.md"
-    assert update["evidence"][2][0].failed is True
-    assert update["evidence_attempts"] == {2: 1}
-    assert update["evidence_domain"] == {1: "papers", 2: "docs"}
+    assert update["step_evidence"][1].evidence[0].failed is False
+    assert update["step_evidence"][1].evidence[0].file_name == "fig1.md"
+    assert update["step_evidence"][2].evidence[0].failed is True
+    assert update["step_evidence"][2].attempts == 1
+    assert update["step_evidence"][1].domain == "papers"
+    assert update["step_evidence"][2].domain == "docs"
     assert "plan" not in update
 
 
@@ -578,8 +594,10 @@ def test_a_decision_for_an_unselected_step_is_ignored() -> None:
     )
 
     assert lookup.calls == [{"query": "live", "domain": "papers"}]
-    assert 1 not in update["evidence"]
-    assert sorted(update["evidence"]) == [2]
+    # Step 1 is outside the round's batch, so its decision is dropped and no
+    # record is written for it.
+    assert 1 not in update["step_evidence"]
+    assert sorted(update["step_evidence"]) == [2]
 
 
 def test_execute_decides_a_two_step_round_in_one_model_call(monkeypatch) -> None:
@@ -616,5 +634,6 @@ def test_execute_decides_a_two_step_round_in_one_model_call(monkeypatch) -> None
     assert "Step 1: Retrieve supporting evidence for step 1" in prompt_text
     assert "Step 2: Retrieve supporting evidence for step 2" in prompt_text
     assert [call["domain"] for call in lookup.calls] == ["papers", "docs"]
-    assert sorted(update["evidence"]) == [1, 2]
-    assert update["evidence_domain"] == {1: "papers", 2: "docs"}
+    assert sorted(update["step_evidence"]) == [1, 2]
+    assert update["step_evidence"][1].domain == "papers"
+    assert update["step_evidence"][2].domain == "docs"

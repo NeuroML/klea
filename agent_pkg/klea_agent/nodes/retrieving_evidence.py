@@ -13,8 +13,9 @@ The node is registered once in ``agent_pkg/klea_agent/klea_agent.py``
 (``self._retrieving_evidence_node``) and reached only through the
 scientific-mode gates on the planner, review and evaluation edges; it runs
 before the execution entry, so the round's steps are still ``pending``.  It
-writes the per-step evidence,
-the chosen domain, the query and the attempt/failure marker, and -- once the
+writes one merged per-step
+evidence record (the ``required`` flag, the catalogue ``domain``, the bounded
+``attempts`` count and the nested per-attempt evidence list), and -- once the
 re-retrieval cap is spent without a candidate -- the deterministic
 cannot-ground ``needs_input`` ask (ADR-0065).  It never decides or records a
 per-claim verification outcome: the sole writer of those outcomes is the
@@ -42,7 +43,7 @@ from klea_utils.stores.config import RetrieverConfig
 from klea_utils.stores.utils import rrf_merge
 from pydantic import BaseModel, Field, create_model
 
-from ..schemas import KleaAgentState, StepEvidence
+from ..schemas import KleaAgentState, StepEvidence, StepEvidenceRecord
 
 if TYPE_CHECKING:
     from klea_utils.stores.retrieval.bm25 import BM25RetrieverManager
@@ -54,8 +55,8 @@ logger = logging.getLogger(__name__)
 __all__ = ["MAX_RETRIEVALS", "RetrievingEvidence"]
 
 #: Maximum re-retrievals allowed per plan step before a step is recorded as an
-#: evidence failure.  The node advances ``evidence_attempts`` on every failed
-#: lookup and never records a pass once this cap is reached (ADR-0065).
+#: evidence failure.  The node advances the record's ``attempts`` on every
+#: failed lookup and never records a pass once this cap is reached (ADR-0065).
 MAX_RETRIEVALS = 2
 
 #: Type of the deterministic lookup callable injected at construction.  It
@@ -262,26 +263,53 @@ def _default_lookup(
     ]
 
 
-def _append_evidence(
-    state: Any, step_number: int, record: StepEvidence
-) -> dict[int, list[StepEvidence]]:
-    """Append one evidence record to a copy of the per-step evidence map.
+def _merged_record(
+    state: Any,
+    step_number: int,
+    *,
+    required: bool,
+    domain: str = "",
+    attempts: int | None = None,
+    record: StepEvidence | None = None,
+) -> dict[int, StepEvidenceRecord]:
+    """Return the per-step map with one step's merged record updated.
+
+    The single ``step_evidence`` key carries one :class:`StepEvidenceRecord`
+    per plan step.  This helper folds one write into that record: it keeps the
+    step's earlier ``reason``, appends *record* to the nested per-attempt list
+    when one is given, and advances ``attempts`` only when a count is supplied
+    (a successful lookup keeps the previous count).
 
     :param state: The graph state.
     :param step_number: The routed step number.
-    :param record: The record to append.
-    :returns: A new ``{step_number: [StepEvidence, ...]}`` mapping.
+    :param required: Whether the step needs supporting documents.
+    :param domain: The catalogue domain, when this write names one.
+    :param attempts: The advanced attempt count, or ``None`` to keep it.
+    :param record: The per-attempt record to append, when this write made one.
+    :returns: A new ``{step_number: StepEvidenceRecord}`` mapping.
     """
-    current = dict(_field(state, "evidence", {}) or {})
-    current[step_number] = list(current.get(step_number, [])) + [record]
+    current = dict(_field(state, "step_evidence", {}) or {})
+    previous = current.get(step_number)
+    per_attempt = list(_field(previous, "evidence", []) or []) if previous else []
+    if record is not None:
+        per_attempt.append(record)
+    if attempts is None:
+        attempts = int(_field(previous, "attempts", 0) or 0) if previous else 0
+    current[step_number] = StepEvidenceRecord(
+        required=required,
+        reason=str(_field(previous, "reason", "") or "") if previous else "",
+        domain=domain or str(_field(previous, "domain", "") or ""),
+        attempts=int(attempts),
+        evidence=per_attempt,
+    )
     return current
 
 
 def _merge_update(update: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
     """Merge one step's state update into the round's accumulated update.
 
-    The per-key maps (``evidence``, ``evidence_domain``, ``evidence_attempts``)
-    are merged entry by entry; every other key is replaced.  Each step's map is
+    The per-key map (``step_evidence``) is merged entry by entry; every other
+    key is replaced.  Each step's map is
     a full snapshot of the state plus that step's own write, so for a step an
     earlier decision of this round already wrote, the entry accumulated here is
     the fresher one: keeping it means a later step's snapshot cannot drop an
@@ -365,10 +393,10 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
     The node is registered once in ``agent_pkg/klea_agent/klea_agent.py`` and
     reached only through the scientific-mode gates on the planner, review and
     evaluation edges; it runs before the execution entry, so the round's steps
-    are still ``pending``.  It writes the per-step evidence, the chosen domain,
-    the query and the attempt/failure marker, plus the deterministic
-    cannot-ground ``needs_input`` ask once the re-retrieval cap is spent, and
-    never a per-claim verification outcome.
+    are still ``pending``.  It writes the merged per-step record (the
+    ``required`` flag, the domain, the attempt count and the nested attempt
+    list), plus the deterministic cannot-ground ``needs_input`` ask once the
+    re-retrieval cap is spent, and never a per-claim verification outcome.
     """
 
     prompt_prefix = "RetrievingEvidence"
@@ -487,10 +515,11 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         """Apply the round's decisions and return the per-step evidence update.
 
         Each decision is applied for its own ``step_number``: a step that needs
-        no evidence writes nothing, and every other step runs one deterministic
-        lookup and records it.  The cap of :data:`MAX_RETRIEVALS` re-retrievals
-        is enforced per step, so an exhausted step is recorded as an evidence
-        failure with the count advanced and never as a pass.
+        no evidence writes an exempt record and runs no lookup, and every other
+        step runs one deterministic lookup and records it.  The cap of
+        :data:`MAX_RETRIEVALS` re-retrievals is enforced per step, so an
+        exhausted step is recorded as an evidence failure with the count
+        advanced and never as a pass.
 
         The round's writes are merged into one update, and every step whose
         count reached the cap is blocked together in a single ``needs_input``
@@ -498,8 +527,8 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
 
         :param state: The graph state.
         :param decision: The parsed round decision (one item per listed step).
-        :returns: The state update writing evidence, domain and attempts, plus
-            the cannot-ground plan ask when the cap is spent.
+        :returns: The state update writing the merged per-step record, plus the
+            cannot-ground plan ask when the cap is spent.
         """
         decisions = list(_field(decision, "decisions", []) or [])
         if not decisions:
@@ -528,15 +557,27 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 )
                 continue
             decided.add(step_number)
-            if not bool(_field(item, "evidence_required", False)):
-                continue
-
             chosen_domain = _field(item, "domain", "") or ""
             # Flatten an enum member to the plain string the state records.
             domain = str(getattr(chosen_domain, "value", chosen_domain))
+            if not bool(_field(item, "evidence_required", False)):
+                # An exempt step runs no lookup and advances no attempt, but it
+                # still keeps a record: ``required=False`` is how a reader
+                # tells an exemption from an absent record, which reads as
+                # required (fail-closed).
+                _merge_update(
+                    update,
+                    {
+                        "step_evidence": _merged_record(
+                            state, step_number, required=False, domain=domain
+                        )
+                    },
+                )
+                continue
+
             query = str(_field(item, "query", "") or "")
-            attempts = dict(_field(state, "evidence_attempts", {}) or {})
-            used = int(attempts.get(step_number, 0))
+            records = dict(_field(state, "step_evidence", {}) or {})
+            used = int(_field(records.get(step_number), "attempts", 0) or 0)
 
             if used >= MAX_RETRIEVALS:
                 step_update = self._record_failure(
@@ -565,6 +606,11 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             if step_update.pop("plan", None) is not None:
                 blocked.append(step_number)
             _merge_update(update, step_update)
+            # The current step's own write is fresher than the stale copy of
+            # its record that an earlier step's state snapshot carried in.
+            _owned = (step_update.get("step_evidence") or {}).get(step_number)
+            if _owned is not None:
+                update.setdefault("step_evidence", {})[step_number] = _owned
 
         missing = sorted(selected - decided)
         if missing:
@@ -602,11 +648,13 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             failed=False,
         )
         return {
-            "evidence": _append_evidence(state, step_number, record),
-            "evidence_domain": {
-                **dict(_field(state, "evidence_domain", {}) or {}),
-                step_number: domain,
-            },
+            "step_evidence": _merged_record(
+                state,
+                step_number,
+                required=True,
+                domain=domain,
+                record=record,
+            ),
         }
 
     def _record_failure(
@@ -633,15 +681,14 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         """
         record = StepEvidence(query=query, domain=domain, failed=True)
         update: dict[str, Any] = {
-            "evidence": _append_evidence(state, step_number, record),
-            "evidence_domain": {
-                **dict(_field(state, "evidence_domain", {}) or {}),
-                step_number: domain,
-            },
-            "evidence_attempts": {
-                **dict(_field(state, "evidence_attempts", {}) or {}),
-                step_number: attempts_used,
-            },
+            "step_evidence": _merged_record(
+                state,
+                step_number,
+                required=True,
+                domain=domain,
+                attempts=attempts_used,
+                record=record,
+            ),
         }
         if attempts_used >= MAX_RETRIEVALS:
             # The cap is spent: raise the deterministic cannot-ground ask in

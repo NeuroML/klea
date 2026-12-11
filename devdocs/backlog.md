@@ -158,22 +158,21 @@ Last updated: 2026-12-08.
 
 Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-4 are done, Phases 5-9 open: 5 assurance aggregate, 6 verifier batching, 7 frontend, 8 eval harness, 9 chat verifier).
 
-- Merged per-step evidence record (ADR-0065 follow-up): replace the separate
-  `evidence`, `evidence_domain` and `evidence_attempts` keys with one entry
-  per `step_number` carrying `required`, `reason`, `domain`, `attempts` and a
+- Merged per-step evidence record (ADR-0065 follow-up): **done**.  The separate
+  per-step evidence keys are replaced by one `step_evidence` entry per
+  `step_number` carrying `required`, `reason`, `domain`, `attempts` and a
   nested per-attempt `evidence` list (query, domain, file_name, headings,
   failed).  Assembled in `Retrieving evidence` without changing its LLM output
   schema.
 - Requirement-aware evidence readers (refines the Phase 5 assurance bullet
-  below): assurance aggregation, the combined cannot-ground ask and every
-  presence-based check switch from "step present in `evidence`" to reading
-  `required`, and a step with no record is treated as `required`
-  (fail-closed).
-- Evidence-state lifecycle -- msgpack registration and task reset: register the
-  new evidence model and key in the msgpack allow-list, and clear `evidence`,
-  `evidence_domain`, `evidence_attempts` and the requirement map in
-  `ResetState._task_reset`, which today leaks those keys across a task
-  boundary.
+  below): **done**.  Assurance aggregation, the combined cannot-ground ask and
+  every presence-based check read the merged record's `required` instead of a
+  step's presence in the evidence map, and a step with no record is treated as
+  `required` (fail-closed).
+- Evidence-state lifecycle -- msgpack registration and task reset: **done**.
+  `StepEvidenceRecord` is registered in the msgpack allow-list beside
+  `StepEvidence`, and `ResetState._task_reset` clears the merged `step_evidence`
+  map at a task boundary, so it no longer leaks across one.
 - Retrieval requirement `reason` plus prompt wording: add `reason` to
   `EvidenceStepDecision` and to `RetrievingEvidence_system.md`, and reword the
   required / not-required branches so a compute-from-store step is clearly
@@ -197,7 +196,7 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
   rewriting only the affected steps' record lists with the field blanked and
   touching no verdict, quote, reason or origin, so the guarded `Verifying
   claims` -> `Retrieving evidence` edge fires only while the flag is
-  non-empty for a batch step whose `evidence_attempts` is below
+  non-empty for a batch step whose merged record `attempts` is below
   `MAX_RETRIEVALS` and cannot refire on a stale flag; otherwise control falls
   through to `Evaluating`.  It allows one reclassification per step in both
   directions (`required` -> `not_required` and `not_required` -> `required`),

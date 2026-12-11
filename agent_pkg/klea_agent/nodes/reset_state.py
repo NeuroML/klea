@@ -83,6 +83,7 @@ class ResetState(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeConte
             "evaluation": EvaluationSchema(),
             "step_outputs": {},
             "claim_verification": {},
+            "step_evidence": {},
             "tool_retry_counts": {},
             "step_attempt_counts": {},
             "picker_attempts": 0,

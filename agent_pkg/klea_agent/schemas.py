@@ -1159,6 +1159,40 @@ class StepEvidence(BaseModel):
     failed: bool = False
 
 
+class StepEvidenceRecord(BaseModel):
+    """One plan step's merged evidence record (ADR-0065).
+
+    Replaces the previously separate ``evidence``, ``evidence_domain`` and
+    ``evidence_attempts`` maps with one entry per plan step: whether the step
+    needs documents (``required``), why that requirement was decided
+    (``reason``, left empty until the retrieval requirement reason is wired),
+    the catalogue ``domain`` its lookup was confined to, the bounded
+    re-retrieval count (``attempts``) and the nested per-attempt
+    ``evidence`` list.
+
+    ``required`` is the only authoritative signal: ``True`` means the step
+    needs documents, so the retriever must either record a candidate or a
+    failed attempt; ``False`` means the step is exempt, so it runs no lookup
+    and advances no attempt counter but still keeps a record, which lets a
+    reader tell an exemption from an absent record.  A plan step with no
+    record at all is read as ``required`` (fail-closed).
+
+    The record carries no verdict: the sole verdict writer is the ``Verifying
+    claims`` node (ADR-0065).
+    """
+
+    #: True when the step needs supporting documents; ``False`` exempts it.
+    required: bool = True
+    #: Why the requirement was decided.  Left empty for now.
+    reason: str = ""
+    #: The configured stores-catalogue domain the lookup was confined to.
+    domain: str = ""
+    #: The bounded re-retrieval count, advanced on every failed lookup.
+    attempts: int = 0
+    #: One entry per lookup attempt, oldest first.
+    evidence: list[StepEvidence] = []
+
+
 # Holds exactly the locators ``search_stores`` exposes on a hit: the
 # ``domain``, the ``file_name`` within it and the ``headings`` that locate the
 # passage.  ``rank`` and ``score`` are deliberately excluded because they are
@@ -1254,19 +1288,16 @@ class KleaAgentState(BaseGraphSchema):
     #: joins the task reset.  The sole writer is the planned ``Verifying
     #: claims`` node; nothing writes it today.
     claim_verification: dict[int, list[ClaimVerification]] = Field(default_factory=dict)
-    #: Per-step retrieval evidence, keyed by plan step number (ADR-0065).  The
-    #: sole writer is the ``Retrieving evidence`` node.  Plan-scoped, so it
-    #: joins the task reset.  It carries no verdict (``Verifying claims`` owns
-    #: verdicts) and no groundedness, coverage or confidence figure.
-    evidence: dict[int, list[StepEvidence]] = Field(default_factory=dict)
-    #: The catalogue domain ``Retrieving evidence`` confined each step's lookup
-    #: to, keyed by plan step number.  Sole writer is ``Retrieving evidence``;
-    #: plan-scoped, so it joins the task reset.  Carries no verdict.
-    evidence_domain: dict[int, str] = Field(default_factory=dict)
-    #: The bounded re-retrieval count per plan step, advanced by ``Retrieving
-    #: evidence`` (capped per step).  Sole writer is ``Retrieving evidence``;
-    #: plan-scoped, so it joins the task reset.  Carries no verdict.
-    evidence_attempts: dict[int, int] = Field(default_factory=dict)
+    #: Per-step retrieval evidence, keyed by plan step number (ADR-0065).  One
+    #: merged :class:`StepEvidenceRecord` per step carries whether the step
+    #: needs documents (``required``), why, the catalogue ``domain``, the
+    #: bounded re-retrieval ``attempts`` count and the nested per-attempt
+    #: evidence list.  The sole writer is the ``Retrieving evidence`` node.
+    #: Plan-scoped, so it joins the task reset.  It carries no verdict
+    #: (``Verifying claims`` owns verdicts) and no groundedness, coverage or
+    #: confidence figure.  A step with no record is read as ``required``
+    #: (fail-closed).
+    step_evidence: dict[int, StepEvidenceRecord] = Field(default_factory=dict)
     # per-step re-pick counter for the ADaPT tool-error escalation policy
     tool_retry_counts: dict[int, int] = Field(default_factory=dict)
     # per-step non-advancing evaluation counter (semantic loop budget)

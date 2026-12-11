@@ -24,6 +24,7 @@ from klea_agent.schemas import (
     KleaAgentState,
     Mode,
     StepEvidence,
+    StepEvidenceRecord,
     StoreClaimSource,
 )
 
@@ -69,14 +70,18 @@ def _prior_work_record(step_number: int = 2) -> ClaimVerification:
     )
 
 
-def _evidence(*, failed: bool = False) -> StepEvidence:
+def _evidence(*, failed: bool = False) -> StepEvidenceRecord:
     """Return the minimal evidence entry the aggregate inspects (``failed``).
 
     The aggregate reads only ``failed`` off a step's evidence entries, so the
     other locator fields stay at their defaults and these unit tests stay
     focused on the aggregate rather than on the retrieval record's full shape.
     """
-    return StepEvidence(domain="docs", file_name="reference.md", failed=failed)
+    return StepEvidenceRecord(
+        required=True,
+        domain="docs",
+        evidence=[StepEvidence(domain="docs", file_name="reference.md", failed=failed)],
+    )
 
 
 def _state(mode: Mode | None = None) -> KleaAgentState:
@@ -91,7 +96,7 @@ def _state(mode: Mode | None = None) -> KleaAgentState:
 def test_a_fully_verified_run_produces_a_verified_assurance():
     """Every evidence-requiring step verified -> ``verified``."""
     state = _state()
-    state.evidence = {1: [_evidence()], 2: [_evidence()]}
+    state.step_evidence = {1: _evidence(), 2: _evidence()}
     state.claim_verification = {
         1: [_store_record(1), _user_record(1)],
         2: [_store_record(2), _prior_work_record(2)],
@@ -103,7 +108,7 @@ def test_a_fully_verified_run_produces_a_verified_assurance():
 def test_one_unverified_step_produces_an_unverified_assurance():
     """One soft ``unverified`` step -> ``unverified``."""
     state = _state()
-    state.evidence = {1: [_evidence()], 2: [_evidence()]}
+    state.step_evidence = {1: _evidence(), 2: _evidence()}
     state.claim_verification = {
         1: [_store_record(1)],
         2: [_store_record(2, verdict="unverified")],
@@ -115,7 +120,7 @@ def test_one_unverified_step_produces_an_unverified_assurance():
 def test_a_failed_only_evidence_step_produces_an_unverified_assurance():
     """A failed-only evidence lookup -> ``unverified``, never a pass."""
     state = _state()
-    state.evidence = {1: [_evidence(failed=True)]}
+    state.step_evidence = {1: _evidence(failed=True)}
     state.claim_verification = {1: [_store_record(1)]}
 
     assert assurance_from_run(state) == "unverified"
@@ -124,7 +129,7 @@ def test_a_failed_only_evidence_step_produces_an_unverified_assurance():
 def test_a_step_with_evidence_but_no_record_produces_an_unverified_assurance():
     """A missing record is never a success -> ``unverified``."""
     state = _state()
-    state.evidence = {1: [_evidence()], 2: [_evidence()]}
+    state.step_evidence = {1: _evidence(), 2: _evidence()}
     state.claim_verification = {1: [_store_record(1)]}
 
     assert assurance_from_run(state) == "unverified"
@@ -133,7 +138,7 @@ def test_a_step_with_evidence_but_no_record_produces_an_unverified_assurance():
 def test_a_run_with_no_claim_records_produces_an_unverified_assurance():
     """No claim record at all -> ``unverified``."""
     state = _state()
-    state.evidence = {1: [_evidence()]}
+    state.step_evidence = {1: _evidence()}
 
     assert assurance_from_run(state) == "unverified"
 
@@ -148,7 +153,7 @@ def test_a_general_mode_refusal_finds_an_unverified_assurance():
         general_locked=True,
     )
     state = _state(mode=refused)
-    state.evidence = {1: [_evidence()]}
+    state.step_evidence = {1: _evidence()}
     state.claim_verification = {1: [_store_record(1)]}
 
     assert assurance_from_run(state) == "unverified"
@@ -162,7 +167,7 @@ async def test_answer_user_writes_verified_assurance_for_a_fully_verified_run(
     node = AnswerUser(logging.getLogger("test"), "Preparing response")
     monkeypatch.setattr(node, "write_custom_stream", lambda event: None)
     state = _state()
-    state.evidence = {1: [_evidence()]}
+    state.step_evidence = {1: _evidence()}
     state.claim_verification = {1: [_store_record(1)]}
 
     update = await node.execute(state)
@@ -184,3 +189,24 @@ async def test_answer_user_keeps_unverified_assurance_with_no_records(
     update = await node.execute(state)
 
     assert "mode" not in update
+
+
+def test_an_exempt_step_without_a_claim_record_keeps_the_run_verified():
+    """An explicit ``required=False`` step is exempt from the document check."""
+    state = _state()
+    state.step_evidence = {1: _evidence(), 2: StepEvidenceRecord(required=False)}
+    state.claim_verification = {1: [_store_record(1)]}
+
+    assert assurance_from_run(state) == "verified"
+
+
+def test_a_step_with_no_evidence_record_fails_closed():
+    """A plan step with no ``step_evidence`` record is read as required."""
+    state = _state()
+    state.step_evidence = {1: _evidence()}
+    state.claim_verification = {
+        1: [_store_record(1)],
+        2: [_store_record(2, verdict="unverified")],
+    }
+
+    assert assurance_from_run(state) == "unverified"
