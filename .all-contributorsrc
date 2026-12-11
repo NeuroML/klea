@@ -89,6 +89,16 @@
       "contributions": [
         "code"
       ]
+    },
+    {
+      "login": "alexhock",
+      "name": "alexhock",
+      "avatar_url": "https://avatars.githubusercontent.com/u/7644157?v=4",
+      "profile": "https://github.com/alexhock",
+      "contributions": [
+        "bug",
+        "code"
+      ]
     }
   ],
   "contributorsPerLine": 7,
