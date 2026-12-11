@@ -9,7 +9,8 @@ from typing import Any, cast
 from unittest import mock
 
 import pytest
-from klea_utils.llm import LLMModel
+from klea_utils.llm import LLMModel, apply_model_capabilities
+from klea_utils.models_catalog import ModelCapabilities
 
 logging.basicConfig(level=logging.DEBUG)
 
@@ -47,7 +48,7 @@ def configurable(config):
 
 def caps(temperature=None, reasoning=False, reasoning_options=None):
     """Build a stand-in ``ModelCapabilities`` record for the accessor."""
-    return mock.Mock(
+    return ModelCapabilities(
         temperature=temperature,
         reasoning=reasoning,
         reasoning_options=reasoning_options,
@@ -98,6 +99,38 @@ class TestModelCapabilityGating:
             )
         assert "temperature" not in c
         assert c["extra_body"]["reasoning_effort"] == "high"
+
+    def test_custom_endpoint_does_not_inherit_openai_rule(self):
+        with patch_capabilities(caps(temperature=True)):
+            c = configurable(
+                build(
+                    model_name="custom:gpt-6-luna", node_defaults={"temperature": 0.3}
+                )
+            )
+        assert c["temperature"] == 0.3
+
+    def test_missing_catalogue_preserves_reasoning_inputs(self):
+        overrides = {
+            "model_provider": "openai",
+            "model": "gpt-6-luna",
+            "temperature": 0.3,
+            "reasoning_effort": "high",
+        }
+        with patch_capabilities(None):
+            apply_model_capabilities(overrides)
+        assert "temperature" not in overrides
+        assert overrides["reasoning_effort"] == "high"
+
+    def test_model_api_reports_resolved_luna_capabilities(self):
+        from klea_utils.api.models import _model_capabilities
+
+        with mock.patch(
+            "klea_utils.api.models.get_catalog_model_capabilities",
+            return_value=caps(temperature=True, reasoning=True),
+        ):
+            result = _model_capabilities("openai", ["gpt-6-luna"])
+        assert result["gpt-6-luna"]["temperature"] is False
+        assert result["gpt-6-luna"]["reasoning"] is True
 
     def test_luna_override_does_not_apply_to_other_providers(self):
         with patch_capabilities(caps(temperature=True)):

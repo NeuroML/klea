@@ -22,7 +22,6 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from functools import lru_cache
-from importlib.resources import files
 from pathlib import Path
 from textwrap import dedent
 from typing import Any, Literal, NamedTuple, cast
@@ -43,6 +42,7 @@ from .models_catalog import (
     get_provider_api_key_env,
     get_provider_endpoint,
     probe_endpoint_model_limits,
+    resolve_model_capabilities,
 )
 from .plogging import mask_sensitive
 
@@ -1801,14 +1801,9 @@ def _catalog_reasoning_option(caps: Any, option_type: str) -> dict[str, Any] | N
     return None
 
 
-@lru_cache(maxsize=1)
-def _model_parameter_rules() -> dict[str, dict[str, dict[str, Any]]]:
-    """Load packaged provider/model parameter rules once per process."""
-    resource = files("klea_utils").joinpath("model_parameter_rules.json")
-    return json.loads(resource.read_text(encoding="utf-8"))
-
-
-def apply_model_capabilities(overrides: dict[str, Any]) -> None:
+def apply_model_capabilities(
+    overrides: dict[str, Any], *, rules_provider: str | None = None
+) -> None:
     """Gate sampling parameters and inject reasoning settings (in place).
 
     Called once at the end of :meth:`LLMModel.build_config`, after the
@@ -1822,35 +1817,30 @@ def apply_model_capabilities(overrides: dict[str, Any]) -> None:
     * ``reasoning_effort``, ``thinking_budget_tokens`` and
       ``enable_thinking`` are validated against the model's advertised
       ``reasoning_options`` and translated into the provider's wire
-      parameter.  These intermediate keys are always popped, so they never
-      reach a provider constructor as unknown kwargs.
+      parameter. These intermediate keys are popped when catalogue data is
+      available; otherwise the existing unknown-model behavior is preserved.
 
     :param overrides: The merged ``config["configurable"]`` dict.
+    :param rules_provider: Original provider ID for local rule lookup.
     """
     provider = overrides.get("model_provider") or "openai"
     model = overrides.get("model")
     if not isinstance(model, str) or not model:
         return
 
-    rules = _model_parameter_rules().get(provider, {}).get(model, {})
+    catalogue = get_catalog_model_capabilities(provider, model)
+    caps = resolve_model_capabilities(rules_provider or provider, model, catalogue)
     if (
-        rules.get("temperature") is False
+        caps is not None
+        and caps.temperature is False
         and overrides.pop("temperature", None) is not None
     ):
-        logger.debug("%s/%s: omitting temperature (known limitation)", provider, model)
-
-    caps = get_catalog_model_capabilities(provider, model)
-    if caps is None:
-        # No catalogue data: retain only the known local exception above.
+        logger.debug("%s/%s: omitting unsupported temperature", provider, model)
+    if catalogue is None:
+        # Preserve unknown-model behavior after applying known local rules.
         return
+    assert caps is not None
     logger.debug(f"apply_model_capabilities:\n{caps = }")
-
-    if caps.temperature is False and overrides.pop("temperature", None) is not None:
-        logger.debug(
-            "apply_model_capabilities: %s/%s rejects temperature; removed it",
-            provider,
-            model,
-        )
 
     effort = overrides.pop("reasoning_effort", None)
     budget = overrides.pop("thinking_budget_tokens", None)
@@ -2251,8 +2241,8 @@ class LLMModel(BaseModel):
         # ``temperature`` where the model rejects it and translate any
         # requested reasoning settings into the provider's wire parameter.
         # Runs on the fully merged dict, so node-level temperatures are
-        # covered too.  Uncatalogued models are left untouched.
-        apply_model_capabilities(overrides)
+        # covered too. Local rules apply even without catalogue data.
+        apply_model_capabilities(overrides, rules_provider=parsed.provider)
 
         # Disable model streaming.  ``astream_events`` (the graph runner)
         # forces chat models to stream, and LangChain's streamed

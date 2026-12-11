@@ -118,7 +118,8 @@ model rule (see section 6).
 `klea_utils/model_parameter_rules.json` holds packaged rules keyed by exact
 provider and model IDs. These rules apply before the catalogue, including when
 the catalogue is unavailable, and take precedence over permissive catalogue
-values. `temperature: false` omits temperature from the request. Currently the
+values. The model API reports the same resolved temperature capability.
+`temperature: false` omits temperature from the request. Currently the
 OpenAI `gpt-6-luna` rule conservatively omits temperature in every reasoning
 mode: the API rejected a non-default temperature with reasoning enabled, and
 behavior with reasoning disabled has not been verified. Add rules only when
@@ -222,10 +223,10 @@ model rule and skips catalogue-based gating. This covers:
 - unknown providers and uncatalogued model ids;
 - a catalogue that could not be fetched and has no usable disk cache.
 
-In all of these cases the request is built exactly as it was before this
-feature: no temperature is removed, no reasoning parameter is added, and the
-intermediate `reasoning_effort` / `thinking_budget_tokens` /
-`enable_thinking` keys are still popped (they were never provider kwargs).
+For models without a local rule, requests remain unchanged. A local rule may
+remove temperature even without catalogue data. Reasoning settings are left
+untouched when the catalogue is unavailable; no provider-specific reasoning
+translation is attempted.
 
 
 ## 7. Deferred work
