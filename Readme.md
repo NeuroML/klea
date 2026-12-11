@@ -16,7 +16,7 @@ Grounded, citation-backed answers over your own research sources.
 [![Twitter Follow](https://img.shields.io/twitter/follow/NeuroML?style=social)](https://twitter.com/NeuroML)
 [![Gitter](https://badges.gitter.im/NeuroML/community.svg)](https://gitter.im/NeuroML/community?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-5-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-6-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 
@@ -118,6 +118,7 @@ Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/d
       <td align="center" valign="top" width="14.28%"><a href="https://khanak-khandelwal-portfolio.vercel.app"><img src="https://avatars.githubusercontent.com/u/186187285?v=4&size=100" width="100px" height="100px" alt="Khanak Khandelwal"/><br /><sub><b>Khanak Khandelwal</b></sub></a><br /><a href="https://github.com/NeuroML/klea/commits?author=khanak0509" title="Code">💻</a> <a href="#design-khanak0509" title="Design">🎨</a> <a href="#ideas-khanak0509" title="Ideas, Planning, & Feedback">🤔</a> <a href="#research-khanak0509" title="Research">🔬</a> <a href="https://github.com/NeuroML/klea/commits?author=khanak0509" title="Documentation">📖</a> <a href="#maintenance-khanak0509" title="Maintenance">🚧</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/Coderdhanush2003"><img src="https://avatars.githubusercontent.com/u/105554879?v=4&size=100" width="100px" height="100px" alt="Dhanush Shankar"/><br /><sub><b>Dhanush Shankar</b></sub></a><br /><a href="https://github.com/NeuroML/klea/commits?author=Coderdhanush2003" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/dhanushshankar-hq"><img src="https://avatars.githubusercontent.com/u/105554879?v=4&size=100" width="100px" height="100px" alt="Dhanush Shankar"/><br /><sub><b>Dhanush Shankar</b></sub></a><br /><a href="https://github.com/NeuroML/klea/commits?author=dhanushshankar-hq" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/alexhock"><img src="https://avatars.githubusercontent.com/u/7644157?v=4&size=100" width="100px" height="100px" alt="alexhock"/><br /><sub><b>alexhock</b></sub></a><br /><a href="https://github.com/NeuroML/klea/issues?q=author%3Aalexhock" title="Bug reports">🐛</a> <a href="https://github.com/NeuroML/klea/commits?author=alexhock" title="Code">💻</a></td>
     </tr>
   </tbody>
   <tfoot>
