@@ -144,15 +144,15 @@ async def test_register_tools_folds_annotation_hints():
 
     annotated = tools["annotated_tool"]
     assert annotated.annotations is not None
-    assert annotated.annotations.readOnlyHint is True
-    assert annotated.annotations.openWorldHint is True
-    assert annotated.annotations.destructiveHint is None
+    assert annotated.annotations.read_only_hint is True
+    assert annotated.annotations.open_world_hint is True
+    assert annotated.annotations.destructive_hint is None
 
     destructive = tools["destructive_tool"]
     assert destructive.annotations is not None
-    assert destructive.annotations.destructiveHint is True
-    assert destructive.annotations.readOnlyHint is None
-    assert destructive.annotations.openWorldHint is None
+    assert destructive.annotations.destructive_hint is True
+    assert destructive.annotations.read_only_hint is None
+    assert destructive.annotations.open_world_hint is None
 
 
 @pytest.mark.asyncio

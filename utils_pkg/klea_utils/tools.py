@@ -306,7 +306,7 @@ def build_tool_description(t: Tool) -> tuple[str, str]:
     short = "\n\n".join(parts)
 
     full_parts = list(parts)
-    params = _format_tool_parameters(t.inputSchema)
+    params = _format_tool_parameters(t.input_schema)
     if params:
         full_parts.append(params)
     full = "\n\n".join(full_parts)

@@ -241,7 +241,7 @@ def test_textualize_tool_results_multiple_blocks():
         type="resource",
         resource=TextResourceContents(
             uri="file:///cache/42.xml",
-            mimeType="application/xml",
+            mime_type="application/xml",
             text="<cell>Purkinje</cell>",
         ),
     )

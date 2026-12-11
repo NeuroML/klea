@@ -133,12 +133,12 @@ class TestBuildToolsInfoAnnotations:
         annotations = None
         if read_only is not None or destructive is not None:
             annotations = ToolAnnotations(
-                readOnlyHint=read_only, destructiveHint=destructive
+                read_only_hint=read_only, destructive_hint=destructive
             )
         return Tool(
             name=name,
             description=f"{name} tool",
-            inputSchema=input_schema or {},
+            input_schema=input_schema or {},
             annotations=annotations,
         )
 

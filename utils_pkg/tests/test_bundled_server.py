@@ -247,42 +247,42 @@ async def test_bundle_server_annotation_hints():
     ):
         ann = tools[name].annotations
         assert ann is not None, name
-        assert ann.readOnlyHint is True, name
-        assert ann.destructiveHint is None, name
+        assert ann.read_only_hint is True, name
+        assert ann.destructive_hint is None, name
 
     papers = tools["search_papers"]
     assert papers.annotations is not None
-    assert papers.annotations.openWorldHint is True
+    assert papers.annotations.open_world_hint is True
 
     search = tools["web_search"]
     assert search.annotations is not None
-    assert search.annotations.readOnlyHint is True
-    assert search.annotations.destructiveHint is None
-    assert search.annotations.openWorldHint is True
+    assert search.annotations.read_only_hint is True
+    assert search.annotations.destructive_hint is None
+    assert search.annotations.open_world_hint is True
 
     download = tools["download_file"]
     assert download.annotations is not None
-    assert download.annotations.readOnlyHint is None
-    assert download.annotations.destructiveHint is True
-    assert download.annotations.openWorldHint is True
+    assert download.annotations.read_only_hint is None
+    assert download.annotations.destructive_hint is True
+    assert download.annotations.open_world_hint is True
 
     command = tools["run_command"]
     assert command.annotations is not None
-    assert command.annotations.readOnlyHint is None
-    assert command.annotations.destructiveHint is True
-    assert command.annotations.openWorldHint is True
+    assert command.annotations.read_only_hint is None
+    assert command.annotations.destructive_hint is True
+    assert command.annotations.open_world_hint is True
 
     write = tools["write_file"]
     assert write.annotations is not None
-    assert write.annotations.readOnlyHint is None
-    assert write.annotations.destructiveHint is True
-    assert write.annotations.openWorldHint is None
+    assert write.annotations.read_only_hint is None
+    assert write.annotations.destructive_hint is True
+    assert write.annotations.open_world_hint is None
 
     edit = tools["edit_file"]
     assert edit.annotations is not None
-    assert edit.annotations.readOnlyHint is None
-    assert edit.annotations.destructiveHint is True
-    assert edit.annotations.openWorldHint is None
+    assert edit.annotations.read_only_hint is None
+    assert edit.annotations.destructive_hint is True
+    assert edit.annotations.open_world_hint is None
 
 
 async def test_bundle_server_serves_via_inprocess_client():
