@@ -71,6 +71,7 @@
 ### Changed
 
 - Scientific mode: the claim record's store locator is now `StoreClaimSource`, whose `file_name` is compulsory and whose `headings` are best-effort, and provenance is carried by `origin` plus the new `cited_step` and `user_attribution` fields.
+- Scientific mode: a step the verifier left unjudged now raises the cannot-ground ask once it has spent its evidence re-retrieval cap, instead of passing silently.
 - The terminal and web status panes now group token usage by provider, model and reasoning effort the same way, so a model's variants are listed consistently in both clients.
 - The reasoning effort chosen in the model dialog is now kept and restored when a chat is resumed, in both the web and terminal clients.
 - Eval case files now reject an undefined `validation_rule` and the reserved `binary` output format, and may declare `expected_content` as the text a produced file is compared against.

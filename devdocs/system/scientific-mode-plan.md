@@ -362,10 +362,17 @@ invocation: `manager.retrieve` is synchronous and `BaseLLMNode.execute` applies
 the result through a synchronous `_update_state`.  A round is capped at
 `MAX_BATCH_STEPS` (8) local store queries, so this is not a bottleneck, and the
 deferred limitation is tracked in the backlog for the parallel-retrieval
-follow-up.  (b) Batching changed the cannot-ground ask behaviour: a round now
-raises one combined `needs_input` plan update that blocks every capped step of
-the round, and a synthesised `NO_CLAIM` record never raises it, so the ask
-semantics need a second look before the frontend renders them.
+follow-up.  (b) Cannot-ground ask after batching, **resolved**.  The combined per-round
+ask is kept (decision Q1): one `needs_input` plan update blocks every capped
+step of the round.  Reading only the model-returned records was a deliberate
+design decision at the time, stated in the node docstring, not a slipped
+variable or a bug; the decision has since changed (Q2), so the ask now reads the
+round's stored records and a synthesised `NO_CLAIM` record raises it when its
+step's `MAX_RETRIEVALS` cap is spent and the step is still `pending`, and an
+unclaimed cap-spent step blocks the run instead of passing silently.  Phase 7
+still renders a no-record step distinctly from an evidence-gap `unverified`.
+ADR-0065 and the two system devdocs already state the ask for any capped step
+and never exclude a synthesised record, so no ADR/devdoc edit was needed.
 
 ### Phase 7 - Frontend scientific UX
 

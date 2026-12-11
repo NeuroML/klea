@@ -477,6 +477,37 @@ def test_an_omitted_step_gets_a_fail_closed_record():
     assert records[0].reason == NO_CLAIM_REASON
 
 
+def test_an_omitted_cap_spent_step_raises_the_ask():
+    """An unclaimed cap-spent step blocks the round and keeps its record."""
+    from klea_agent.nodes.verifying_claims import NO_CLAIM_REASON
+    from klea_agent.schemas import StepEvidence
+
+    state = _batch_state([1, 2])
+    state.evidence = {2: [StepEvidence(query="q", domain="docs", failed=True)]}
+    state.evidence_domain = {1: "docs", 2: "docs"}
+    state.evidence_attempts = {2: MAX_RETRIEVALS}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[_store_claim(1)]),
+        state,
+        LLMNodeContext(),
+    )
+
+    # The fail-closed record is still written for the omitted step.
+    records = update["claim_verification"][2]
+    assert len(records) == 1
+    assert records[0].verdict == "unverified"
+    assert records[0].reason == NO_CLAIM_REASON
+
+    # ... and now raises the combined ask instead of passing silently.
+    assert set(update) == {"claim_verification", "plan"}
+    plan = update["plan"]
+    assert plan.status == "needs_input"
+    blocked = next(step for step in plan.step_list if step.step_number == 2)
+    assert blocked.status == "failed"
+    assert blocked.needs_input == [CANNOT_GROUND_QUESTION]
+
+
 def test_a_store_claim_from_another_steps_domain_is_rejected():
     """A store claim must repeat its own step's retrieval domain."""
     state = _batch_state([1, 2])

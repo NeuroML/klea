@@ -382,7 +382,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
     def _cannot_ground_ask(
         self,
         state: KleaAgentState,
-        per_step: dict[int, list[ClaimVerification]],
+        round_records: dict[int, list[ClaimVerification]],
     ) -> dict[str, Any]:
         """Return the deterministic cannot-ground ask, or an empty update.
 
@@ -394,15 +394,19 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         input``.
 
         The ask fires once: the blocked step is no longer ``pending``, and both
-        this node and ``Retrieving evidence`` resolve only the first ``pending``
-        step, so a later invocation cannot select it again.  A soft
-        ``unverified`` claim -- one whose step has not spent the cap, or which
-        never went through ``Retrieving evidence`` -- produces no plan update
-        and proceeds to ``Evaluating``.
+        this node and ``Retrieving evidence`` resolve only the ``pending`` steps
+        of the round, so a later invocation cannot select one again.  It reads
+        every record this invocation stored for the round, including the
+        synthesised ``NO_CLAIM`` record of a selected step the model omitted, so
+        an unclaimed cap-spent step blocks the run instead of passing silently.
+        A soft ``unverified`` claim -- one whose step has not spent the cap, or
+        which never went through ``Retrieving evidence`` -- produces no plan
+        update and proceeds to ``Evaluating``.
 
         :param state: The graph state holding the evidence and attempt counts.
-        :param per_step: The records stored for this invocation, by step.
-        :returns: ``{"plan": PlanSchema}`` carrying the blocked step and the
+        :param round_records: The records stored for this invocation, by step,
+            as written to ``claim_verification``.
+        :returns: ``{"plan": PlanSchema}`` carrying the blocked steps and the
             ``needs_input`` status, or ``{}`` when no ask is due.
         """
         from klea_agent.nodes.retrieving_evidence import MAX_RETRIEVALS
@@ -411,8 +415,8 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         attempts = state.evidence_attempts or {}
         step_list = list(state.plan.step_list)
         blocked: list[int] = []
-        for step_number in sorted(per_step):
-            records = per_step[step_number]
+        for step_number in sorted(round_records):
+            records = round_records[step_number]
             if not any(record.verdict == "unverified" for record in records):
                 continue
             if step_number not in evidence:
@@ -469,8 +473,10 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         When a step's claims stay ``unverified`` after its evidence lookup
         spent the ``MAX_RETRIEVALS`` cap, :meth:`_cannot_ground_ask` raises the
         ask in code: the blocked step gains its question and the plan becomes
-        ``needs_input`` (ADR-0065).  The ask reads only the records the model
-        returned, so a synthesised record never raises it.
+        ``needs_input`` (ADR-0065).  The ask reads every record this invocation
+        stored for the round, so a synthesised ``NO_CLAIM`` record raises it
+        too: an unclaimed cap-spent step is blocked rather than passing
+        silently.
         """
         self.logger.debug(
             "VerifyingClaims._update_state: entry claims=%d steps=%s",
@@ -531,8 +537,11 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
             missing,
             len(records),
         )
+        round_records = {
+            number: records[number] for number in selected_numbers if number in records
+        }
         update: dict[str, Any] = {"claim_verification": records}
-        update.update(self._cannot_ground_ask(state, per_step))
+        update.update(self._cannot_ground_ask(state, round_records))
         self.logger.debug(
             "VerifyingClaims._update_state: ask_raised=%s", "plan" in update
         )

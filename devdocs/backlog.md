@@ -177,12 +177,14 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
   synchronous implementation, so it would benefit from the same work.
 
 - Cannot-ground ask semantics after batching (ADR-0065, Phase 6 of
-  `system/scientific-mode-plan.md`): needs a second look before the frontend
-  phase.  Batching changed the ask behaviour.  A round now raises one combined
-  `needs_input` plan update that blocks every capped step of the round rather
-  than the single step the node used to resolve, and a synthesised `NO_CLAIM`
-  record never raises the ask at all, so a selected step the round omitted is
-  never blocked.  Review both before the per-claim verdicts are rendered.
+  `system/scientific-mode-plan.md`): **resolved**.  The combined per-round ask
+  is kept: one `needs_input` plan update blocks every capped step of the round.
+  Reading only the model-returned records was a deliberate earlier design
+  decision, since changed, so a synthesised `NO_CLAIM` record now raises the ask
+  when its step's cap is spent and the step is still `pending`, and an unclaimed
+  cap-spent step is blocked rather than passing silently.
+  Phase 7 must still render a step with no record distinctly from an
+  evidence-gap `unverified`.
 
 ## Evaluation harness (`eval_pkg`)
 
