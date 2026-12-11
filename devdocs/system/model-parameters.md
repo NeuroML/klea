@@ -6,13 +6,14 @@ This devdoc records how Klea reads per-model parameter capabilities from the
 models.dev catalogue and uses them to shape the request that is handed to a
 provider constructor. It covers the catalogue accessor, the single gating
 hook in `LLMModel.build_config`, the temperature gate, the reasoning wire
-mapping per provider surface, and the deliberate no-op for endpoints that the
+mapping per provider surface, and the fallback for endpoints that the
 catalogue does not know about.
 
 Files involved:
 
 ```
 utils_pkg/klea_utils/models_catalog.py   capability accessor + ModelCapabilities
+utils_pkg/klea_utils/model_parameter_rules.json   local provider/model overrides
 utils_pkg/klea_utils/llm.py              apply_model_capabilities + call site
 devdocs/system/model-parameters.md       this document
 ```
@@ -108,9 +109,22 @@ provider defaults, api key mapping), node-level temperatures are covered by
 the same gate. `nodes/base.py`'s existing provider field-filter stage is left
 as it is: there is exactly one place to reason about parameter filtering.
 
-If the accessor returns `None`, the helper returns immediately and touches
-nothing (see section 6).
+If the accessor returns `None`, the helper returns after applying any local
+model rule (see section 6).
 
+
+## Local model parameter rules
+
+`klea_utils/model_parameter_rules.json` holds packaged rules keyed by exact
+provider and model IDs. These rules apply before the catalogue, including when
+the catalogue is unavailable, and take precedence over permissive catalogue
+values. The model API reports the same resolved temperature capability.
+`temperature: false` omits temperature from the request. Currently the
+OpenAI `gpt-6-luna` rule conservatively omits temperature in every reasoning
+mode: the API rejected a non-default temperature with reasoning enabled, and
+behavior with reasoning disabled has not been verified. Add rules only when
+supported by documentation or verified behavior. The file is loaded once per
+process; restart Klea after editing it.
 
 ## 3. The temperature gate
 
@@ -121,7 +135,8 @@ if caps.temperature is False and overrides.pop("temperature", None) is not None:
 
 - `caps.temperature is False` -> `temperature` is removed from `overrides`,
   wherever it came from (user config, role default, node default).
-- `caps.temperature is True` or `None` -> `temperature` is left untouched.
+- `caps.temperature is True` or `None` -> `temperature` is left untouched,
+  unless a local rule already removed it.
 
 Other sampling parameters (`top_p`, `top_k`, presence/frequency penalties,
 `seed`, `stop`, `logprobs`) have no catalogue flag, so they are never gated.
@@ -197,10 +212,10 @@ Delivery details:
   today; it is not wired in this backend phase.
 
 
-## 6. Uncatalogued endpoints are unchanged
+## 6. Uncatalogued endpoints
 
-If the accessor returns `None`, `apply_model_capabilities` returns before
-touching anything. This covers:
+If the accessor returns `None`, `apply_model_capabilities` applies any local
+model rule and skips catalogue-based gating. This covers:
 
 - local `ollama` models (no catalogue entry);
 - `huggingface` (in `MODELS_DEV_PROVIDERS_IGNORED`; note that `build_config`
@@ -208,10 +223,10 @@ touching anything. This covers:
 - unknown providers and uncatalogued model ids;
 - a catalogue that could not be fetched and has no usable disk cache.
 
-In all of these cases the request is built exactly as it was before this
-feature: no temperature is removed, no reasoning parameter is added, and the
-intermediate `reasoning_effort` / `thinking_budget_tokens` /
-`enable_thinking` keys are still popped (they were never provider kwargs).
+For models without a local rule, requests remain unchanged. A local rule may
+remove temperature even without catalogue data. Reasoning settings are left
+untouched when the catalogue is unavailable; no provider-specific reasoning
+translation is attempted.
 
 
 ## 7. Deferred work

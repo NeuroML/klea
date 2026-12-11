@@ -9,7 +9,8 @@ from typing import Any, cast
 from unittest import mock
 
 import pytest
-from klea_utils.llm import LLMModel
+from klea_utils.llm import LLMModel, apply_model_capabilities
+from klea_utils.models_catalog import ModelCapabilities
 
 logging.basicConfig(level=logging.DEBUG)
 
@@ -47,7 +48,7 @@ def configurable(config):
 
 def caps(temperature=None, reasoning=False, reasoning_options=None):
     """Build a stand-in ``ModelCapabilities`` record for the accessor."""
-    return mock.Mock(
+    return ModelCapabilities(
         temperature=temperature,
         reasoning=reasoning,
         reasoning_options=reasoning_options,
@@ -68,6 +69,78 @@ def patch_capabilities(value):
 
 class TestModelCapabilityGating:
     """``apply_model_capabilities`` runs at the end of ``build_config()``."""
+
+    @pytest.mark.parametrize("capabilities", [None, caps(temperature=True)])
+    def test_luna_omits_temperature_even_with_missing_or_permissive_catalogue(
+        self, capabilities
+    ):
+        with patch_capabilities(capabilities):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-6-luna", node_defaults={"temperature": 0.3}
+                )
+            )
+        assert "temperature" not in c
+        assert c["model"] == "gpt-6-luna"
+
+    def test_luna_preserves_reasoning_effort(self):
+        record = caps(
+            temperature=True,
+            reasoning=True,
+            reasoning_options=[{"type": "effort", "values": ["none", "high"]}],
+        )
+        with patch_capabilities(record):
+            c = configurable(
+                build(
+                    model_name="openai:gpt-6-luna",
+                    node_defaults={"temperature": 0.3},
+                    context_overrides={"reasoning_effort": "high"},
+                )
+            )
+        assert "temperature" not in c
+        assert c["extra_body"]["reasoning_effort"] == "high"
+
+    def test_custom_endpoint_does_not_inherit_openai_rule(self):
+        with patch_capabilities(caps(temperature=True)):
+            c = configurable(
+                build(
+                    model_name="custom:gpt-6-luna", node_defaults={"temperature": 0.3}
+                )
+            )
+        assert c["temperature"] == 0.3
+
+    def test_missing_catalogue_preserves_reasoning_inputs(self):
+        overrides = {
+            "model_provider": "openai",
+            "model": "gpt-6-luna",
+            "temperature": 0.3,
+            "reasoning_effort": "high",
+        }
+        with patch_capabilities(None):
+            apply_model_capabilities(overrides)
+        assert "temperature" not in overrides
+        assert overrides["reasoning_effort"] == "high"
+
+    def test_model_api_reports_resolved_luna_capabilities(self):
+        from klea_utils.api.models import _model_capabilities
+
+        with mock.patch(
+            "klea_utils.api.models.get_catalog_model_capabilities",
+            return_value=caps(temperature=True, reasoning=True),
+        ):
+            result = _model_capabilities("openai", ["gpt-6-luna"])
+        assert result["gpt-6-luna"]["temperature"] is False
+        assert result["gpt-6-luna"]["reasoning"] is True
+
+    def test_luna_override_does_not_apply_to_other_providers(self):
+        with patch_capabilities(caps(temperature=True)):
+            c = configurable(
+                build(
+                    model_name="anthropic:gpt-6-luna",
+                    node_defaults={"temperature": 0.3},
+                )
+            )
+        assert c["temperature"] == 0.3
 
     def test_temperature_removed_when_model_rejects_it(self):
         with patch_capabilities(caps(temperature=False)):
