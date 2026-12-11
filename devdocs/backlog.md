@@ -25,6 +25,17 @@ Last updated: 2026-12-08.
 
 ## Agent general path
 
+- Node prompt drift pass: audit every node prompt against what its node
+  actually reads and writes -- the newer scientific nodes included -- so each
+  asks the model for exactly what the node consumes.
+- Per-node model-role rework (separate deferred task): add a shared
+  verifier/evaluator role for `Verifying claims` and `OperationalEvaluator`, a
+  shared planner/reasoning role, and narrow `chat`, applied across all nodes in
+  one pass.
+- Operational evaluator docstring fix:
+  `agent_pkg/klea_agent/nodes/operational_evaluator.py:65-66` says scientific
+  mode uses a separate verifier "instead of this node"; change it to "in
+  addition to", because the evaluator still runs on scientific runs.
 - Evaluator batching / cadence: the Evaluator runs after every homogeneous
   runnable batch, so linear `depends_on` chains evaluate one step at a time
   because the evaluator is what resolves the frontier.  Deferred until the
@@ -146,6 +157,57 @@ Last updated: 2026-12-08.
 ## Scientific mode / correctness / evaluation
 
 Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-4 are done, Phases 5-9 open: 5 assurance aggregate, 6 verifier batching, 7 frontend, 8 eval harness, 9 chat verifier).
+
+- Merged per-step evidence record (ADR-0065 follow-up): replace the separate
+  `evidence`, `evidence_domain` and `evidence_attempts` keys with one entry
+  per `step_number` carrying `required`, `reason`, `domain`, `attempts` and a
+  nested per-attempt `evidence` list (query, domain, file_name, headings,
+  failed).  Assembled in `Retrieving evidence` without changing its LLM output
+  schema.
+- Requirement-aware evidence readers (refines the Phase 5 assurance bullet
+  below): assurance aggregation, the combined cannot-ground ask and every
+  presence-based check switch from "step present in `evidence`" to reading
+  `required`, and a step with no record is treated as `required`
+  (fail-closed).
+- Evidence-state lifecycle -- msgpack registration and task reset: register the
+  new evidence model and key in the msgpack allow-list, and clear `evidence`,
+  `evidence_domain`, `evidence_attempts` and the requirement map in
+  `ResetState._task_reset`, which today leaks those keys across a task
+  boundary.
+- Retrieval requirement `reason` plus prompt wording: add `reason` to
+  `EvidenceStepDecision` and to `RetrievingEvidence_system.md`, and reword the
+  required / not-required branches so a compute-from-store step is clearly
+  `required` (it currently fits neither branch).
+- Verifier -> retriever requirement dispute: the carrier is an optional
+  `requirement_dispute` string field on the claim-verification record
+  (`ClaimVerification`), not a separate top-level transient state key, and not
+  `claim_verification[...].reason`, which stays the per-claim explanation.
+  `Verifying claims` fills the field on the claims it reclassifies, and the
+  verifier prompt's record-field section tells the model when to set it: when
+  a step should have supplied a claim but did not, the synthesised no-claim
+  record carries the flag (the only record the step has), while a step
+  reclassified the other way carries it on the real records it already holds.
+  The flag is written per record but read per step: `Retrieving evidence`
+  treats a step as disputed when any record in
+  `claim_verification[step_number]` carries a non-empty value, taking the
+  first non-empty value as the reason, so several claims may flag the same
+  step independently.  A step with no records cannot be flagged and keeps the
+  fail-closed default of being read as `required`.  `Retrieving evidence`
+  clears the flag on consume, when the re-retrieval round reads it, by
+  rewriting only the affected steps' record lists with the field blanked and
+  touching no verdict, quote, reason or origin, so the guarded `Verifying
+  claims` -> `Retrieving evidence` edge fires only while the flag is
+  non-empty for a batch step whose `evidence_attempts` is below
+  `MAX_RETRIEVALS` and cannot refire on a stale flag; otherwise control falls
+  through to `Evaluating`.  It allows one reclassification per step in both
+  directions (`required` -> `not_required` and `not_required` -> `required`),
+  bounded by `MAX_RETRIEVALS` and the round's single combined cannot-ground
+  ask.  No new `ResetState._task_reset` line is needed: `claim_verification`
+  is already cleared there, so the flag goes with it.
+- Phase 7 rendering by requirement classification (extends the Phase 7
+  sentence below): bucket the assurance and summary rendering by `required`,
+  `not_required` and no-record, so an exempted step renders distinctly from an
+  evidence-gap `unverified`.
 
 - Assurance aggregate (ADR-0065, Phase 5 of
   `system/scientific-mode-plan.md`): scheduled to Phase 5, not yet
