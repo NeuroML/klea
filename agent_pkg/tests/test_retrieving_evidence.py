@@ -173,6 +173,114 @@ def _step(
     }
 
 
+def _dispute_record(flag: str, step_number: int = 1) -> Any:
+    """Return one verified claim record carrying *flag* as its dispute."""
+    from klea_agent.schemas import ClaimVerification, StoreClaimSource
+
+    return ClaimVerification(
+        step_number=step_number,
+        claim="X causes Y",
+        source=StoreClaimSource(domain="papers", file_name="a.md"),
+        quote="X causes Y",
+        verdict="verified",
+        origin="store",
+        requirement_dispute=flag,
+    )
+
+
+def _disputed_state(*, required: bool = False, attempts: int = 0) -> KleaAgentState:
+    """Build a one-step state whose claim record disputes the requirement."""
+    state = _state()
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=required, domain="papers", attempts=attempts)
+    }
+    state.claim_verification = {1: [_dispute_record("still needs a document")]}
+    return state
+
+
+def test_a_dispute_forces_a_lookup_for_an_exempt_step() -> None:
+    """A flagged exempt step looks up, falling back to the step summary."""
+    lookup = _RecordingLookup(hits=[{"file_name": "b.md", "headings": ["Results"]}])
+    node = _agent_node(lookup=lookup)
+    state = _disputed_state(required=False)
+
+    update = node.retrieve(
+        state,
+        _decision(node, _step(1, evidence_required=False, domain="papers", query="")),
+    )
+
+    # The step summary stands in for the query the round did not ask for.
+    assert lookup.calls == [
+        {"query": "Retrieve supporting evidence for step 1", "domain": "papers"}
+    ]
+    record = update["step_evidence"][1]
+    assert record.required is True
+    assert record.attempts == 0
+    assert record.evidence[0].file_name == "b.md"
+    # The consumed flag is blanked; the verdict and provenance survive.
+    cleared = update["claim_verification"][1][0]
+    assert cleared.requirement_dispute == ""
+    assert cleared.verdict == "verified"
+    assert cleared.quote == "X causes Y"
+    assert cleared.origin == "store"
+
+
+def test_a_dispute_exempts_a_required_step() -> None:
+    """A flagged required step records an exemption and runs no lookup."""
+    lookup = _RecordingLookup()
+    node = _agent_node(lookup=lookup)
+    state = _disputed_state(required=True)
+
+    update = node.retrieve(
+        state,
+        _decision(node, _step(1, evidence_required=True, domain="papers", query="q")),
+    )
+
+    assert lookup.calls == []
+    record = update["step_evidence"][1]
+    assert record.required is False
+    assert record.attempts == 0
+    assert record.evidence == []
+    assert update["claim_verification"][1][0].requirement_dispute == ""
+
+
+def test_two_records_for_one_step_fold_the_dispute_and_are_both_blanked() -> None:
+    """Only the second record is flagged, yet the step folds and both clear."""
+    lookup = _RecordingLookup(hits=[{"file_name": "a.md", "headings": ["Intro"]}])
+    node = _agent_node(lookup=lookup)
+    state = _disputed_state(required=False)
+    state.claim_verification = {
+        1: [_dispute_record(""), _dispute_record("still needs a document")]
+    }
+
+    update = node.retrieve(
+        state,
+        _decision(node, _step(1, evidence_required=False, domain="papers", query="")),
+    )
+
+    assert lookup.calls == [
+        {"query": "Retrieve supporting evidence for step 1", "domain": "papers"}
+    ]
+    cleared = update["claim_verification"][1]
+    assert len(cleared) == 2
+    assert all(record.requirement_dispute == "" for record in cleared)
+
+
+def test_an_empty_dispute_leaves_the_claim_records_untouched() -> None:
+    """A claim record with a blank flag never rewrites the map."""
+    lookup = _RecordingLookup(hits=[{"file_name": "a.md", "headings": ["Intro"]}])
+    node = _agent_node(lookup=lookup)
+    state = _state()
+    state.claim_verification = {1: [_dispute_record("")]}
+
+    update = node.retrieve(
+        state,
+        _decision(node, _step(1, evidence_required=True, domain="papers", query="q")),
+    )
+
+    assert "claim_verification" not in update
+
+
 def _decision(node: RetrievingEvidence, *steps: dict[str, Any]) -> Any:
     """Build a round decision (one item per listed step) for the node's schema."""
     schema: Any = node._get_output_schema(_state(), None)

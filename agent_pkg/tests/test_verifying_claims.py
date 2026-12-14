@@ -836,6 +836,124 @@ def _unverified_claim() -> ClaimVerification:
     )
 
 
+def test_a_model_supplied_requirement_dispute_survives_into_the_record():
+    """A disputed requirement rides through on the stored claim record."""
+    state = _batch_state([1, 2])
+    claim = _store_claim(1)
+    claim.requirement_dispute = "still needs a document"
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[claim, _store_claim(2)]),
+        state,
+        LLMNodeContext(),
+    )
+
+    stored = update["claim_verification"][1][0]
+    assert stored.requirement_dispute == "still needs a document"
+    assert stored.verdict == "verified"
+
+
+def test_an_omitted_exempt_step_is_disputed_the_other_way():
+    """An exempted step that supplied no claim gets a disputed record."""
+    from klea_agent.nodes.verifying_claims import NO_CLAIM_DISPUTE
+
+    state = _batch_state([1, 2])
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True),
+        2: StepEvidenceRecord(required=False),
+    }
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[_store_claim(1)]), state, LLMNodeContext()
+    )
+
+    record = update["claim_verification"][2][0]
+    assert record.verdict == "unverified"
+    assert record.requirement_dispute == NO_CLAIM_DISPUTE
+
+
+def test_an_omitted_step_with_no_record_carries_no_dispute():
+    """A recordless step is required, so its fail-closed record is undisputed."""
+    state = _batch_state([1, 2])
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[_store_claim(1)]), state, LLMNodeContext()
+    )
+
+    assert update["claim_verification"][2][0].requirement_dispute == ""
+
+
+def test_the_fail_closed_replacement_preserves_a_requirement_dispute():
+    """An inadmissible record keeps the dispute flag it was returned with."""
+    claim = _store_record(source=None)
+    claim.requirement_dispute = "still needs a document"
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[claim]), _state(), LLMNodeContext()
+    )
+
+    record = update["claim_verification"][2][0]
+    assert record.verdict == "unverified"
+    assert record.requirement_dispute == "still needs a document"
+
+
+def _routing_agent():
+    """Build a bare agent exposing only the routing dependencies."""
+    from klea_agent.klea_agent import KleaAgent
+
+    agent = KleaAgent.__new__(KleaAgent)
+    agent.logger = logging.getLogger("test")
+    agent._retrieving_evidence_node = cast(
+        Any, SimpleNamespace(label="Retrieving evidence")
+    )
+    agent._op_evaluator_node = cast(Any, SimpleNamespace(label="Evaluating"))
+    return agent
+
+
+def _disputed_round():
+    """Build a two-step round whose step 1 disputes its recorded requirement."""
+    state = _batch_state([1, 2])
+    claim = _store_claim(1)
+    claim.requirement_dispute = "still needs a document"
+    state.claim_verification = {1: [claim], 2: [_store_claim(2)]}
+    return state
+
+
+def test_claims_router_returns_the_retriever_for_a_disputed_under_cap_round():
+    """A disputed step with a re-retrieval left loops back to the retriever."""
+    state = _disputed_round()
+    state.step_evidence = {1: StepEvidenceRecord(required=False, attempts=0)}
+
+    assert _routing_agent()._claims_router(state) == "Retrieving evidence"
+
+
+def test_claims_router_falls_through_at_the_cap():
+    """A disputed step that spent the cap goes on to Evaluating."""
+    state = _disputed_round()
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, attempts=MAX_RETRIEVALS)
+    }
+
+    assert _routing_agent()._claims_router(state) == "Evaluating"
+
+
+def test_claims_router_falls_through_without_a_dispute():
+    """An undisputed round goes straight to Evaluating."""
+    state = _batch_state([1, 2])
+    state.claim_verification = {1: [_store_claim(1)], 2: [_store_claim(2)]}
+
+    assert _routing_agent()._claims_router(state) == "Evaluating"
+
+
+def test_claims_router_falls_through_when_the_plan_is_blocked():
+    """A blocked plan must reach the input HITL, never loop back."""
+    state = _disputed_round()
+    state.plan.status = "needs_input"
+    state.step_evidence = {1: StepEvidenceRecord(required=False, attempts=0)}
+
+    assert _routing_agent()._claims_router(state) == "Evaluating"
+
+
 def _verify(state: KleaAgentState, *claims: ClaimVerification) -> dict[str, Any]:
     """Run ``_update_state`` with the given claim records."""
     return _node()._update_state(

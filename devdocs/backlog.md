@@ -177,8 +177,8 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
   `EvidenceStepDecision` and to `RetrievingEvidence_system.md`, and reword the
   required / not-required branches so a compute-from-store step is clearly
   `required` (it currently fits neither branch).
-- Verifier -> retriever requirement dispute: the carrier is an optional
-  `requirement_dispute` string field on the claim-verification record
+- Verifier -> retriever requirement dispute: **done**.  The carrier is an
+  optional `requirement_dispute` string field on the claim-verification record
   (`ClaimVerification`), not a separate top-level transient state key, and not
   `claim_verification[...].reason`, which stays the per-claim explanation.
   `Verifying claims` fills the field on the claims it reclassifies, and the

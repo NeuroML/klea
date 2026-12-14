@@ -51,6 +51,15 @@ NO_CLAIM_TEXT = "(no claim was assessed for this step)"
 #: The reason carried by a :data:`NO_CLAIM_TEXT` fail-closed record.
 NO_CLAIM_REASON = "no claim was assessed for this step, so nothing could be verified"
 
+#: The ``requirement_dispute`` flag written onto the synthesised fail-closed
+#: record of an exempted step that supplied no claim: the exemption is the
+#: direction to dispute, because a step kept out of document retrieval still
+#: owed the run a claim to assess.
+NO_CLAIM_DISPUTE = (
+    "the step was exempted from documents yet supplied no claim to assess, "
+    "so the exemption is disputed"
+)
+
 
 def _selected_steps(state: KleaAgentState) -> list[Any]:
     """Return the plan steps this invocation verifies: one homogeneous round.
@@ -75,6 +84,9 @@ def _selected_steps(state: KleaAgentState) -> list[Any]:
 # Identity is positional -- a claim is identified by its position in
 # ``claim_verification[step_number]`` -- so the records carry no id (ADR-0065).
 class ClaimVerificationSchema(BaseModel):
+    # The per-record ``requirement_dispute`` routing flag is carried by
+    # ``ClaimVerification``, the record model this schema's ``claims`` list
+    # uses, so the model sets it alongside each claim.
     #: One atomic, self-contained claim per record, each already annotated
     #: with its provenance (``origin`` plus ``source`` / ``cited_step`` /
     #: ``user_attribution``) and its supporting ``quote``.
@@ -534,6 +546,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                     origin=record.origin,
                     verdict="unverified",
                     reason=error,
+                    requirement_dispute=record.requirement_dispute,
                 )
             per_step.setdefault(record.step_number, []).append(record)
 
@@ -541,6 +554,10 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         records.update(per_step)
         missing = sorted(number for number in selected_numbers if number not in records)
         for step_number in missing:
+            # A step the verifier exempted from documents that supplied no
+            # claim is disputed the other way: it owed the run a claim.  A
+            # recordless step with no exemption carries no flag.
+            exempt = not bool(getattr(step_records.get(step_number), "required", True))
             records[step_number] = [
                 ClaimVerification(
                     step_number=step_number,
@@ -548,6 +565,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                     origin="store",
                     verdict="unverified",
                     reason=NO_CLAIM_REASON,
+                    requirement_dispute=NO_CLAIM_DISPUTE if exempt else "",
                 )
             ]
         self.logger.debug(

@@ -1235,6 +1235,12 @@ class ClaimVerification(BaseModel):
     #: Why the source does not support the claim; required when the verdict is
     #: not ``verified``.
     reason: str = ""
+    #: A routing flag, not a per-claim explanation (that stays ``reason``):
+    #: non-empty when the ``Verifying claims`` node disputes the plan step's
+    #: recorded document requirement, carrying why the requirement should be
+    #: the opposite of what ``step_evidence`` recorded.  Read per step and
+    #: cleared on consume by ``Retrieving evidence``.
+    requirement_dispute: str = ""
     #: The provenance class of the claim.  ``store`` is a normal admissible
     #: source; ``user_supplied`` is admitted as attributed but not verified;
     #: ``prior_work`` is verified operationally by the Evaluator, never

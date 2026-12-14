@@ -51,6 +51,7 @@ every field below, under these exact names:
 | `origin` | str | `store`, `user_supplied` or `prior_work`; default `store` |
 | `verdict` | str | `verified`, `unverified`, or empty for not yet checked |
 | `reason` | str | why the claim is `unverified`; empty otherwise |
+| `requirement_dispute` | str | empty unless a claim should have been provided but was not (or vice versa); then why the step still needs documents |
 | `quote` | str | the passage from that step's output that supports the claim |
 | `source` | object or null | the store locator; present only for `origin` `store` |
 | `cited_step` | int | for `prior_work`, the earlier step the claim cites; else `0` |

@@ -305,6 +305,89 @@ def _merged_record(
     return current
 
 
+def _requirement_disputes(state: Any, step_numbers: set[int]) -> dict[int, str]:
+    """Return the first non-empty requirement-dispute reason per step.
+
+    The verifier writes the flag per claim record but the retriever reads it
+    per step, so several flagged records for one step fold into one reason.
+
+    :param state: The graph state.
+    :param step_numbers: The step numbers to read.
+    :returns: ``{step_number: reason}`` for the disputed steps only.
+    """
+    records_by_step = dict(_field(state, "claim_verification", {}) or {})
+    disputes: dict[int, str] = {}
+    for step_number in step_numbers:
+        for record in records_by_step.get(step_number) or []:
+            reason = str(_field(record, "requirement_dispute", "") or "")
+            if reason:
+                disputes[step_number] = reason
+                break
+    return disputes
+
+
+def _recorded_required(state: Any, step_number: int) -> bool:
+    """Return a step's recorded document requirement.
+
+    :param state: The graph state.
+    :param step_number: The plan step number.
+    :returns: The merged record's ``required`` flag; a step with no record is
+        read as required (fail-closed).
+    """
+    records = dict(_field(state, "step_evidence", {}) or {})
+    return bool(_field(records.get(step_number), "required", True))
+
+
+def _step_summary(state: Any, step_number: int) -> str:
+    """Return a step's summary, or a plain label when it has none.
+
+    :param state: The graph state.
+    :param step_number: The plan step number.
+    :returns: The step's summary text, falling back to ``Step N``.
+    """
+    steps = _field(_field(state, "plan"), "step_list", []) or []
+    for step in steps:
+        if int(_field(step, "step_number", 0) or 0) != step_number:
+            continue
+        return str(_field(step, "summary", "") or "") or f"Step {step_number}"
+    return f"Step {step_number}"
+
+
+def _cleared_disputes(state: Any, step_numbers: set[int]) -> dict[int, list[Any]]:
+    """Blank the consumed requirement-dispute flags on the stored records.
+
+    Only the records named by *step_numbers* that carry a non-empty flag are
+    rewritten, and only that field is blanked: no verdict, quote, reason or
+    origin is touched.
+
+    :param state: The graph state.
+    :param step_numbers: The steps whose flag was consumed this round.
+    :returns: The whole ``claim_verification`` map with the consumed records
+        rewritten, or ``{}`` when no flag was consumed.
+    """
+    records_by_step = dict(_field(state, "claim_verification", {}) or {})
+    if not records_by_step or not step_numbers:
+        return {}
+    cleared: dict[int, list[Any]] = {}
+    for step_number in step_numbers:
+        rewritten: list[Any] = []
+        changed = False
+        for record in records_by_step.get(step_number) or []:
+            if not str(_field(record, "requirement_dispute", "") or ""):
+                rewritten.append(record)
+                continue
+            if isinstance(record, dict):
+                rewritten.append({**record, "requirement_dispute": ""})
+            else:
+                rewritten.append(record.model_copy(update={"requirement_dispute": ""}))
+            changed = True
+        if changed:
+            cleared[step_number] = rewritten
+    if not cleared:
+        return {}
+    return {**records_by_step, **cleared}
+
+
 def _merge_update(update: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
     """Merge one step's state update into the round's accumulated update.
 
@@ -540,6 +623,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         update: dict[str, Any] = {}
         decided: set[int] = set()
         blocked: list[int] = []
+        disputes = _requirement_disputes(state, selected)
         for item in decisions:
             step_number = int(_field(item, "step_number", 0) or 0)
             if step_number <= 0:
@@ -560,7 +644,14 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             chosen_domain = _field(item, "domain", "") or ""
             # Flatten an enum member to the plain string the state records.
             domain = str(getattr(chosen_domain, "value", chosen_domain))
-            if not bool(_field(item, "evidence_required", False)):
+            # The verifier may dispute this step's recorded requirement; a flag
+            # always flips it, so one rule covers both directions.
+            dispute = disputes.get(step_number, "")
+            if dispute:
+                required = not _recorded_required(state, step_number)
+            else:
+                required = bool(_field(item, "evidence_required", False))
+            if not required:
                 # An exempt step runs no lookup and advances no attempt, but it
                 # still keeps a record: ``required=False`` is how a reader
                 # tells an exemption from an absent record, which reads as
@@ -576,6 +667,11 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 continue
 
             query = str(_field(item, "query", "") or "")
+            if not query:
+                # A forced requirement can arrive with no query, because the
+                # round decided this step needed no lookup; fall back to the
+                # step's own summary so the lookup still runs.
+                query = _step_summary(state, step_number)
             records = dict(_field(state, "step_evidence", {}) or {})
             used = int(_field(records.get(step_number), "attempts", 0) or 0)
 
@@ -620,6 +716,12 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             )
         if blocked:
             _merge_update(update, _blocked_plan_update(state, blocked))
+        consumed = decided & set(disputes)
+        cleared = _cleared_disputes(state, consumed)
+        if cleared:
+            # Only the consumed flags are blanked; no verdict, quote, reason or
+            # origin is touched, so the ask cannot refire on a stale flag.
+            update["claim_verification"] = cleared
         return update
 
     def _record_success(

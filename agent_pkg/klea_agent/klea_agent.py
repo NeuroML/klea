@@ -700,6 +700,49 @@ class KleaAgent(BaseLangGraph):
             return "reasoning"
         return "tool"
 
+    def _claims_router(self, state) -> str:
+        """Route after ``Verifying claims`` (ADR-0065).
+
+        The verifier may reclassify a plan step's document requirement in
+        either direction and flags a disputed step on a stored claim record's
+        ``requirement_dispute`` field.  While such a step still has a
+        re-retrieval left, control returns to ``Retrieving evidence`` so it can
+        consume the flag and reclassify; otherwise, and whenever the
+        deterministic cannot-ground ask has already blocked the plan
+        (``needs_input``), control falls through to ``Evaluating`` unchanged.
+
+        :param state: Current graph state.
+        :returns: The ``Retrieving evidence`` label for a disputed under-cap
+            round, or the ``Evaluating`` label otherwise.
+        """
+        if self._plan_needs_input(state):
+            return self._op_evaluator_node.label
+        # Imported here to match ``_cannot_ground_ask`` and avoid a cycle.
+        from klea_agent.nodes.retrieving_evidence import MAX_RETRIEVALS
+
+        plan = getattr(state, "plan", None)
+        if plan is None or not hasattr(plan, "next_batch"):
+            return self._op_evaluator_node.label
+        records_by_step = getattr(state, "claim_verification", None) or {}
+        step_records = getattr(state, "step_evidence", None) or {}
+        for step in plan.next_batch(MAX_BATCH_STEPS):
+            step_number = int(getattr(step, "step_number", 0) or 0)
+            disputed = any(
+                str(getattr(record, "requirement_dispute", "") or "")
+                for record in (records_by_step.get(step_number) or [])
+            )
+            if not disputed:
+                continue
+            attempts = int(getattr(step_records.get(step_number), "attempts", 0) or 0)
+            if attempts < MAX_RETRIEVALS:
+                self.logger.debug(
+                    "Routing: disputed requirement for step %d -> %s",
+                    step_number,
+                    self._retrieving_evidence_node.label,
+                )
+                return self._retrieving_evidence_node.label
+        return self._op_evaluator_node.label
+
     async def _triage_router(self, state) -> str:
         """Wrap the triage node's router and gate the evaluate outcome."""
         target = await self._triage_router_node.execute(state)
@@ -1359,8 +1402,13 @@ class KleaAgent(BaseLangGraph):
             },
         )
 
-        self.workflow.add_edge(
-            self._verifying_claims_node.label, self._op_evaluator_node.label
+        self.workflow.add_conditional_edges(
+            self._verifying_claims_node.label,
+            self._claims_router,
+            {
+                self._retrieving_evidence_node.label: self._retrieving_evidence_node.label,
+                self._op_evaluator_node.label: self._op_evaluator_node.label,
+            },
         )
         self.workflow.add_conditional_edges(
             self._op_evaluator_node.label,
