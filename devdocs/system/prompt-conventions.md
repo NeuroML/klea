@@ -223,3 +223,13 @@ Both lines are factual -- no prompt rule is needed -- and the model line is
 omitted when no model is configured (the agent line remains).  Enabled on the
 agent's `RouteDecision`/`AnswerFromResults`, the RAG `AnswerFromContext`, and
 the shared `AnswerGeneral` (the user-facing reply nodes).
+
+## Final answer guidance
+
+For `AnswerFromResults`, lead with the user-relevant outcome and explain what
+was accomplished using the goal, completed plan steps, observations and
+artefacts as evidence.  Describe partial completion and remaining work when
+relevant.  Do not narrate tool calls or execution chronology; summarize results
+in the answer's own words, quoting a short excerpt only when requested or needed
+to explain or substantiate the result.  Preserve the existing evidence boundary,
+outcome handling and concise style.
