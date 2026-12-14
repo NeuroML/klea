@@ -17,7 +17,7 @@ env:
   # Comma-separated OpenRouter model ids exercised by tests/test_llm_smoke.py.
   # Each is the smallest/cheapest tier of a distinct provider family, so a
   # retired or renamed model surfaces as one failing case (not a dead job).
-  KLEA_SMOKE_MODELS: "openrouter:openai/gpt-6-luna,openrouter:anthropic/claude-haiku-5.5,openrouter:meta-llama/llama-4-scout,openrouter:qwen/qwen4-35b-a3b,openrouter:moonshotai/kimi-k3.1-pro,openrouter:xiaomi/mimo-v2.6-flash,openrouter:z-ai/glm-5.3-flash,openrouter:google/gemini-3.1-flash-lite,openrouter:deepseek/deepseek-v4.1-flash-1214"
+  KLEA_SMOKE_MODELS: "openrouter:openai/gpt-6-luna,openrouter:anthropic/claude-haiku-5.5,openrouter:meta-llama/llama-3.1-8b-instruct,openrouter:qwen/qwen4-35b-a3b,openrouter:moonshotai/kimi-k3.1-pro,openrouter:xiaomi/mimo-v2.6-flash,openrouter:z-ai/glm-5.3-flash,openrouter:google/gemini-3.1-flash-lite,openrouter:deepseek/deepseek-v4.1-flash-1214"
 
 defaults:
   run:
@@ -46,6 +46,7 @@ jobs:
 
     - name: Run live model smoke test
       env:
+        OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
       run: |
         cd utils_pkg
