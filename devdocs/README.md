@@ -46,6 +46,15 @@ to `devdocs/system/diagrams/`.  The output format is selected with
 `--format`/`-f` (`png`, `svg`, `pdf`, `jpg`) and defaults to `png`.  Commit
 the updated images alongside the source change.
 
+## Model smoke test
+
+`.github/workflows/model-smoke.yml` runs `pytest -m llmsmoke tests/test_llm_smoke.py` on each push to `development`, in one `ubuntu-latest` Python 3.14 job.  It pings one cheap model per provider family listed in `KLEA_SMOKE_MODELS`; the test also carries `localonly`, so standard runs skip it.
+
+The workflow runs the test twice, once per process, because `KLEA_SMOKE_MODELS` is read at collection time and `OPENAI_API_KEY` is process-global:
+
+- The OpenRouter run: the 9-id list from the workflow-level `KLEA_SMOKE_MODELS`, with `OPENROUTER_API_KEY` and `OPENAI_API_KEY` both taken from the OpenRouter repository secret (`secrets.OPENROUTER_API_KEY`).
+- The direct-OpenAI run: `KLEA_SMOKE_MODELS="openai:gpt-6-luna"`, with `OPENAI_API_KEY` taken from the OpenAI repository secret (`secrets.OPENAI_API_KEY`).
+
 ## Index
 
 | File | Topic |

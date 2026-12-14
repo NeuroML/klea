@@ -1,0 +1,64 @@
+name: Model smoke test
+
+# Live-LLM gate: one deliberate run per push to development, kept out of the
+# reusable ci-run.yml so the normal matrix never needs a provider key.
+on:
+  push:
+    branches:
+      - development
+    paths-ignore:
+      - 'docs/**'
+      - 'AGENTS.md'
+      - 'CLAUDE.md'
+      - '.github/workflows/docs.yml'
+
+env:
+  UV_SYSTEM_PYTHON: 1
+  # Comma-separated OpenRouter model ids exercised by tests/test_llm_smoke.py.
+  # Each is the smallest/cheapest tier of a distinct provider family, so a
+  # retired or renamed model surfaces as one failing case (not a dead job).
+  KLEA_SMOKE_MODELS: "openrouter:openai/gpt-6-luna,openrouter:anthropic/claude-haiku-5.5,openrouter:meta-llama/llama-3.1-8b-instruct,openrouter:qwen/qwen4-35b-a3b,openrouter:moonshotai/kimi-k3.1-pro,openrouter:xiaomi/mimo-v2.6-flash,openrouter:z-ai/glm-5.3-flash,openrouter:google/gemini-3.1-flash-lite,openrouter:deepseek/deepseek-v4.1-flash-1214"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  llm-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+
+    - uses: actions/checkout@v7
+
+    - name: Set up Python 3.14
+      uses: actions/setup-python@v7
+      with:
+        python-version: "3.14"
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@v7
+
+    - name: Install utils package
+      run: |
+        uv pip install "./utils_pkg[dev]"
+
+    - name: Run live model smoke test
+      env:
+        OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      run: |
+        cd utils_pkg
+        pytest -m llmsmoke -v tests/test_llm_smoke.py
+
+    - name: Run live model smoke test (direct OpenAI)
+      env:
+        # Direct OpenAI run: its own process, model list and key, because
+        # KLEA_SMOKE_MODELS is read at collection time and OPENAI_API_KEY is
+        # process-global (the OpenRouter run above authenticates through it too).
+        KLEA_SMOKE_MODELS: "openai:gpt-6-luna"
+        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      run: |
+        cd utils_pkg
+        pytest -m llmsmoke -v tests/test_llm_smoke.py
