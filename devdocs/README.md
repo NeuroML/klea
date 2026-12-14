@@ -46,6 +46,10 @@ to `devdocs/system/diagrams/`.  The output format is selected with
 `--format`/`-f` (`png`, `svg`, `pdf`, `jpg`) and defaults to `png`.  Commit
 the updated images alongside the source change.
 
+## Model smoke test
+
+`.github/workflows/model-smoke.yml` runs `pytest -m llmsmoke tests/test_llm_smoke.py` on each push to `development`, in one `ubuntu-latest` Python 3.14 job.  It pings one cheap model per provider family listed in `KLEA_SMOKE_MODELS`, taking both `OPENROUTER_API_KEY` and `OPENAI_API_KEY` from the OpenRouter repository secret; the test also carries `localonly`, so standard runs skip it.
+
 ## Index
 
 | File | Topic |
