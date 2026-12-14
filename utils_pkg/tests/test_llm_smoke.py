@@ -143,7 +143,8 @@ async def test_llm_ping(model: str | None) -> None:
     # (see tests/test_llm_invoke_retries.py).
     runtime = Runtime(context=KleaRunContext(model_overrides={}))
     with mock.patch("klea_utils.nodes.base.get_runtime", return_value=runtime):
-        response = await node._invoke_llm(LLMNodeContext(prompt=prompt))
+        config = node._build_invoke_config(LLMNodeContext(prompt=prompt))
+        response = await node._invoke_llm(LLMNodeContext(prompt=prompt, config=config))
 
     text = response.content
     assert isinstance(text, str), f"expected a text reply, got {type(text)!r}"
