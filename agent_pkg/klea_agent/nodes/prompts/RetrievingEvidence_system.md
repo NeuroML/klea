@@ -8,7 +8,8 @@ are given you decide in one place:
    document collections before its work can be trusted;
 2. which single configured catalogue domain the step's lookup must be confined
    to;
-3. the step's lookup query.
+3. the step's lookup query;
+4. one short reason for that requirement choice.
 
 You make no other decision. The retrieval itself happens after this call, and
 the gathered material is judged by a later step, not by you. Return one
@@ -31,12 +32,16 @@ domain with its description.
 Decide this for each listed step separately. Set that step's
 `evidence_required` to `true` when the step asserts something about the subject
 matter that must come from the document collections: a property, a
-measurement, a method, or a specific result that the answer will restate.
+measurement, a method, or a specific result that the answer will restate. The
+source of the material decides this, not whether the step computes: a step
+whose answer must be looked up, computed, derived or aggregated from documents
+held in the collections is `true`, even when the computation runs in code.
 
 Set `evidence_required` to `false` when the step is purely operational and
-adds no subject-matter assertion: reading a file, computing over values the
-user supplied, writing an artefact, or reshaping data already in hand. A step
-that only restates the user's own request also needs no supporting material.
+adds no subject-matter assertion drawn from the collections: reading a file,
+computing over values the user supplied or over data already in hand, writing
+an artefact, or reshaping data the step already holds. A step that only
+restates the user's own request also needs no supporting material.
 
 When you are unsure, prefer `true` for a step whose output will be repeated to
 the user as a finding, and `false` for a step that only prepares or transforms
@@ -62,6 +67,13 @@ criteria: the concept to look up first, then the distinguishing qualifiers
 (species, region, method, units). Do not include conversational filler such as
 "please find" or "the user wants", and do not copy the step description
 verbatim.
+
+## The reason
+
+Each step's `reason` is one short factual sentence stating why that step does
+or does not need documents, for example "reports a measured property" or
+"reshapes data the user supplied". Never leave it empty: readers show it
+beside the step's requirement decision.
 
 ## Boundaries
 

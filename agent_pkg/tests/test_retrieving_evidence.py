@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -163,6 +164,7 @@ def _step(
     evidence_required: bool = False,
     domain: str = "papers",
     query: str = "",
+    reason: str = "",
 ) -> dict[str, Any]:
     """Return one per-step decision dict (the round schema coerces it)."""
     return {
@@ -170,6 +172,7 @@ def _step(
         "evidence_required": evidence_required,
         "domain": domain,
         "query": query,
+        "reason": reason,
     }
 
 
@@ -499,6 +502,141 @@ def test_domain_schema_rejects_unknown_domain() -> None:
     )
     accepted_domain = getattr(accepted.decisions[0], "domain", None)
     assert getattr(accepted_domain, "value", accepted_domain) == "papers"
+
+
+# ---------------------------------------------------------------------------
+# The evidence-requirement reason (Phase 5 follow-up)
+# ---------------------------------------------------------------------------
+
+
+def test_decision_schema_defaults_reason_and_accepts_a_value() -> None:
+    """The decision schema defaults ``reason`` to empty and accepts a value."""
+    node = _agent_node()
+    schema: Any = node._get_output_schema(_state(), None)
+
+    omitted = schema(
+        decisions=[
+            {
+                "step_number": 1,
+                "evidence_required": True,
+                "domain": "papers",
+                "query": "q",
+            }
+        ]
+    )
+    assert getattr(omitted.decisions[0], "reason", None) == ""
+
+    populated = schema(
+        decisions=[
+            _step(1, evidence_required=True, reason="reports a property"),
+        ]
+    )
+    assert getattr(populated.decisions[0], "reason", None) == "reports a property"
+
+
+def test_a_required_step_records_its_reason() -> None:
+    """A required step's reason lands on its merged evidence record."""
+    lookup = _RecordingLookup()
+    node = _agent_node(lookup=lookup)
+
+    update = node.retrieve(
+        _state(),
+        _decision(
+            node,
+            _step(
+                1,
+                evidence_required=True,
+                domain="papers",
+                query="neuron morphology",
+                reason="states a measured property",
+            ),
+        ),
+    )
+
+    assert update["step_evidence"][1].reason == "states a measured property"
+
+
+def test_an_exempt_step_records_its_reason() -> None:
+    """An exempt step keeps its reason and still runs no lookup."""
+    lookup = _RecordingLookup()
+    node = _agent_node(lookup=lookup)
+
+    update = node.retrieve(
+        _state(),
+        _decision(
+            node,
+            _step(
+                1,
+                evidence_required=False,
+                domain="papers",
+                reason="reshapes data the user supplied",
+            ),
+        ),
+    )
+
+    assert lookup.calls == []
+    record = update["step_evidence"][1]
+    assert record.required is False
+    assert record.reason == "reshapes data the user supplied"
+    assert record.evidence == []
+
+
+def test_a_blank_reason_keeps_the_recorded_reason() -> None:
+    """A later write with no reason does not erase the earlier one."""
+    lookup = _RecordingLookup()
+    node = _agent_node(lookup=lookup)
+    state = _state()
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, domain="papers", reason="earlier reason")
+    }
+
+    update = node.retrieve(
+        state,
+        _decision(
+            node,
+            _step(1, evidence_required=True, domain="papers", query="q", reason=""),
+        ),
+    )
+
+    assert update["step_evidence"][1].reason == "earlier reason"
+
+
+def test_a_disputed_step_records_the_dispute_reason() -> None:
+    """The dispute's own reason explains the flipped requirement."""
+    lookup = _RecordingLookup(hits=[{"file_name": "a.md", "headings": ["Intro"]}])
+    node = _agent_node(lookup=lookup)
+    state = _disputed_state(required=False)
+
+    update = node.retrieve(
+        state,
+        _decision(
+            node,
+            _step(
+                1,
+                evidence_required=False,
+                domain="papers",
+                reason="the model thought it exempt",
+            ),
+        ),
+    )
+
+    assert update["step_evidence"][1].required is True
+    assert update["step_evidence"][1].reason == "still needs a document"
+
+
+def test_the_system_prompt_counts_computed_evidence_as_required() -> None:
+    """The prompt treats a step computed from the collections as required."""
+    prompt_path = (
+        Path(__file__).resolve().parents[1]
+        / "klea_agent"
+        / "nodes"
+        / "prompts"
+        / "RetrievingEvidence_system.md"
+    )
+    text = prompt_path.read_text(encoding="utf-8")
+
+    assert "## The reason" in text
+    assert "computed, derived or aggregated from documents" in text
 
 
 # ---------------------------------------------------------------------------

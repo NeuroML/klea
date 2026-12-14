@@ -156,7 +156,7 @@ Last updated: 2026-12-08.
 
 ## Scientific mode / correctness / evaluation
 
-Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-4 are done, Phases 5-9 open: 5 assurance aggregate, 6 verifier batching, 7 frontend, 8 eval harness, 9 chat verifier).
+Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-6 are done, Phases 7-9 open: 7 frontend, 8 eval harness, 9 chat verifier).
 
 - Merged per-step evidence record (ADR-0065 follow-up): **done**.  The separate
   per-step evidence keys are replaced by one `step_evidence` entry per
@@ -173,10 +173,10 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
   `StepEvidenceRecord` is registered in the msgpack allow-list beside
   `StepEvidence`, and `ResetState._task_reset` clears the merged `step_evidence`
   map at a task boundary, so it no longer leaks across one.
-- Retrieval requirement `reason` plus prompt wording: add `reason` to
-  `EvidenceStepDecision` and to `RetrievingEvidence_system.md`, and reword the
-  required / not-required branches so a compute-from-store step is clearly
-  `required` (it currently fits neither branch).
+- Retrieval requirement `reason` plus prompt wording: **done**.  `reason` is
+  now a field on `EvidenceStepDecision` and on `RetrievingEvidence_system.md`,
+  and the required / not-required branches are reworded so a compute-from-store
+  step is clearly `required`.
 - Verifier -> retriever requirement dispute: **done**.  The carrier is an
   optional `requirement_dispute` string field on the claim-verification record
   (`ClaimVerification`), not a separate top-level transient state key, and not

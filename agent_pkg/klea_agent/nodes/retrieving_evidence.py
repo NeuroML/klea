@@ -126,6 +126,8 @@ def _build_decision_model(domains: tuple[str, ...]) -> type[BaseModel]:
         step_number=(int, Field(default=0)),
         # True when the step needs supporting evidence.
         evidence_required=(bool, Field(default=False)),
+        # One short sentence on why the step does or does not need documents.
+        reason=(str, Field(default="")),
         # The configured catalogue domain this step's lookup is confined to.
         domain=(domain_type, Field(default=default_domain)),
         # The lookup query for this step.
@@ -271,14 +273,16 @@ def _merged_record(
     domain: str = "",
     attempts: int | None = None,
     record: StepEvidence | None = None,
+    reason: str = "",
 ) -> dict[int, StepEvidenceRecord]:
     """Return the per-step map with one step's merged record updated.
 
     The single ``step_evidence`` key carries one :class:`StepEvidenceRecord`
     per plan step.  This helper folds one write into that record: it keeps the
-    step's earlier ``reason``, appends *record* to the nested per-attempt list
-    when one is given, and advances ``attempts`` only when a count is supplied
-    (a successful lookup keeps the previous count).
+    step's earlier ``reason`` unless this write supplies one, appends *record*
+    to the nested per-attempt list when one is given, and advances
+    ``attempts`` only when a count is supplied (a successful lookup keeps the
+    previous count).
 
     :param state: The graph state.
     :param step_number: The routed step number.
@@ -286,6 +290,8 @@ def _merged_record(
     :param domain: The catalogue domain, when this write names one.
     :param attempts: The advanced attempt count, or ``None`` to keep it.
     :param record: The per-attempt record to append, when this write made one.
+    :param reason: The step's requirement reason, when this write names one; a
+        blank value keeps the earlier one.
     :returns: A new ``{step_number: StepEvidenceRecord}`` mapping.
     """
     current = dict(_field(state, "step_evidence", {}) or {})
@@ -295,9 +301,10 @@ def _merged_record(
         per_attempt.append(record)
     if attempts is None:
         attempts = int(_field(previous, "attempts", 0) or 0) if previous else 0
+    previous_reason = str(_field(previous, "reason", "") or "") if previous else ""
     current[step_number] = StepEvidenceRecord(
         required=required,
-        reason=str(_field(previous, "reason", "") or "") if previous else "",
+        reason=reason or previous_reason,
         domain=domain or str(_field(previous, "domain", "") or ""),
         attempts=int(attempts),
         evidence=per_attempt,
@@ -644,6 +651,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             chosen_domain = _field(item, "domain", "") or ""
             # Flatten an enum member to the plain string the state records.
             domain = str(getattr(chosen_domain, "value", chosen_domain))
+            decision_reason = str(_field(item, "reason", "") or "").strip()
             # The verifier may dispute this step's recorded requirement; a flag
             # always flips it, so one rule covers both directions.
             dispute = disputes.get(step_number, "")
@@ -651,6 +659,9 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 required = not _recorded_required(state, step_number)
             else:
                 required = bool(_field(item, "evidence_required", False))
+            # A dispute's own reason explains the flipped requirement, so it
+            # wins over the model's decision reason.
+            reason = dispute or decision_reason
             if not required:
                 # An exempt step runs no lookup and advances no attempt, but it
                 # still keeps a record: ``required=False`` is how a reader
@@ -660,7 +671,11 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                     update,
                     {
                         "step_evidence": _merged_record(
-                            state, step_number, required=False, domain=domain
+                            state,
+                            step_number,
+                            required=False,
+                            domain=domain,
+                            reason=reason,
                         )
                     },
                 )
@@ -677,7 +692,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
 
             if used >= MAX_RETRIEVALS:
                 step_update = self._record_failure(
-                    state, step_number, used, query, domain
+                    state, step_number, used, query, domain, reason=reason
                 )
             else:
                 hits: list[dict[str, Any]] = []
@@ -692,11 +707,11 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                     hits = []
                 if hits:
                     step_update = self._record_success(
-                        state, step_number, query, domain, hits
+                        state, step_number, query, domain, hits, reason=reason
                     )
                 else:
                     step_update = self._record_failure(
-                        state, step_number, used + 1, query, domain
+                        state, step_number, used + 1, query, domain, reason=reason
                     )
             # The per-step ask is replaced by the round's single combined one.
             if step_update.pop("plan", None) is not None:
@@ -731,6 +746,8 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         query: str,
         domain: str,
         hits: list[dict[str, Any]],
+        *,
+        reason: str = "",
     ) -> dict[str, Any]:
         """Record a successful lookup (the first hit's locator).
 
@@ -739,6 +756,8 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         :param query: The lookup query.
         :param domain: The chosen catalogue domain.
         :param hits: The lookup hits, best first.
+        :param reason: The step's evidence-requirement reason, when one was
+            decided.
         :returns: The state update.
         """
         top = hits[0] if hits else {}
@@ -756,6 +775,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 required=True,
                 domain=domain,
                 record=record,
+                reason=reason,
             ),
         }
 
@@ -766,6 +786,8 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         attempts_used: int,
         query: str,
         domain: str,
+        *,
+        reason: str = "",
     ) -> dict[str, Any]:
         """Record an evidence failure with the re-retrieval count advanced.
 
@@ -778,6 +800,8 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         :param attempts_used: The advanced attempt count for the step.
         :param query: The lookup query.
         :param domain: The chosen catalogue domain.
+        :param reason: The step's evidence-requirement reason, when one was
+            decided.
         :returns: The state update (evidence, domain, attempts, and the plan
             ask at the cap).
         """
@@ -790,6 +814,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 domain=domain,
                 attempts=attempts_used,
                 record=record,
+                reason=reason,
             ),
         }
         if attempts_used >= MAX_RETRIEVALS:
