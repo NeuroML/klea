@@ -209,11 +209,17 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
   evidence-gap `unverified`.
 
 - Assurance aggregate (ADR-0065, Phase 5 of
-  `system/scientific-mode-plan.md`): scheduled to Phase 5, not yet
-  implemented.  Nothing writes `Mode.assurance = "verified"`, so a scientific
-  run that verifies every claim of every evidence-requiring step still reports
-  `unverified`.  The two-valued aggregate over `claim_verification` and the
-  Evaluator's operational verdicts is the open work Phase 5 sequences.
+  `system/scientific-mode-plan.md`): **done** (2026-12-09).  The pure
+  `assurance_from_run` in `agent_pkg/klea_agent/nodes/verifying_claims.py`
+  derives the two-valued label from the run's own records, and
+  `AnswerUser.execute` (`agent_pkg/klea_agent/nodes/answer_user.py`), the
+  last node on every answer path, writes `Mode.assurance = "verified"` when
+  the derived label differs from the checkpointed one, preserving
+  `requested`, `resolved`, `note` and `general_locked`; the held, refused and
+  cancelled terminals still end `unverified`.  A run now reports `verified`
+  only when it is scientific with a non-empty record set, every evidence step
+  carries a record, no evidence step is a failed-only lookup, and at least one
+  `store` claim exists with every `store` claim `verified`.
 
 - Verifier and retrieval batching (ADR-0065, Phase 6 of
   `system/scientific-mode-plan.md`): **done** in `f45e2826`.  `Verifying claims`
