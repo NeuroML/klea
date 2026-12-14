@@ -158,79 +158,6 @@ Last updated: 2026-12-08.
 
 Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-6 are done, Phases 7-9 open: 7 frontend, 8 eval harness, 9 chat verifier).
 
-- Merged per-step evidence record (ADR-0065 follow-up): **done**.  The separate
-  per-step evidence keys are replaced by one `step_evidence` entry per
-  `step_number` carrying `required`, `reason`, `domain`, `attempts` and a
-  nested per-attempt `evidence` list (query, domain, file_name, headings,
-  failed).  Assembled in `Retrieving evidence` without changing its LLM output
-  schema.
-- Requirement-aware evidence readers (refines the Phase 5 assurance bullet
-  below): **done**.  Assurance aggregation, the combined cannot-ground ask and
-  every presence-based check read the merged record's `required` instead of a
-  step's presence in the evidence map, and a step with no record is treated as
-  `required` (fail-closed).
-- Evidence-state lifecycle -- msgpack registration and task reset: **done**.
-  `StepEvidenceRecord` is registered in the msgpack allow-list beside
-  `StepEvidence`, and `ResetState._task_reset` clears the merged `step_evidence`
-  map at a task boundary, so it no longer leaks across one.
-- Retrieval requirement `reason` plus prompt wording: **done**.  `reason` is
-  now a field on `EvidenceStepDecision` and on `RetrievingEvidence_system.md`,
-  and the required / not-required branches are reworded so a compute-from-store
-  step is clearly `required`.
-- Verifier -> retriever requirement dispute: **done**.  The carrier is an
-  optional `requirement_dispute` string field on the claim-verification record
-  (`ClaimVerification`), not a separate top-level transient state key, and not
-  `claim_verification[...].reason`, which stays the per-claim explanation.
-  `Verifying claims` fills the field on the claims it reclassifies, and the
-  verifier prompt's record-field section tells the model when to set it: when
-  a step should have supplied a claim but did not, the synthesised no-claim
-  record carries the flag (the only record the step has), while a step
-  reclassified the other way carries it on the real records it already holds.
-  The flag is written per record but read per step: `Retrieving evidence`
-  treats a step as disputed when any record in
-  `claim_verification[step_number]` carries a non-empty value, taking the
-  first non-empty value as the reason, so several claims may flag the same
-  step independently.  A step with no records cannot be flagged and keeps the
-  fail-closed default of being read as `required`.  `Retrieving evidence`
-  clears the flag on consume, when the re-retrieval round reads it, by
-  rewriting only the affected steps' record lists with the field blanked and
-  touching no verdict, quote, reason or origin, so the guarded `Verifying
-  claims` -> `Retrieving evidence` edge fires only while the flag is
-  non-empty for a batch step whose merged record `attempts` is below
-  `MAX_RETRIEVALS` and cannot refire on a stale flag; otherwise control falls
-  through to `Evaluating`.  It allows one reclassification per step in both
-  directions (`required` -> `not_required` and `not_required` -> `required`),
-  bounded by `MAX_RETRIEVALS` and the round's single combined cannot-ground
-  ask.  No new `ResetState._task_reset` line is needed: `claim_verification`
-  is already cleared there, so the flag goes with it.
-- Phase 7 rendering by requirement classification (extends the Phase 7
-  sentence below): bucket the assurance and summary rendering by `required`,
-  `not_required` and no-record, so an exempted step renders distinctly from an
-  evidence-gap `unverified`.
-
-- Assurance aggregate (ADR-0065, Phase 5 of
-  `system/scientific-mode-plan.md`): **done** (2026-12-09).  The pure
-  `assurance_from_run` in `agent_pkg/klea_agent/nodes/verifying_claims.py`
-  derives the two-valued label from the run's own records, and
-  `AnswerUser.execute` (`agent_pkg/klea_agent/nodes/answer_user.py`), the
-  last node on every answer path, writes `Mode.assurance = "verified"` when
-  the derived label differs from the checkpointed one, preserving
-  `requested`, `resolved`, `note` and `general_locked`; the held, refused and
-  cancelled terminals still end `unverified`.  A run now reports `verified`
-  only when it is scientific with a non-empty record set, every evidence step
-  carries a record, no evidence step is a failed-only lookup, and at least one
-  `store` claim exists with every `store` claim `verified`.
-
-- Verifier and retrieval batching (ADR-0065, Phase 6 of
-  `system/scientific-mode-plan.md`): **done** in `f45e2826`.  `Verifying claims`
-  now makes one call over `plan.next_batch(MAX_BATCH_STEPS)` and writes a
-  per-step claim map, synthesising an explicit `NO_CLAIM` record for an omitted
-  selected step and rejecting a stray record, and `Retrieving evidence` makes
-  one per-round decision call (one `EvidenceStepDecision` per step) followed by
-  the per-step lookup, cap and combined cannot-ground ask.  Both prompt pairs
-  now put the static layout in the system prompt with the dynamic placeholders
-  last.
-
 - Sequential per-step lookups (ADR-0065, Phase 6 of
   `system/scientific-mode-plan.md`): accepted deferred limitation.  The
   `Retrieving evidence` round decision is one model call, but the lookups it
@@ -243,15 +170,10 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
   The `search_stores` MCP tool is currently an async wrapper around the same
   synchronous implementation, so it would benefit from the same work.
 
-- Cannot-ground ask semantics after batching (ADR-0065, Phase 6 of
-  `system/scientific-mode-plan.md`): **resolved**.  The combined per-round ask
-  is kept: one `needs_input` plan update blocks every capped step of the round.
-  Reading only the model-returned records was a deliberate earlier design
-  decision, since changed, so a synthesised `NO_CLAIM` record now raises the ask
-  when its step's cap is spent and the step is still `pending`, and an unclaimed
-  cap-spent step is blocked rather than passing silently.
-  Phase 7 must still render a step with no record distinctly from an
-  evidence-gap `unverified`.
+- Phase 7 frontend rendering by requirement classification: open, tracked as
+  Phase 7 of `system/scientific-mode-plan.md`.  Bucket the assurance and
+  summary rendering by `required`, `not_required` and no-record, so an exempted
+  step renders distinctly from an evidence-gap `unverified`.
 
 ## Evaluation harness (`eval_pkg`)
 
