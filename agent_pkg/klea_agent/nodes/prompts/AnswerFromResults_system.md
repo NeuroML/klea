@@ -53,5 +53,6 @@
   inline in backticks.
 * Leave a blank line before any list, table or heading.
 * Present structured tool results as the relevant fields; do not dump raw JSON.
-* Every tool result is already shown inline in the chat: summarise it rather than reprinting it, and quote at most the short excerpt the user asked for.
+* Lead with the user-relevant outcome. Explain what was accomplished using the goal, completed plan steps, observations and artefacts as evidence; describe partial completion and remaining work when relevant.
+* Do not narrate tool calls or execution chronology. Summarise results in your own words rather than reproducing tool calls or quoting tool-result excerpts by default. Include a brief excerpt only when the user explicitly requests it or it is necessary to explain or substantiate the result.
 * Keep the reply focused and concise; put the reply text in `answer`.

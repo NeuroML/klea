@@ -582,7 +582,7 @@ without a frontend change.
 
 ### 5.15 `Composing answer`
 
-**Purpose.** Synthesize the final user-facing answer from the plan, evaluation, and completed step results.
+**Purpose.** Synthesize the final user-facing answer from the plan, evaluation, and completed step results. Lead with the user-relevant outcome, explain what was accomplished using the goal, completed steps, observations, and artefacts as evidence, and describe partial completion or remaining work when relevant. Do not narrate tool calls or execution chronology or reproduce tool calls. Summarize results in the answer's own words; do not quote tool-result excerpts by default. Include a brief excerpt only when the user explicitly requests it or it is necessary to explain or substantiate the result.
 
 #### Inputs
 
