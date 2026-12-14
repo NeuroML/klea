@@ -102,7 +102,7 @@ bge-m3`` and they self-skip when the backend is unreachable; use
 ``-m "not localonly"`` for a quick offline run.  ``utils_pkg/tests/test_stores_retrieval.py``
 reads ``STORES_TEST_CONFIG`` (default ``stores-tests.json``).
 
-Tests marked ``llmsmoke`` (``utils_pkg/tests/test_llm_smoke.py``) are opt-in live pings: each model id in the comma-separated ``KLEA_SMOKE_MODELS`` environment variable gets one tiny request, and the test skips when that list or the provider key is absent.  The separate ``.github/workflows/model-smoke.yml`` workflow runs them on push to ``development`` only (one ``ubuntu-latest`` Python 3.14 job), with both ``OPENAI_API_KEY`` and ``OPENROUTER_API_KEY`` supplied from the OpenRouter repository secret.
+Tests marked ``llmsmoke`` (``utils_pkg/tests/test_llm_smoke.py``) are opt-in live pings: each model id in the comma-separated ``KLEA_SMOKE_MODELS`` environment variable gets one tiny request, and the test skips when that list or the provider key is absent.  The separate ``.github/workflows/model-smoke.yml`` workflow runs them on push to ``development`` only (one ``ubuntu-latest`` Python 3.14 job), in two steps of that one job.  The OpenRouter step pings the nine-model ``KLEA_SMOKE_MODELS`` list set at workflow level, with both ``OPENAI_API_KEY`` and ``OPENROUTER_API_KEY`` supplied from ``secrets.OPENROUTER_API_KEY``; the direct-OpenAI step sets ``KLEA_SMOKE_MODELS="openai:gpt-6-luna"``, with ``OPENAI_API_KEY`` supplied from ``secrets.OPENAI_API_KEY``.  The two steps must be separate pytest processes because ``KLEA_SMOKE_MODELS`` is read at collection time and ``OPENAI_API_KEY`` is process-global.
 
 Pre-commit
 ~~~~~~~~~~

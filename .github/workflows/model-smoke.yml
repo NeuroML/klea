@@ -51,3 +51,14 @@ jobs:
       run: |
         cd utils_pkg
         pytest -m llmsmoke -v tests/test_llm_smoke.py
+
+    - name: Run live model smoke test (direct OpenAI)
+      env:
+        # Direct OpenAI run: its own process, model list and key, because
+        # KLEA_SMOKE_MODELS is read at collection time and OPENAI_API_KEY is
+        # process-global (the OpenRouter run above authenticates through it too).
+        KLEA_SMOKE_MODELS: "openai:gpt-6-luna"
+        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      run: |
+        cd utils_pkg
+        pytest -m llmsmoke -v tests/test_llm_smoke.py
