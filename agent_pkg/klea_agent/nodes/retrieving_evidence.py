@@ -595,8 +595,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         :returns: The node's own decision schema with no decisions.
         """
         self.logger.error(
-            "RetrievingEvidence._get_default_error_result: evidence decision "
-            "failed; returning the no-evidence decision"
+            "evidence decision failed; returning the no-evidence decision"
         )
         schema: Any = self._get_output_schema(None, ctx)
         return schema(decisions=[])
@@ -682,8 +681,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
 
         required_count = sum(1 for row in rows if row["evidence_required"])
         self.logger.debug(
-            f"RetrievingEvidence._inspect_payload: {len(rows) = } "
-            f"{required_count = } {len(blocked) = } {len(missing) = }"
+            f"{len(rows) = } {required_count = } {len(blocked) = } {len(missing) = }"
         )
         return NodeStreamData(
             heading="Evidence Retrieval",
@@ -717,16 +715,13 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         """
         payload = getattr(ctx, "inspect_payload", None)
         if payload is None:
-            self.logger.debug("RetrievingEvidence._get_inspect: no payload captured")
+            self.logger.debug("no payload captured")
             return None
         details = payload.details or {}
         captured = details.get("decisions") or []
         blocked = details.get("blocked_steps") or []
         missing = details.get("missing_decisions") or []
-        self.logger.debug(
-            f"RetrievingEvidence._get_inspect: {len(captured) = } "
-            f"{len(blocked) = } {len(missing) = }"
-        )
+        self.logger.debug(f"{len(captured) = } {len(blocked) = } {len(missing) = }")
         return payload
 
     def retrieve(self, state: Any, decision: Any) -> dict[str, Any]:
@@ -758,24 +753,19 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         update: dict[str, Any] = {}
         decided: set[int] = set()
         logger.debug(
-            f"RetrievingEvidence.retrieve: entry {len(decisions) = } "
-            f"{len(selected) = } {type(state).__name__ = }"
+            f"entry {len(decisions) = } {len(selected) = } {type(state).__name__ = }"
         )
         blocked: list[int] = []
         disputes = _requirement_disputes(state, selected)
         for item in decisions:
-            logger.debug(f"RetrievingEvidence.retrieve: decision {item = }")
+            logger.debug(f"decision {item = }")
             step_number = int(_field(item, "step_number", 0) or 0)
             if step_number <= 0:
-                logger.warning(
-                    "RetrievingEvidence.retrieve: ignoring a decision without a "
-                    "positive step_number"
-                )
+                logger.warning("ignoring a decision without a positive step_number")
                 continue
             if selected and step_number not in selected:
                 logger.warning(
-                    "RetrievingEvidence.retrieve: ignoring the decision for step "
-                    "%s, which is outside the round %s",
+                    "ignoring the decision for step %s, which is outside the round %s",
                     step_number,
                     sorted(selected),
                 )
@@ -859,14 +849,14 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 update.setdefault("step_evidence", {})[step_number] = _owned
 
         logger.debug(
-            f"RetrievingEvidence.retrieve: round result {len(selected) = } "
+            f"round result {len(selected) = } "
             f"{len(decided) = } "
             f"{getattr(state, 'evidence_attempts', None) = }"
         )
         missing = sorted(selected - decided)
         if missing:
             logger.warning(
-                f"RetrievingEvidence.retrieve: no decision was returned for {missing = }",
+                f"no decision was returned for {missing = }",
             )
         if blocked:
             _merge_update(update, _blocked_plan_update(state, blocked))
@@ -993,8 +983,5 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             try:
                 ctx.inspect_payload = payload
             except (AttributeError, ValueError):
-                self.logger.debug(
-                    "RetrievingEvidence._update_state: per-run context refused "
-                    "the inspection payload"
-                )
+                self.logger.debug("per-run context refused the inspection payload")
         return update

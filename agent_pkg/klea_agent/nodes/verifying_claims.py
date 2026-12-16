@@ -395,10 +395,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         earlier record is never overwritten.  ``_update_state`` stays the only
         place that writes ``claim_verification``.
         """
-        self.logger.error(
-            "VerifyingClaims._get_default_error_result: claim verification "
-            "failed; returning an empty claim set"
-        )
+        self.logger.error("claim verification failed; returning an empty claim set")
         return ClaimVerificationSchema()
 
     def _inspect_payload(
@@ -451,7 +448,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         plan_blocked = "plan" in update
         assurance = assurance_from_run(state.model_copy(update=update))
         self.logger.debug(
-            f"VerifyingClaims._inspect_payload: {len(round_records) = } "
+            f"{len(round_records) = } "
             f"{len(verified_steps) = } {len(unverified_steps) = } "
             f"{plan_blocked = } {assurance = }"
         )
@@ -487,16 +484,13 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         """
         payload = getattr(ctx, "inspect_payload", None)
         if payload is None:
-            self.logger.debug("VerifyingClaims._get_inspect: no payload captured")
+            self.logger.debug("no payload captured")
             return None
         details = payload.details or {}
         claims = details.get("claims") or []
         unverified = details.get("unverified_steps") or []
         plan_blocked = bool(details.get("plan_blocked", False))
-        self.logger.debug(
-            f"VerifyingClaims._get_inspect: {len(claims) = } "
-            f"{len(unverified) = } {plan_blocked = }"
-        )
+        self.logger.debug(f"{len(claims) = } {len(unverified) = } {plan_blocked = }")
         return payload
 
     def _cannot_ground_ask(
@@ -563,8 +557,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         if not blocked:
             return {}
         self.logger.warning(
-            "VerifyingClaims._cannot_ground_ask: blocking step(s) %s after the "
-            "re-retrieval cap",
+            "blocking step(s) %s after the re-retrieval cap",
             blocked,
         )
         plan = state.plan.model_copy(
@@ -602,9 +595,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         too: an unclaimed cap-spent step is blocked rather than passing
         silently.
         """
-        self.logger.debug(
-            f"VerifyingClaims._update_state: entry {len(result.claims) = }"
-        )
+        self.logger.debug(f"entry {len(result.claims) = }")
 
         selected_numbers = {
             int(getattr(step, "step_number", 0) or 0) for step in _selected_steps(state)
@@ -615,7 +606,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         for record in result.claims:
             if selected_numbers and record.step_number not in selected_numbers:
                 self.logger.warning(
-                    f"VerifyingClaims._update_state: ignoring {record.origin = } "
+                    f"ignoring {record.origin = } "
                     f"claim for unselected {record.step_number = }"
                 )
                 continue
@@ -624,7 +615,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
             error = claim_record_error(record, expected_domain=step_domain or None)
             if error:
                 self.logger.warning(
-                    f"VerifyingClaims._update_state: rejected {record.origin = } "
+                    f"rejected {record.origin = } "
                     f"claim for {record.step_number = }: {error = }"
                 )
                 record = ClaimVerification(
@@ -656,23 +647,19 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                 )
             ]
         self.logger.debug(
-            f"VerifyingClaims._update_state: stored {sorted(per_step) = } "
-            f"{missing = } {len(records) = }"
+            f"stored {sorted(per_step) = } {missing = } {len(records) = }"
         )
         round_records = {
             number: records[number] for number in selected_numbers if number in records
         }
-        self.logger.debug(f"VerifyingClaims._update_state: {len(records) = }")
+        self.logger.debug(f"{len(records) = }")
         update: dict[str, Any] = {"claim_verification": records}
         update.update(self._cannot_ground_ask(state, round_records))
-        self.logger.debug(f"VerifyingClaims._update_state: {'plan' in update = }")
+        self.logger.debug(f"{'plan' in update = }")
         payload = self._inspect_payload(state, round_records, missing, update)
         if ctx is not None:
             try:
                 ctx.inspect_payload = payload
             except (AttributeError, ValueError):
-                self.logger.debug(
-                    "VerifyingClaims._update_state: per-run context refused the "
-                    "inspection payload"
-                )
+                self.logger.debug("per-run context refused the inspection payload")
         return update
