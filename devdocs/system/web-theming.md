@@ -300,6 +300,79 @@ themes:
 
 All of these are styled in `theme.py`; call sites only add the class.
 
+## Custom themes (`--theme`)
+
+The custom theme mechanism is opt-in and lives outside the built-in sheet:
+`klea_utils/web_theme.py` owns the schema, loader, validator and CSS
+generator (with no NiceGUI imports, so the CLI can validate before
+spawning), while `theme.py` applies the result to the page.
+
+### CLI and delivery
+
+`klea web --theme PATH` (and the `web` subcommand of any client built from
+`make_client_app`) accepts a path to a JSON theme file.  The launcher:
+
+1. expands `~` and resolves the path against the invoking working directory
+   (before it `chdir`s into the app's NiceGUI directory);
+2. rejects a missing file and validates the JSON/schema immediately,
+   printing a file/field-specific message to stderr and exiting nonzero (no
+   server or web child is spawned);
+3. forwards the absolute path to the web process as the `KLEA_WEB_THEME`
+   environment variable.
+
+Omit `--theme` to keep the built-in defaults exactly as before.  The web
+process also honours `KLEA_WEB_THEME` when it is set directly (read once per
+process); the launcher is the normal entry point.
+
+### File format
+
+A theme is a JSON object; every section is optional:
+
+```json
+{
+  "name": "Ocean",
+  "colors": { "primary": "#0ea5e9", "secondary": "#0284c7" },
+  "light": { "--klea-bubble-user": "#e0f2fe" },
+  "dark": { "--klea-bubble-user": "#0c4a6e", "--q-primary": "#38bdf8" }
+}
+```
+
+- `name` -- optional non-empty string (informational).
+- `colors` -- optional map of Quasar color names to non-empty CSS color
+  strings.  Standard names (`primary`, `secondary`, `accent`, `dark`,
+  `dark_page`, `positive`, `negative`, `info`, `warning`) and custom names
+  (`[A-Za-z][A-Za-z0-9_-]*`) are accepted.  The map is applied app-wide with
+  `app.colors(**colors)` (NiceGUI >= 3.6.0) before the page is created.  If
+  the installed NiceGUI has no `app.colors`, the web app logs a warning and
+  emits the same colors as `--q-*` CSS overrides in `@layer overrides`.
+- `light` / `dark` -- optional maps of design tokens to non-empty CSS color
+  strings.  Allowed token names are listed in `ALLOWED_TOKENS`:
+  `--klea-control`, `--klea-muted`, `--klea-hint`, `--klea-surface`,
+  `--klea-pane-surface`, `--klea-bubble-user`, `--klea-bubble-tool`,
+  `--klea-bubble-system`, `--klea-attention`, plus the brand tokens
+  `--q-primary` and `--q-dark-page`.
+
+Unknown top-level keys, unknown token names, non-string/empty values and
+values containing `{`, `}`, `;`, `<`, `>` or newlines are rejected.  CSS
+functions such as `var(...)` and `color-mix(...)` are allowed.
+
+### Application and precedence
+
+`theme.py` merges the theme into the existing override sheet: `light`
+non-brand tokens go under `:root`, light brand tokens (`--q-*`) under `body`
+with `!important`, and `dark` tokens under `body.body--dark` (with
+`!important` for the brand tokens).  This uses the same `@layer overrides`
+contract as the built-in sheet, so the dark values win over the light ones
+in dark mode and unspecified tokens keep their built-in defaults (a partial
+theme only overlays the keys it supplies).
+
+When `colors.primary` is supplied and no dark `--q-primary` token is given,
+the built-in dark-mode `--q-primary` fallback (`#64b5f6`) is suppressed so
+the custom primary is not masked; an explicit dark `--q-primary` token still
+wins.  Precedence is: CLI `--theme` > `KLEA_WEB_THEME` environment variable >
+built-in defaults.  The existing persistent `ui.dark_mode()` behaviour is
+unchanged.
+
 ## Adding a themed control (checklist)
 
 1. Use a token (`--klea-control` / `--klea-muted` / `--klea-hint` /
@@ -318,6 +391,8 @@ All of these are styled in `theme.py`; call sites only add the class.
 
 - Implementation: `theme.py`, `choice.py`, `chat_bubble.py`,
   `status_pane.py`, `input_area.py`, `chat_list.py`.
+- Custom theme schema/loader/CSS: `klea_utils/web_theme.py`; CLI option and
+  validation: `klea_utils/ui/cli.py`.
 - Layer order source: NiceGUI `templates/index.html` (the
   `quasar_importants` layer is deliberate).
 - ADR-0031 (apps own API contracts and UI composition).

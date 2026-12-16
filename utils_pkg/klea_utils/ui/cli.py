@@ -296,6 +296,7 @@ def _run_web(
     identity_app_name: str = "",
     resume: str = "",
     continue_session: bool = False,
+    theme: str = "",
     open_browser: bool = True,
     profile: str | None = None,
     config_env_var: str | None = None,
@@ -324,6 +325,19 @@ def _run_web(
     except ValueError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from None
+    theme_path = ""
+    if theme:
+        theme_path = str(Path(theme).expanduser().resolve())
+        if not Path(theme_path).is_file():
+            typer.echo(f"Theme file not found: {theme}", err=True)
+            raise typer.Exit(code=1)
+        from klea_utils.web_theme import ThemeError, load_theme
+
+        try:
+            load_theme(theme_path)
+        except ThemeError as exc:
+            typer.echo(str(exc), err=True)
+            raise typer.Exit(code=1) from None
     if debug:
         # Make debug visible to the spawned server and web app processes.
         from klea_utils.plogging import enable_debug_logging
@@ -357,6 +371,8 @@ def _run_web(
             env["NICEGUI_STORAGE_PATH"] = str(
                 (Path(PlatformDirs(web_app_name).user_data_dir) / "nicegui").resolve()
             )
+        if theme_path:
+            env["KLEA_WEB_THEME"] = theme_path
         with chdir(cwd):
             subprocess.run(
                 shlex.split(
@@ -619,6 +635,11 @@ def make_client_app(
         ),
         debug: bool = typer.Option(False, "--debug", help="Enable debug logging"),
         profile: str = profile_option,
+        theme: str = typer.Option(
+            "",
+            "--theme",
+            help="Path to a JSON theme file (colors and token overrides).",
+        ),
     ):
         _run_web(
             server_url=server_url,
@@ -638,6 +659,7 @@ def make_client_app(
             identity_app_name=identity_app_name,
             resume=resume,
             continue_session=continue_,
+            theme=theme,
             open_browser=open_browser,
             profile=profile,
             config_env_var=config_env_var,
