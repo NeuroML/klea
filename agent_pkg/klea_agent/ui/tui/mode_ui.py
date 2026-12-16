@@ -16,6 +16,8 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 
 from __future__ import annotations
 
+import logging
+
 from klea_utils.ui.state import chats
 from klea_utils.ui.tui.context import TuiContext
 
@@ -24,6 +26,9 @@ MODES: dict[str, tuple[str, str]] = {
     "general": ("General", "Everyday assistant mode"),
     "scientific": ("Scientific", "Validated answers; requires a curated source"),
 }
+
+logger = logging.getLogger(__name__)
+
 
 #: Fallback mode when the chat has no resolved/preferred mode yet.
 DEFAULT_MODE = "general"
@@ -38,8 +43,11 @@ def current_mode(ctx: TuiContext) -> str:
     chat = chats.get(f"{ctx.user_id}:{ctx.chat_id}") or {}
     requested = (chat.get("context") or {}).get("requested")
     if requested in MODES:
+        logger.debug(f"{requested = }")
         return str(requested)
     pref = chat.get("mode_pref")
     if pref in MODES:
+        logger.debug(f"{pref = }")
         return str(pref)
+    logger.debug(f"{DEFAULT_MODE = }")
     return DEFAULT_MODE

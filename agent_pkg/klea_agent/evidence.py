@@ -152,9 +152,8 @@ def retained_step_outputs(
         retained[number] = list(entries)
 
     logger.debug(
-        "retained step outputs: kept=%d dropped=%d",
-        len(retained),
-        len(step_outputs) - len(retained),
+        f"retained step outputs: {len(retained) = } "
+        f"{len(step_outputs) - len(retained) = }"
     )
     return retained
 
@@ -244,11 +243,7 @@ def render_step_observations(
         for number in recorded
     ]
     text = _BLOCK_SEPARATOR.join(blocks)
-    logger.debug(
-        "step observations: steps=%d chars=%d",
-        len(recorded),
-        len(text),
-    )
+    logger.debug(f"step observations: {len(recorded) = } {len(text) = }")
     return text
 
 
@@ -340,9 +335,6 @@ def render_plan_evidence(
 
     text = _BLOCK_SEPARATOR.join(blocks) if blocks else NO_EVIDENCE
     logger.debug(
-        "plan evidence: full_steps=%s summarized=%d chars=%d",
-        full,
-        len(candidates - set(selected)),
-        len(text),
+        f"plan evidence: {full = } {len(candidates - set(selected)) = } {len(text) = }"
     )
     return text
