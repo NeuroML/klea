@@ -216,7 +216,16 @@ The keys are:
 The tokens accepted in ``light`` and ``dark`` are ``--klea-control``,
 ``--klea-muted``, ``--klea-hint``, ``--klea-surface``, ``--klea-pane-surface``,
 ``--klea-bubble-user``, ``--klea-bubble-tool``, ``--klea-bubble-system``,
-``--klea-attention``, ``--q-primary`` and ``--q-dark-page``.
+``--klea-attention``, ``--klea-header-bg``, ``--klea-header-fg``,
+``--q-primary`` and ``--q-dark-page``.
+
+``--klea-header-bg`` sets the application header's background and
+``--klea-header-fg`` its text and icon colour.  When either is omitted the
+header falls back to the primary brand colour for its background and white for
+its text, so existing themes are unchanged.  As with the other tokens the
+values are plain CSS colour strings: write no ``!important`` in the theme JSON
+(the client supplies it where needed), and set the tokens under ``light``
+and/or ``dark`` to give the header a different colour in each mode.
 
 Precedence
 ~~~~~~~~~~~~~~~~~~~~

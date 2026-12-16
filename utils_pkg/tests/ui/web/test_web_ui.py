@@ -267,6 +267,73 @@ async def test_header_dark_mode_defaults_to_auto_and_toggle_persists(utils_user)
     assert await _wait_for(lambda: app.storage.user.get("dark_mode") is False)
 
 
+def _capture_theme_css(monkeypatch) -> list[str]:
+    """Record ``ui.add_css`` calls and reset the theme resolution cache."""
+    from klea_utils.ui.web.nicegui.components import theme as theme_module
+
+    added: list[str] = []
+    monkeypatch.setattr(
+        theme_module.ui, "add_css", lambda css, *a, **k: added.append(css)
+    )
+    monkeypatch.setattr(theme_module, "_THEME_RESOLVED", False)
+    monkeypatch.setattr(theme_module, "_ACTIVE_THEME", None)
+    monkeypatch.setattr(theme_module, "_INCLUDE_COLORS_CSS", False)
+    return added
+
+
+async def test_header_carries_themed_class_with_primary_defaults(
+    utils_user, monkeypatch
+):
+    """The header carries ``.klea-header`` and falls back to the primary."""
+    from klea_utils.web_theme import THEME_ENV_VAR
+
+    added = _capture_theme_css(monkeypatch)
+    monkeypatch.delenv(THEME_ENV_VAR, raising=False)
+
+    await utils_user.open("/")
+
+    headers = list(utils_user.find(ui.header).elements)
+    assert len(headers) == 1
+    assert "klea-header" in _class_names(headers[0])
+
+    joined = "\n".join(added)
+    # The base rule resolves the optional tokens with today's primary/white
+    # defaults, so no theme tokens are emitted when none is configured.
+    assert "var(--klea-header-bg, var(--q-primary))" in joined
+    assert "var(--klea-header-fg, #ffffff)" in joined
+    assert "--klea-header-bg:" not in joined
+    assert "--klea-header-fg:" not in joined
+
+
+async def test_header_applies_theme_configured_colours(
+    utils_user, monkeypatch, tmp_path
+):
+    """A theme's header colours are emitted and applied to the header."""
+    from klea_utils.web_theme import THEME_ENV_VAR
+
+    theme_file = tmp_path / "theme.json"
+    theme_file.write_text(
+        '{"name": "HeaderTest", '
+        '"light": {"--klea-header-bg": "#0b5fff", "--klea-header-fg": "#fefefe"}, '
+        '"dark": {"--klea-header-bg": "#101010", "--klea-header-fg": "#f0f0f0"}}',
+        encoding="utf-8",
+    )
+    added = _capture_theme_css(monkeypatch)
+    monkeypatch.setenv(THEME_ENV_VAR, str(theme_file))
+
+    await utils_user.open("/")
+
+    joined = "\n".join(added)
+    assert "--klea-header-bg: #0b5fff;" in joined
+    assert "--klea-header-fg: #fefefe;" in joined
+    assert "--klea-header-bg: #101010;" in joined
+    assert "--klea-header-fg: #f0f0f0;" in joined
+
+    headers = list(utils_user.find(ui.header).elements)
+    assert len(headers) == 1
+    assert "klea-header" in _class_names(headers[0])
+
+
 async def test_hitl_input_form_separates_consecutive_question_sets(
     fake_backend, utils_user
 ):

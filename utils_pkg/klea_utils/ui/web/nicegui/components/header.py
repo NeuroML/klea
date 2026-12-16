@@ -156,14 +156,17 @@ def attach_header(ctx: PageContext) -> None:
     if logo_url:
         logger.debug("header logo served from %s", logo_url)
 
-    with ui.header().classes("items-center"):
+    with ui.header().classes("klea-header items-center"):
         if logo_url:
             ui.image(logo_url).classes("h-8 w-auto shrink-0 mr-2 object-contain").props(
                 'fit=contain alt="Application logo"'
             )
         ui.label(ctx.title).classes("text-xl font-bold")
         if ctx.subtitle:
-            ui.label(ctx.subtitle).classes("text-sm text-grey-4 ml-2 mr-2")
+            # Inherit the header's themed foreground (``--klea-header-fg``,
+            # default white) and set it apart by opacity rather than a fixed
+            # Quasar grey, so a custom theme's header text colour applies.
+            ui.label(ctx.subtitle).classes("text-sm opacity-80 ml-2 mr-2")
         ui.space()
 
         def _toggle_dark():
@@ -177,9 +180,11 @@ def attach_header(ctx: PageContext) -> None:
             ctx.dark.value = True if ctx.dark.value is None else not ctx.dark.value
             logger.debug("toggled dark mode: value=%s", ctx.dark.value)
 
-        ui.button(icon="dark_mode", on_click=_toggle_dark).props(
-            "flat color=white round"
+        # ``color=None`` leaves the icon colour unset so the buttons inherit
+        # the header's themed foreground instead of a fixed white/primary.
+        ui.button(icon="dark_mode", on_click=_toggle_dark, color=None).props(
+            "flat round"
         )
-        ui.button(icon="power_settings_new", on_click=_confirm_exit).props(
-            "flat color=white round"
+        ui.button(icon="power_settings_new", on_click=_confirm_exit, color=None).props(
+            "flat round"
         ).tooltip("Exit")

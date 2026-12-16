@@ -66,6 +66,21 @@ variable and never need paired light/dark rules.
 | `--klea-bubble-system` | `#eef1f6` | `#23272e` | system transcript block surface (a client command's output) |
 | `--q-primary` | `#1976D2` (Quasar default) | `#64b5f6` | primary brand colour |
 | `--q-dark-page` | n/a (light theme) | `#1d1d1d` | dark page background, set to match the `q-dark` panels/drawers |
+| `--klea-header-bg` | unset (falls back to `--q-primary`) | unset (falls back to `--q-primary`) | application header bar background (`.klea-header`) |
+| `--klea-header-fg` | unset (falls back to `#ffffff`) | unset (falls back to `#ffffff`) | application header text and icon colour (`.klea-header`) |
+
+The two `--klea-header-*` tokens are optional: they are not declared in
+`:root`, so a theme that omits them emits no rule and the `.klea-header` rule
+(inside the built-in `@layer overrides` sheet) uses
+`var(--klea-header-bg, var(--q-primary))` and
+`var(--klea-header-fg, #ffffff)`.  That keeps the header on the live Quasar
+primary (including a `colors.primary` override and the dark-mode primary
+lightening) with white text, exactly as before; a theme that sets either token
+overrides it.  `theme_css()` emits a `light` token under `:root` and a `dark`
+token under `body.body--dark` like the other `--klea-*` tokens, so the header
+can have different colours in each mode.  The rule carries `!important`
+because NiceGUI's `ui.header` colours the bar through a Quasar utility in the
+later `quasar_importants` layer, as described in the cascade-layer section.
 
 ### Derived role tokens (phase 2)
 

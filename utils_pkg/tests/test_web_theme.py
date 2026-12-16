@@ -211,6 +211,70 @@ def test_theme_css_overrides_default_tokens_in_layer():
     assert "--q-primary: #abcdef !important;" in css
 
 
+def test_load_theme_accepts_header_colour_tokens(tmp_path):
+    """The optional header colour tokens are valid theme keys."""
+    path = _write_theme(
+        tmp_path / "theme.json",
+        {
+            "light": {"--klea-header-bg": "#0b5fff", "--klea-header-fg": "#ffffff"},
+            "dark": {"--klea-header-bg": "#101010", "--klea-header-fg": "#f0f0f0"},
+        },
+    )
+    cfg = load_theme(path)
+    assert cfg.light["--klea-header-bg"] == "#0b5fff"
+    assert cfg.light["--klea-header-fg"] == "#ffffff"
+    assert cfg.dark["--klea-header-bg"] == "#101010"
+    assert cfg.dark["--klea-header-fg"] == "#f0f0f0"
+
+
+def test_theme_css_emits_header_colour_tokens():
+    """Header colours land in :root (light) and body.body--dark (dark)."""
+    cfg = ThemeConfig(
+        light={"--klea-header-bg": "#0b5fff", "--klea-header-fg": "#ffffff"},
+        dark={"--klea-header-bg": "#101010", "--klea-header-fg": "#f0f0f0"},
+    )
+    css = theme_css(cfg)
+
+    assert ":root {" in css
+    assert "--klea-header-bg: #0b5fff;" in css
+    assert "--klea-header-fg: #ffffff;" in css
+    assert "body.body--dark {" in css
+    assert "--klea-header-bg: #101010;" in css
+    assert "--klea-header-fg: #f0f0f0;" in css
+    # Not brand tokens: no ``!important`` is added to them.
+    assert "--klea-header-bg: #0b5fff !important;" not in css
+
+
+def test_theme_css_omits_header_colours_by_default():
+    """A theme with no header colours adds no header-token CSS."""
+    cfg = ThemeConfig(light={"--klea-control": "#111111"})
+    css = theme_css(cfg)
+
+    assert "--klea-control: #111111;" in css
+    assert "--klea-header-bg" not in css
+    assert "--klea-header-fg" not in css
+    assert theme_css(None) == ""
+
+
+@pytest.mark.parametrize(
+    ("token", "value", "needle"),
+    [
+        ("--klea-header-bg", "", "non-empty color string"),
+        ("--klea-header-bg", "   ", "non-empty color string"),
+        ("--klea-header-bg", "#fff; color: red", "characters not allowed"),
+        ("--klea-header-bg", "{color: red}", "characters not allowed"),
+        ("--klea-header-fg", "#fff\n", "characters not allowed"),
+        ("--klea-header-fg", "<script>", "characters not allowed"),
+    ],
+)
+def test_load_theme_rejects_malformed_header_colour(tmp_path, token, value, needle):
+    path = _write_theme(tmp_path / "bad.json", {"light": {token: value}})
+
+    with pytest.raises(ThemeError) as excinfo:
+        load_theme(path)
+    assert needle in str(excinfo.value)
+
+
 def test_web_cli_passes_theme_option_to_run_web(tmp_path, monkeypatch):
     theme_file = _write_theme(
         tmp_path / "theme.json", {"colors": {"primary": "#123456"}}
