@@ -48,6 +48,22 @@ A change to implementation without synchronized schemas, tests, diagrams, and do
 5. An inspection or progress event is not a graph-state update unless the node returns that field in its state update.
 6. A router may emit progress or inspection data but normally does not write graph state. Any callback-side update must be stated explicitly.
 
+`Retrieving evidence` and `Verifying claims` each emit one `inspect` entry per
+model call via `_get_inspect()` (wrapped by the inherited
+`_post_exec_stream()`).  The payload is built in `_update_state()` from the
+update the round is returning and left on the per-run node context: the state
+`_get_inspect()` sees is the round's *input* state, so reading its records
+there would report the stale copies carried in.  `Retrieving evidence` reports
+`decisions`, the merged `step_evidence` records the round wrote,
+`blocked_steps` (the re-retrieval cap is spent) and `missing_decisions`
+(selected steps the model returned no decision for) in `details`;
+`Verifying claims` reports the final round `claims` (after
+`claim_record_error()` validation and the `NO_CLAIM` synthesis),
+`unverified_steps`, `missing_steps`, `plan_blocked` (the deterministic
+cannot-ground `needs_input` ask was raised) and `assurance` (computed from
+this round's update).  Both entries are inspection-only: they never update
+graph state (`_update_state()` owns all state writes).
+
 Node-scoped stream events also carry additive identity and attempt metadata
 that no node authors.  `node_id`, `run_id` and `step` are stamped by the graph
 runner (`_stream_identity` in `utils_pkg/klea_utils/graph/base.py`), and

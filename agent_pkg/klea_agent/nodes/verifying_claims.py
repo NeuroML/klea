@@ -401,6 +401,104 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         )
         return ClaimVerificationSchema()
 
+    def _inspect_payload(
+        self,
+        state: KleaAgentState,
+        round_records: dict[int, list[ClaimVerification]],
+        missing: list[int],
+        update: dict[str, Any],
+    ) -> Any:
+        """Build this round's inspection payload from the final records.
+
+        Reads the records :meth:`_update_state` is storing -- after
+        :func:`claim_record_error` validation and the ``NO_CLAIM`` synthesis,
+        so the pane can never show a claim as verified while an ``unverified``
+        record is written -- plus the steps the model returned no claim for
+        and whether the deterministic cannot-ground ask blocked the plan.
+
+        :param state: The graph state, used to compute the run's assurance
+            from this round's update.
+        :param round_records: The records stored for this round, by step.
+        :param missing: The selected steps the model returned no claim for.
+        :param update: The state update :meth:`_update_state` is returning.
+        :returns: The ``inspect`` payload.
+        """
+        from klea_utils.nodes.abstract import NodeStreamData
+
+        rows: list[dict[str, Any]] = []
+        for number in sorted(round_records):
+            for record in round_records[number]:
+                rows.append(
+                    {
+                        "step_number": int(
+                            getattr(record, "step_number", number) or number
+                        ),
+                        "claim": str(getattr(record, "claim", "") or ""),
+                        "origin": str(getattr(record, "origin", "") or ""),
+                        "verdict": str(getattr(record, "verdict", "") or ""),
+                        "reason": str(getattr(record, "reason", "") or ""),
+                        "requirement_dispute": str(
+                            getattr(record, "requirement_dispute", "") or ""
+                        ),
+                    }
+                )
+        unverified_steps = sorted(
+            {row["step_number"] for row in rows if row["verdict"] != "verified"}
+        )
+        verified_steps = sorted(
+            {row["step_number"] for row in rows} - set(unverified_steps)
+        )
+        plan_blocked = "plan" in update
+        assurance = assurance_from_run(state.model_copy(update=update))
+        self.logger.debug(
+            f"VerifyingClaims._inspect_payload: {len(round_records) = } "
+            f"{len(verified_steps) = } {len(unverified_steps) = } "
+            f"{plan_blocked = } {assurance = }"
+        )
+        return NodeStreamData(
+            heading="Claim Verification",
+            summary=(
+                f"{len(round_records)} step(s); {len(verified_steps)} verified, "
+                f"{len(unverified_steps)} unverified"
+            ),
+            details={
+                "claims": rows,
+                "unverified_steps": unverified_steps,
+                "missing_steps": sorted(missing),
+                "plan_blocked": plan_blocked,
+                "assurance": assurance,
+            },
+        )
+
+    @override
+    def _get_inspect(self, state: KleaAgentState, ctx: Any) -> Any:
+        """Return this round's inspection-pane entry.
+
+        The payload is built by :meth:`_update_state` from the round's final
+        records and left on the per-run *ctx*: the state seen here is the
+        round's input state, so it carries none of this round's records.  The
+        ``claim_verification`` write stays with :meth:`_update_state`
+        (ADR-0065); this hook only reports it (ADR-0013/0040).
+
+        :param state: The graph state (the payload is per-run, from *ctx*).
+        :param ctx: Per-run node context carrying the captured payload.
+        :returns: The ``inspect`` payload, or ``None`` when no payload was
+            captured for this run.
+        """
+        payload = getattr(ctx, "inspect_payload", None)
+        if payload is None:
+            self.logger.debug("VerifyingClaims._get_inspect: no payload captured")
+            return None
+        details = payload.details or {}
+        claims = details.get("claims") or []
+        unverified = details.get("unverified_steps") or []
+        plan_blocked = bool(details.get("plan_blocked", False))
+        self.logger.debug(
+            f"VerifyingClaims._get_inspect: {len(claims) = } "
+            f"{len(unverified) = } {plan_blocked = }"
+        )
+        return payload
+
     def _cannot_ground_ask(
         self,
         state: KleaAgentState,
@@ -568,4 +666,13 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         update: dict[str, Any] = {"claim_verification": records}
         update.update(self._cannot_ground_ask(state, round_records))
         self.logger.debug(f"VerifyingClaims._update_state: {'plan' in update = }")
+        payload = self._inspect_payload(state, round_records, missing, update)
+        if ctx is not None:
+            try:
+                ctx.inspect_payload = payload
+            except (AttributeError, ValueError):
+                self.logger.debug(
+                    "VerifyingClaims._update_state: per-run context refused the "
+                    "inspection payload"
+                )
         return update

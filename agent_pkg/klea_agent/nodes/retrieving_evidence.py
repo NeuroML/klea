@@ -601,6 +601,134 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         schema: Any = self._get_output_schema(None, ctx)
         return schema(decisions=[])
 
+    def _inspect_payload(
+        self, state: Any, decision: Any, update: dict[str, Any]
+    ) -> Any:
+        """Build this round's inspection payload from the fresh state update.
+
+        The records are read from *update* -- the merged per-step
+        ``step_evidence`` entries :meth:`retrieve` wrote -- never from the
+        stale copies on the round's input state, so the pane shows the
+        attempts this round produced.  Blocked steps (the re-retrieval cap
+        spent) and missing steps (a selected step the model returned no
+        decision for) are derived with the rules :meth:`retrieve` applies.
+
+        :param state: The graph state, read for the round's selected steps.
+        :param decision: The parsed round decision.
+        :param update: The state update :meth:`retrieve` returned.
+        :returns: The ``inspect`` payload, or ``None`` when the round decided
+            nothing.
+        """
+        from klea_utils.nodes.abstract import NodeStreamData
+
+        decisions = list(_field(decision, "decisions", []) or [])
+        if not decisions:
+            return None
+
+        rows: list[dict[str, Any]] = []
+        for item in decisions:
+            chosen = _field(item, "domain", "") or ""
+            rows.append(
+                {
+                    "step_number": int(_field(item, "step_number", 0) or 0),
+                    "evidence_required": bool(_field(item, "evidence_required", False)),
+                    "domain": str(getattr(chosen, "value", chosen)),
+                    "query": str(_field(item, "query", "") or ""),
+                    "reason": str(_field(item, "reason", "") or ""),
+                }
+            )
+
+        fresh = dict(_field(update, "step_evidence", {}) or {})
+        records: dict[str, Any] = {}
+        for step_number, record in sorted(fresh.items()):
+            records[str(step_number)] = {
+                "required": bool(_field(record, "required", True)),
+                "domain": str(_field(record, "domain", "") or ""),
+                "attempts": int(_field(record, "attempts", 0) or 0),
+                "reason": str(_field(record, "reason", "") or ""),
+                "evidence": [
+                    {
+                        "query": str(_field(entry, "query", "") or ""),
+                        "domain": str(_field(entry, "domain", "") or ""),
+                        "file_name": str(_field(entry, "file_name", "") or ""),
+                        "headings": [
+                            str(heading)
+                            for heading in (_field(entry, "headings", []) or [])
+                        ],
+                        "failed": bool(_field(entry, "failed", False)),
+                    }
+                    for entry in (_field(record, "evidence", []) or [])
+                ],
+            }
+
+        selected = {
+            int(_field(step, "step_number", 0) or 0) for step in _selected_steps(state)
+        }
+        decided: set[int] = set()
+        for row in rows:
+            step_number = row["step_number"]
+            if step_number <= 0:
+                continue
+            if selected and step_number not in selected:
+                continue
+            decided.add(step_number)
+        missing = sorted(selected - decided)
+        blocked = sorted(
+            step_number
+            for step_number, record in fresh.items()
+            if bool(_field(record, "required", True))
+            and int(_field(record, "attempts", 0) or 0) >= MAX_RETRIEVALS
+        )
+
+        required_count = sum(1 for row in rows if row["evidence_required"])
+        self.logger.debug(
+            f"RetrievingEvidence._inspect_payload: {len(rows) = } "
+            f"{required_count = } {len(blocked) = } {len(missing) = }"
+        )
+        return NodeStreamData(
+            heading="Evidence Retrieval",
+            summary=(
+                f"{len(rows)} decision(s); "
+                f"{required_count} step(s) require evidence; "
+                f"{len(blocked)} blocked"
+            ),
+            details={
+                "decisions": rows,
+                "step_evidence": records,
+                "blocked_steps": blocked,
+                "missing_decisions": missing,
+            },
+        )
+
+    def _get_inspect(self, state: Any, ctx: Any) -> Any:
+        """Return this round's inspection-pane entry.
+
+        The payload is built by :meth:`_update_state` from the update the
+        round returns and left on the per-run *ctx*: the state seen here is
+        the round's input state, so its ``step_evidence`` records are the
+        ones carried in, not the ones this round wrote.  The ``step_evidence``
+        write stays with :meth:`retrieve` (ADR-0065); this hook only reports
+        it (ADR-0013/0040).
+
+        :param state: The graph state (the payload is per-run, from *ctx*).
+        :param ctx: Per-run node context carrying the captured payload.
+        :returns: The ``inspect`` payload, or ``None`` when the round decided
+            nothing.
+        """
+        payload = getattr(ctx, "inspect_payload", None)
+        if payload is None:
+            self.logger.debug("RetrievingEvidence._get_inspect: no payload captured")
+            return None
+        details = payload.details or {}
+        captured = details.get("decisions") or []
+        blocked = details.get("blocked_steps") or []
+        missing = details.get("missing_decisions") or []
+        self.logger.debug(
+            f"RetrievingEvidence._get_inspect: {len(captured) = } "
+            f"{len(blocked) = } {len(missing) = }"
+        )
+        return payload
+
     def retrieve(self, state: Any, decision: Any) -> dict[str, Any]:
         """Apply the round's decisions and return the per-step evidence update.
 
@@ -844,12 +972,29 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
     ) -> dict[str, Any]:
         """Translate the single decision call into the state update.
 
+        Also builds this round's inspection payload from the returned update
+        and leaves it on the per-run *ctx* for :meth:`_get_inspect`, so the
+        pane reports the records the round wrote rather than the stale copies
+        on the input state.  The payload is optional UI metadata: a context
+        that refuses the attribute does not change the state update.
+
         :param result: The parsed evidence decision from the base node.
         :param state: The graph state.
-        :param ctx: The base node's per-call context, unused here.
+        :param ctx: The base node's per-run context, used to hand the
+            inspection payload to :meth:`_get_inspect`.
         :returns: The retriever's state update, or ``{}`` when no decision was
             supplied.
         """
         if result is None:
             return {}
-        return self.retrieve(state, result)
+        update = self.retrieve(state, result)
+        payload = self._inspect_payload(state, result, update)
+        if payload is not None and ctx is not None:
+            try:
+                ctx.inspect_payload = payload
+            except (AttributeError, ValueError):
+                self.logger.debug(
+                    "RetrievingEvidence._update_state: per-run context refused "
+                    "the inspection payload"
+                )
+        return update
