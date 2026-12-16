@@ -58,13 +58,11 @@ class AnswerUser(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeConte
         self._emit_progress()
         assurance = assurance_from_run(state)
         self.logger.debug(
-            "AnswerUser.execute: entry query_chars=%d answer_chars=%d "
-            "messages=%d assurance=%s derived=%s",
-            len(state.query),
-            len(state.message_for_user),
-            len(state.messages),
-            state.mode.assurance,
-            assurance,
+            f"AnswerUser.execute: entry {len(state.query) = }\n"
+            f"{len(state.message_for_user) = }\n"
+            f"{len(state.messages) = }\n"
+            f"{state.mode.assurance = }\n"
+            f"{assurance = }"
         )
 
         answer = state.message_for_user
@@ -78,8 +76,7 @@ class AnswerUser(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeConte
             )
             answer = EMPTY_RESULT_FALLBACK
         self.logger.info(
-            "AnswerUser.execute: returning final answer to user (%d chars)",
-            len(answer),
+            f"AnswerUser.execute: returning final answer to user ({len(answer) = })"
         )
 
         info = NodeStreamData(
@@ -91,8 +88,7 @@ class AnswerUser(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeConte
             },
         )
         self.logger.debug(
-            "AnswerUser.execute: built inspect payload heading=%s",
-            info.heading,
+            f"AnswerUser.execute: built inspect payload {info.heading = }"
         )
         self.write_custom_stream(
             NodeStreamEvent(type="inspect", node=self.label, data=info).model_dump()
@@ -110,10 +106,8 @@ class AnswerUser(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeConte
         else:
             history_answer = f"Final answer for plan query: {answer}"
         self.logger.debug(
-            "AnswerUser.execute: history marker assembled query_excerpt_chars=%d "
-            "history_answer_chars=%d",
-            len(query_excerpt),
-            len(history_answer),
+            f"AnswerUser.execute: history marker assembled "
+            f"{len(query_excerpt) = }\n{len(history_answer) = }"
         )
 
         update: dict[str, Any] = {
@@ -122,9 +116,8 @@ class AnswerUser(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeConte
         }
         if assurance != state.mode.assurance:
             self.logger.info(
-                "AnswerUser.execute: writing derived assurance %s (was %s)",
-                assurance,
-                state.mode.assurance,
+                f"AnswerUser.execute: writing derived assurance "
+                f"{assurance = }\n{state.mode.assurance = }"
             )
             update["mode"] = state.mode.model_copy(update={"assurance": assurance})
         return update

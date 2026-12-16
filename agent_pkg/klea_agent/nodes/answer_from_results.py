@@ -118,12 +118,12 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         curated, addressable record, not the conversation transcript (memory
         stays off for this node).
         """
+        artefact_count = len(state.artefacts or {})
         self.logger.debug(
-            "AnswerFromResults._get_prompt_variables: entry outcome=%s "
-            "plan_status=%s artefacts=%d",
-            self._outcome(state),
-            state.plan.status,
-            len(state.artefacts or {}),
+            f"AnswerFromResults._get_prompt_variables: entry "
+            f"{self._outcome(state) = }\n"
+            f"{state.plan.status = }\n"
+            f"{artefact_count = }"
         )
         goal_text = state.goal.goal or "(none)"
         if state.goal.success_criteria:
@@ -141,14 +141,20 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
             "artefacts": state.artefacts_text(),
             "observations": state.observations_text(),
         }
+        artefact_keys = sorted((state.artefacts or {}).keys())
         self.logger.debug(
-            "AnswerFromResults._get_prompt_variables: evidence artefacts=%s "
-            "goal_chars=%d observations_chars=%d artefacts_chars=%d",
-            sorted((state.artefacts or {}).keys()),
-            len(goal_text),
-            len(variables["observations"]),
-            len(variables["artefacts"]),
+            f"AnswerFromResults._get_prompt_variables: evidence "
+            f"{artefact_keys = }\n"
+            f"{len(goal_text) = }\n"
+            f"{len(variables['observations']) = }\n"
+            f"{len(variables['artefacts']) = }"
         )
+        if state.mode.resolved == "scientific":
+            self.logger.debug(
+                f"AnswerFromResults._get_prompt_variables: scientific "
+                f"grounded/cited variant {state.mode.resolved = }\n"
+                f"{state.plan.status = }"
+            )
         return variables
 
     def _outcome_details(self, state: KleaAgentState) -> str:
@@ -179,16 +185,16 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         intent can re-plan without repeating the investigation.
         """
         self.logger.debug(
-            "AnswerFromResults._update_state: entry outcome=%s answer_chars=%d",
-            self._outcome(state),
-            len(result.answer.strip()),
+            f"AnswerFromResults._update_state: entry "
+            f"{self._outcome(state) = }\n"
+            f"{len(result.answer.strip()) = }"
         )
         answer = result.answer.strip() or self._fallback_answer(state)
         update: dict[str, Any] = {"message_for_user": answer}
+        used_fallback = not result.answer.strip()
         self.logger.debug(
-            "AnswerFromResults._update_state: branch outcome=%s used_fallback=%s",
-            self._outcome(state),
-            not result.answer.strip(),
+            f"AnswerFromResults._update_state: branch "
+            f"{self._outcome(state) = }\n{used_fallback = }"
         )
         if self._outcome(state) == "success":
             artefact = self._deliverable_artefact(state, answer)
@@ -204,12 +210,11 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         update["continuation_evidence"] = state.build_continuation_evidence(
             answer, artefact_ids=artefact_ids
         )
+        has_continuation_evidence = update.get("continuation_evidence") is not None
         self.logger.debug(
-            "AnswerFromResults._update_state: processed answer_chars=%d "
-            "artefact_ids=%s continuation_evidence=%s",
-            len(answer),
-            sorted((update.get("artefacts") or state.artefacts or {}).keys()),
-            update.get("continuation_evidence") is not None,
+            f"AnswerFromResults._update_state: processed "
+            f"{len(answer) = }\n{artefact_ids = }\n"
+            f"{has_continuation_evidence = }"
         )
         return update
 

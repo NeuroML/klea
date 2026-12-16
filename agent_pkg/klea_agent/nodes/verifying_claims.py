@@ -127,11 +127,8 @@ def claim_record_error(
         reason line.
     """
     logger.debug(
-        "claim_record_error: entry step=%s origin=%s verdict=%s has_source=%s",
-        record.step_number,
-        record.origin,
-        record.verdict,
-        record.source is not None,
+        f"claim_record_error: entry {record.step_number = } {record.origin = } "
+        f"{record.verdict = } {bool(record.source) = }"
     )
     if record.step_number <= 0:
         return "step_number must be a positive plan-step number"
@@ -209,10 +206,8 @@ def assurance_from_run(state: KleaAgentState) -> Literal["unverified", "verified
         for number, record in step_records.items()
     }
     logger.debug(
-        "assurance_from_run: entry mode=%s evidence_steps=%s claim_steps=%s",
-        state.mode.resolved,
-        sorted(evidence),
-        sorted(records_by_step),
+        f"assurance_from_run: entry {state.mode.resolved = } "
+        f"{sorted(evidence) = } {sorted(records_by_step) = }"
     )
 
     label: Literal["unverified", "verified"] = "unverified"
@@ -252,7 +247,7 @@ def assurance_from_run(state: KleaAgentState) -> Literal["unverified", "verified
                 else:
                     label = "verified"
                     reason = ""
-    logger.debug("assurance_from_run: exit label=%s reason=%s", label, reason or "-")
+    logger.debug(f"assurance_from_run: exit {label = } {reason = }")
     return label
 
 
@@ -510,9 +505,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         silently.
         """
         self.logger.debug(
-            "VerifyingClaims._update_state: entry claims=%d steps=%s",
-            len(result.claims),
-            sorted({record.step_number for record in result.claims}),
+            f"VerifyingClaims._update_state: entry {len(result.claims) = }"
         )
 
         selected_numbers = {
@@ -524,10 +517,8 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         for record in result.claims:
             if selected_numbers and record.step_number not in selected_numbers:
                 self.logger.warning(
-                    "VerifyingClaims._update_state: ignoring %s claim for "
-                    "unselected step %d",
-                    record.origin,
-                    record.step_number,
+                    f"VerifyingClaims._update_state: ignoring {record.origin = } "
+                    f"claim for unselected {record.step_number = }"
                 )
                 continue
             step_record = step_records.get(record.step_number)
@@ -535,10 +526,8 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
             error = claim_record_error(record, expected_domain=step_domain or None)
             if error:
                 self.logger.warning(
-                    "VerifyingClaims._update_state: rejected %s claim for step %d: %s",
-                    record.origin,
-                    record.step_number,
-                    error,
+                    f"VerifyingClaims._update_state: rejected {record.origin = } "
+                    f"claim for {record.step_number = }: {error = }"
                 )
                 record = ClaimVerification(
                     step_number=record.step_number,
@@ -569,18 +558,14 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                 )
             ]
         self.logger.debug(
-            "VerifyingClaims._update_state: stored steps=%s synthesised=%s "
-            "total_steps=%d",
-            sorted(per_step),
-            missing,
-            len(records),
+            f"VerifyingClaims._update_state: stored {sorted(per_step) = } "
+            f"{missing = } {len(records) = }"
         )
         round_records = {
             number: records[number] for number in selected_numbers if number in records
         }
+        self.logger.debug(f"VerifyingClaims._update_state: {len(records) = }")
         update: dict[str, Any] = {"claim_verification": records}
         update.update(self._cannot_ground_ask(state, round_records))
-        self.logger.debug(
-            "VerifyingClaims._update_state: ask_raised=%s", "plan" in update
-        )
+        self.logger.debug(f"VerifyingClaims._update_state: {'plan' in update = }")
         return update

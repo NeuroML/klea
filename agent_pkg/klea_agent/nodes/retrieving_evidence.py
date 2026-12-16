@@ -245,7 +245,7 @@ def _default_lookup(
         # simply carries fewer sources (the same best-effort stance as the
         # store-search tool).
         except Exception:
-            logger.debug("Evidence backend failed for domain %r", domain, exc_info=True)
+            logger.debug(f"Evidence backend failed: {domain = }", exc_info=True)
             continue
         if hits:
             result_sets.append((manager.source_label, hits))
@@ -629,9 +629,14 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         }
         update: dict[str, Any] = {}
         decided: set[int] = set()
+        logger.debug(
+            f"RetrievingEvidence.retrieve: entry {len(decisions) = } "
+            f"{len(selected) = } {type(state).__name__ = }"
+        )
         blocked: list[int] = []
         disputes = _requirement_disputes(state, selected)
         for item in decisions:
+            logger.debug(f"RetrievingEvidence.retrieve: decision {item = }")
             step_number = int(_field(item, "step_number", 0) or 0)
             if step_number <= 0:
                 logger.warning(
@@ -697,11 +702,13 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             else:
                 hits: list[dict[str, Any]] = []
                 try:
+                    logger.debug(
+                        f"Evidence lookup: {query = } {domain = } {step_number = }"
+                    )
                     hits = self._lookup(query=query, domain=domain)
                 except Exception:
                     logger.debug(
-                        "Evidence lookup failed for step %s",
-                        step_number,
+                        f"Evidence lookup failed for {step_number = }",
                         exc_info=True,
                     )
                     hits = []
@@ -723,11 +730,15 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             if _owned is not None:
                 update.setdefault("step_evidence", {})[step_number] = _owned
 
+        logger.debug(
+            f"RetrievingEvidence.retrieve: round result {len(selected) = } "
+            f"{len(decided) = } "
+            f"{getattr(state, 'evidence_attempts', None) = }"
+        )
         missing = sorted(selected - decided)
         if missing:
             logger.warning(
-                "RetrievingEvidence.retrieve: no decision was returned for step(s) %s",
-                missing,
+                f"RetrievingEvidence.retrieve: no decision was returned for {missing = }",
             )
         if blocked:
             _merge_update(update, _blocked_plan_update(state, blocked))

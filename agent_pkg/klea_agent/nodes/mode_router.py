@@ -65,8 +65,8 @@ def mode_upgrade_refused(mode: Mode | None, requested: str) -> bool:
         and locked
     )
     logger.debug(
-        f"mode_upgrade_refused: requested={requested} resolved={resolved} "
-        f"general_locked={locked} -> {refused}"
+        f"mode_upgrade_refused: {requested = }\n{resolved = }\n"
+        f"{locked = }\n{refused = }"
     )
     return refused
 
@@ -96,11 +96,7 @@ def decide_mode(
         request cannot be honoured.
     """
     requested = (requested or "general").strip().lower()
-    logger.debug(
-        "decide_mode: entry requested=%s source_available=%s",
-        requested,
-        source_available,
-    )
+    logger.debug(f"decide_mode: entry {requested = }\n{source_available = }")
     if requested == "scientific" and source_available:
         logger.debug(
             "decide_mode: branch scientific-with-source -> resolved=scientific note="
@@ -154,9 +150,8 @@ class ModeDecision(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeCon
         ctx = NodeContext()
         self._pre_exec_stream(ctx)
         self.logger.debug(
-            "ModeDecision.execute: entry requested=%s source_available=%s",
-            state.mode.requested,
-            self._source_available,
+            f"ModeDecision.execute: entry {state.mode.requested = }\n"
+            f"{self._source_available = }"
         )
         if mode_upgrade_refused(state.mode, state.mode.requested):
             # One-way switch (ADR-0030 invariant 5): a general-mode session
@@ -180,10 +175,8 @@ class ModeDecision(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeCon
             state.mode.requested, source_available=self._source_available
         )
         self.logger.debug(
-            "ModeDecision.execute: resolved requested=%s -> %s has_note=%s",
-            state.mode.requested,
-            resolved,
-            bool(note),
+            f"ModeDecision.execute: resolved {state.mode.requested = } -> "
+            f"{resolved = }\n{bool(note) = }"
         )
         # Result assurance is structured state (ADR-0030 invariant 4).  Every
         # result is unverified until the ADR-0029 verification workflow is
@@ -194,6 +187,10 @@ class ModeDecision(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeCon
         # resolved general mode (a default task or an explicit downgrade)
         # raises the same one-way barrier.
         general_locked = state.mode.general_locked or resolved == "general"
+        self.logger.debug(
+            f"ModeDecision.execute: result {resolved = }\n{assurance = }\n"
+            f"{general_locked = }\n{bool(note) = }"
+        )
         return {
             "mode": Mode(
                 requested=state.mode.requested,
@@ -220,9 +217,8 @@ class ModeInformer(AbstractLangGraphNode[KleaAgentState, dict[str, Any], NodeCon
         self._pre_exec_stream(ctx)
         note = state.mode.note or "Scientific mode is unavailable."
         self.logger.debug(
-            "ModeInformer.execute: entry resolved=%s has_note=%s",
-            state.mode.resolved,
-            bool(state.mode.note),
+            f"ModeInformer.execute: entry {state.mode.resolved = }\n"
+            f"{bool(state.mode.note) = }"
         )
         self.logger.debug("ModeInformer.execute: informing user about mode")
         info = NodeStreamData(heading="Mode", summary=note)
