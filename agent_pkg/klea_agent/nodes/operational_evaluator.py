@@ -118,7 +118,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
         (deferred import to avoid a module-level cycle with ``schemas``).
         """
         self.logger.debug(
-            "OperationalEvaluator._observations_text: entry plan_status=%s steps=%d",
+            "entry plan_status=%s steps=%d",
             state.plan.status,
             len(state.plan.step_list),
         )
@@ -135,7 +135,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
     def _get_prompt_variables(self, state: KleaAgentState, ctx: Any) -> dict:
         """Format prompt with goal, plan, per-step executed tools and observations."""
         self.logger.debug(
-            "OperationalEvaluator._get_prompt_variables: entry plan_status=%s steps=%d",
+            "entry plan_status=%s steps=%d",
             state.plan.status,
             len(state.plan.step_list),
         )
@@ -161,7 +161,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
             ),
         }
         self.logger.debug(
-            "OperationalEvaluator._get_prompt_variables: evidence goal_chars=%d "
+            "evidence goal_chars=%d "
             "observations_chars=%d executed_tools_chars=%d batch_steps=%s",
             len(goal_text),
             len(variables["observations"]),
@@ -234,7 +234,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
         :returns: An error description, or ``None`` when consistent.
         """
         self.logger.debug(
-            "OperationalEvaluator._validate_result: entry overall=%s evaluations=%d",
+            "entry overall=%s evaluations=%d",
             getattr(result, "overall", None),
             len(getattr(result, "evaluations", []) or []),
         )
@@ -275,7 +275,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
                 "and set plan_done or abort"
             )
         self.logger.debug(
-            "OperationalEvaluator._validate_result: validate errors=%s",
+            "validate errors=%s",
             errors,
         )
         return "; ".join(errors) if errors else None
@@ -294,8 +294,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
         otherwise the plan is sent back to the Planner (post-retry fallback).
         """
         self.logger.debug(
-            "OperationalEvaluator._update_state: entry overall=%s evaluations=%d "
-            "plan_status=%s",
+            "entry overall=%s evaluations=%d plan_status=%s",
             result.overall,
             len(result.evaluations),
             state.plan.status,
@@ -307,7 +306,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
         # silently continue the loop: escalate deterministically to a replan for
         # the current step, or abort when there is none.
         self.logger.debug(
-            "OperationalEvaluator._update_state: empty_evaluation=%s",
+            "empty_evaluation=%s",
             not result.evaluations and not result.overall,
         )
         if not result.evaluations and result.overall == "":
@@ -333,7 +332,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
         for verdict in result.evaluations:
             number = verdict.step_number
             self.logger.debug(
-                "OperationalEvaluator._update_state: verdict step=%d verdict=%s",
+                "verdict step=%d verdict=%s",
                 number,
                 verdict.verdict,
             )
@@ -352,8 +351,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
             step = by_number.get(number)
             if step is None:
                 self.logger.warning(
-                    "OperationalEvaluator._update_state: verdict for unknown step "
-                    "%d ignored",
+                    "verdict for unknown step %d ignored",
                     number,
                 )
                 continue
@@ -376,8 +374,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
         # step left; an unneeded pending step must be judged ``step_skipped``.
         pending = [s for s in plan.step_list if s.status == "pending"]
         self.logger.debug(
-            "OperationalEvaluator._update_state: overall branch overall=%s "
-            "pending_steps=%s",
+            "overall branch overall=%s pending_steps=%s",
             result.overall,
             [s.step_number for s in pending],
         )
@@ -435,8 +432,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
         # and lets the gate fire, so a readiness issue can never turn into a
         # failed run.
         self.logger.debug(
-            "OperationalEvaluator._update_state: review_readiness=%s "
-            "upcoming_review=%s",
+            "review_readiness=%s upcoming_review=%s",
             result.review_readiness,
             self._upcoming_review(plan),
         )
@@ -511,7 +507,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
         assert ctx.result is not None
         result = ctx.result
         self.logger.debug(
-            "OperationalEvaluator._get_inspect: entry result_type=%s",
+            "entry result_type=%s",
             type(result).__name__,
         )
         details: dict[str, Any]
@@ -542,7 +538,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
             )
             if retry_step is not None:
                 self.logger.debug(
-                    "OperationalEvaluator._get_inspect: retry step=%d attempt=%d/%d",
+                    "retry step=%d attempt=%d/%d",
                     retry_step,
                     retry_attempts[retry_step],
                     self.max_step_attempts,
@@ -585,7 +581,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
         """
         plan = state.plan
         self.logger.debug(
-            "OperationalEvaluator._get_status: entry plan_status=%s steps=%d",
+            "entry plan_status=%s steps=%d",
             plan.status,
             len(plan.step_list),
         )
@@ -604,7 +600,7 @@ class OperationalEvaluator(BaseLLMNode[KleaAgentState, EvaluationSchema]):
     def _get_default_error_result(self, ctx: Any) -> EvaluationSchema:
         """Return an empty evaluation; ``_update_state`` escalates to replan."""
         self.logger.error(
-            "OperationalEvaluator._get_default_error_result: evaluation failed; "
+            "evaluation failed; "
             "returning empty evaluation so _update_state escalates to a replan"
         )
         return EvaluationSchema()
