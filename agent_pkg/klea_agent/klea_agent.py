@@ -658,6 +658,9 @@ class KleaAgent(BaseLangGraph):
 
     def _scientific_mode(self, state) -> bool:
         """Return True when the resolved mode is scientific."""
+        self.logger.debug(
+            f"{getattr(getattr(state, 'mode', None), 'resolved', 'general') = }"
+        )
         return (
             getattr(getattr(state, "mode", None), "resolved", "general") == "scientific"
         )
@@ -677,18 +680,21 @@ class KleaAgent(BaseLangGraph):
     async def _planner_execution_router(self, state) -> str:
         target = await self._planner_router(state)
         if target in ("tool", "reasoning") and self._scientific_mode(state):
+            self.logger.debug(f"{target = }")
             return self._retrieving_evidence_node.label
         return target
 
     async def _review_execution_router(self, state) -> str:
         target = await self._review_router(state)
         if target in ("tool", "reasoning") and self._scientific_mode(state):
+            self.logger.debug(f"{target = }")
             return self._retrieving_evidence_node.label
         return target
 
     async def _evaluation_execution_router(self, state) -> str:
         target = await self._evaluation_router(state)
         if target in ("tool", "reasoning") and self._scientific_mode(state):
+            self.logger.debug(f"{target = }")
             return self._retrieving_evidence_node.label
         if target != "needs_input" and self._plan_needs_input(state):
             return "needs_input"
@@ -747,12 +753,14 @@ class KleaAgent(BaseLangGraph):
         """Wrap the triage node's router and gate the evaluate outcome."""
         target = await self._triage_router_node.execute(state)
         if target == "evaluate" and self._scientific_mode(state):
+            self.logger.debug(f"{target = }")
             return self._verifying_claims_node.label
         return target
 
     def _reasoning_router(self, state) -> str:
         """Send reasoning output through the claim gate when scientific."""
         if self._scientific_mode(state):
+            self.logger.debug("reasoning claim gate active")
             return self._verifying_claims_node.label
         return "evaluate"
 
@@ -953,6 +961,7 @@ class KleaAgent(BaseLangGraph):
         )
 
         # Operating mode (ADR-0030): decide at task entry, before any work.
+        self.logger.debug("resolving scientific-mode source availability")
         # Scientific mode needs a configured catalogue plus at least one usable
         # retrieval backend: the vector stores (``stores``) or the BM25 stores.
         # BM25 needs no embedding model, so a BM25-only deployment still
@@ -1060,6 +1069,7 @@ class KleaAgent(BaseLangGraph):
             self._reset_state_node.label, self._reset_state_node.execute
         )
 
+        self.logger.debug("wiring scientific-mode nodes (ADR-0065)")
         # Scientific-mode nodes (ADR-0065): ``Retrieving evidence`` decides,
         # per routed step, whether evidence is required, the catalogue domain
         # and the query, and performs the lookup; ``Verifying claims`` writes
