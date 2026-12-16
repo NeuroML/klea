@@ -85,7 +85,7 @@ class ReviewProgress(BaseLLMNode[KleaAgentState, ReviewProgressSchema]):
         """
         has_work = bool(state.work_since_review())
         self.logger.debug(
-            "ReviewProgress._pre_exec: branch has_work=%s -> %s",
+            "branch has_work=%s -> %s",
             has_work,
             "run digest" if has_work else "skip (no work since last review)",
         )
@@ -119,8 +119,7 @@ class ReviewProgress(BaseLLMNode[KleaAgentState, ReviewProgressSchema]):
             "progress_observations": state.work_since_review_text(),
         }
         self.logger.debug(
-            "ReviewProgress._get_prompt_variables: entry review_step=%s "
-            "goal_chars=%d observations_chars=%d",
+            "entry review_step=%s goal_chars=%d observations_chars=%d",
             review_step,
             len(goal_text),
             len(variables["progress_observations"]),
@@ -134,8 +133,7 @@ class ReviewProgress(BaseLLMNode[KleaAgentState, ReviewProgressSchema]):
         """Write the digest into the transient ``review_progress`` slot."""
         summary = result.summary.strip()
         self.logger.debug(
-            "ReviewProgress._update_state: parsed digest summary_chars=%d "
-            "summary_empty=%s",
+            "parsed digest summary_chars=%d summary_empty=%s",
             len(summary),
             not summary,
         )
@@ -170,7 +168,6 @@ class ReviewProgress(BaseLLMNode[KleaAgentState, ReviewProgressSchema]):
     def _get_default_error_result(self, ctx: Any) -> ReviewProgressSchema:
         """Return an empty digest; the gate still fires with the plan alone."""
         self.logger.error(
-            "ReviewProgress._get_default_error_result: returning empty digest; "
-            "the gate will fire with the plan alone"
+            "returning empty digest; the gate will fire with the plan alone"
         )
         return ReviewProgressSchema()
