@@ -673,6 +673,98 @@ class TestPermissionPanelHelpers:
         )
         assert "Detected token: /dev/null" in hint
 
+    @staticmethod
+    def _bold_text(rendered: Text) -> set[str]:
+        """Return the plain substrings *rendered* carries in a bold span."""
+        return {
+            rendered.plain[span.start : span.end]
+            for span in rendered.spans
+            if "bold" in str(span.style)
+        }
+
+    def test_hint_renderable_bolds_key_labels_for_both_tiers(self):
+        """Detected and declared requests bold every field heading."""
+        request = {
+            "tool": "run_command",
+            "argument": "command",
+            "raw": "/dev/null",
+            "argument_preview": "tee x > /dev/null",
+            "preview_token_start": 8,
+            "preview_token_end": 17,
+            "preview_omitted_before": 0,
+            "preview_omitted_after": 0,
+        }
+        tiers = (
+            {"confidence": "guess", "source": "value:command"},
+            {
+                "confidence": "declared",
+                "confidence_reason": "declared by the tool",
+                "source": "checkpaths:path",
+            },
+        )
+        for tier in tiers:
+            rendered = PermissionPanel._hint_renderable({**request, **tier})
+            assert isinstance(rendered, Text)
+            bold = self._bold_text(rendered)
+            for label in ("Tool: ", "Argument: ", "Detected path: ", "Context: "):
+                assert label in bold
+
+    def test_hint_fallback_bolds_key_labels_for_both_tiers(self):
+        """The no-offsets fallback is styled text with bold key labels."""
+        request = {
+            "tool": "run_command",
+            "argument": "command",
+            "raw": "/etc/hosts",
+            "preview_token_start": -1,
+            "preview_token_end": -1,
+        }
+        tiers = (
+            {"confidence": "guess", "source": "value:command"},
+            {"confidence": "declared", "source": "checkpaths:path"},
+        )
+        for tier in tiers:
+            full = {**request, **tier}
+            rendered = PermissionPanel._hint_renderable(full)
+            assert isinstance(rendered, Text)
+            bold = self._bold_text(rendered)
+            assert "run_command" in bold
+            assert "command" in bold
+            assert "Source: " in bold
+            assert rendered == PermissionPanel._hint(full)
+
+    def test_hint_fallback_bolds_the_detected_token_label(self):
+        """The fallback's detected-token heading is bold as well."""
+        request = {
+            "tool": "run_command",
+            "argument": "command",
+            "raw": "/etc/hosts",
+            "preview_token_start": -1,
+            "preview_token_end": -1,
+            "confidence": "guess",
+            "source": "value:command",
+        }
+        rendered = PermissionPanel._hint_renderable(request)
+        assert "Detected token: /etc/hosts" in rendered
+        assert "Detected token: " in self._bold_text(rendered)
+
+    def test_coverage_bolds_the_key_label(self):
+        coverage = PermissionPanel._coverage(
+            {"covered_paths_display": ["/tmp/a", "/tmp/b"]}
+        )
+        assert isinstance(coverage, Text)
+        assert "Covers:" in self._bold_text(coverage)
+        assert coverage == "Covers:\n- /tmp/a\n- /tmp/b"
+
+    def test_scope_bolds_the_key_label(self):
+        from klea_utils.ui.tui.components.hitl import _permission_scope
+
+        scope = _permission_scope(
+            {"kind": "outside", "path": "/tmp/x/file.txt", "directory": "/tmp/x"}
+        )
+        assert isinstance(scope, Text)
+        assert "Session approval covers: " in self._bold_text(scope)
+        assert scope == "Session approval covers: /tmp/x"
+
     def test_coverage_lists_multiple_paths(self):
         coverage = PermissionPanel._coverage(
             {"covered_paths_display": ["/tmp/a", "/tmp/b"]}
@@ -735,7 +827,7 @@ class TestPermissionPanelHelpers:
         }
         rendered = PermissionPanel._hint_renderable(request)
 
-        assert isinstance(rendered, str)
+        assert isinstance(rendered, Text)
         assert rendered == PermissionPanel._hint(request)
 
 

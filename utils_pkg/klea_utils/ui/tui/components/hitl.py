@@ -413,12 +413,36 @@ def _permission_directory_display(request: Mapping[str, Any]) -> str:
     return str(request.get("directory_display") or request.get("directory", ""))
 
 
-def _permission_scope(request: Mapping[str, Any]) -> str:
+class _HintText(Text):
+    """A Rich :class:`~rich.text.Text` that also answers plain-string checks.
+
+    The path-check helpers return styled text so every key label is bold,
+    while ``in``/``==`` against the plain string keeps the plain-text
+    contract callers and tests rely on.
+    """
+
+    def __contains__(self, other: object) -> bool:
+        if isinstance(other, str):
+            return other in self.plain
+        if isinstance(other, Text):
+            return other.plain in self.plain
+        return False
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, str):
+            return self.plain == other
+        return super().__eq__(other)
+
+
+def _permission_scope(request: Mapping[str, Any]) -> Text | str:
     """Return the session-approval scope when it differs from the target path."""
     path = str(request.get("path", ""))
     directory = str(request.get("directory", ""))
     if request.get("kind") != "sensitive" and path and directory and path != directory:
-        return f"Session approval covers: {_permission_directory_display(request)}"
+        scope = _HintText()
+        scope.append("Session approval covers: ", style="bold")
+        scope.append(_permission_directory_display(request))
+        return scope
     return ""
 
 
@@ -479,7 +503,47 @@ class PermissionPanel(HitlDecisionPanel):
         return detail
 
     @classmethod
-    def _hint_renderable(cls, request: Mapping[str, Any]) -> Text | str:
+    def _hint_text(cls, request: Mapping[str, Any]) -> Text:
+        """Return :meth:`_hint` as styled text with its key labels bold.
+
+        Same lines and values as the plain :meth:`_hint` so a request without
+        preview offsets (an older checkpoint) still renders with every key
+        label bold instead of an unstyled string.
+
+        :param request: A permission request dict.
+        :returns: A styled ``Text`` carrying the plain hint's content.
+        """
+        tool = str(request.get("tool", ""))
+        argument = str(request.get("argument", ""))
+        confidence = str(request.get("confidence", ""))
+        value = str(request.get("argument_preview") or request.get("raw", ""))
+        raw = str(request.get("raw_preview") or request.get("raw", ""))
+        source = str(request.get("source", ""))
+        text = _HintText()
+        if tool or argument:
+            text.append(tool, style="bold")
+            text.append(": ")
+            text.append(argument, style="bold")
+            text.append(f" = {value} ({confidence})")
+        if raw and (source.startswith("value:") or raw not in value):
+            if text.plain:
+                text.append("\n")
+            text.append("Detected token: ", style="bold")
+            text.append(raw)
+        if source:
+            if text.plain:
+                text.append("\n")
+            text.append("Source: ", style="bold")
+            text.append(source)
+        if request.get("kind") == "sensitive":
+            note = "Commonly holds credentials."
+            if text.plain:
+                text.append(" - ")
+            text.append(note)
+        return text
+
+    @classmethod
+    def _hint_renderable(cls, request: Mapping[str, Any]) -> Text:
         """Return the tool-call context as a styled :class:`rich.text.Text`.
 
         Keeps :meth:`_hint`'s plain-string contract for the fallback while
@@ -489,17 +553,16 @@ class PermissionPanel(HitlDecisionPanel):
         :meth:`rich.text.Text.stylize` at the request's
         ``preview_token_start``/``preview_token_end`` offsets, followed by an
         omission/line note.  A request that carries no token offsets (an older
-        checkpoint) falls back to the plain :meth:`_hint` string so the panel
-        still renders.
+        checkpoint) falls back to :meth:`_hint_text`, the same hint with its
+        key labels bold, so the panel still renders and reads alike.
 
         :param request: A permission request dict.
-        :returns: A styled ``Text``, or the plain :meth:`_hint` string when the
-            preview offsets are missing.
+        :returns: A styled ``Text`` whose key labels are bold.
         """
         token_start = request.get("preview_token_start", -1)
         token_end = request.get("preview_token_end", -1)
         if not isinstance(token_start, int) or token_start < 0:
-            return cls._hint(request)
+            return cls._hint_text(request)
 
         tool = str(request.get("tool", ""))
         argument = str(request.get("argument", ""))
@@ -522,7 +585,7 @@ class PermissionPanel(HitlDecisionPanel):
             f"{token_start = }\n{token_end = }\n{reason = }"
         )
 
-        text = Text()
+        text = _HintText()
         if tool:
             text.append("Tool: ", style="bold")
             text.append(f"{tool}\n")
@@ -543,15 +606,18 @@ class PermissionPanel(HitlDecisionPanel):
         return text
 
     @staticmethod
-    def _coverage(request: Mapping[str, Any]) -> str:
+    def _coverage(request: Mapping[str, Any]) -> Text | str:
         """Return the paths covered by this request's session approval."""
         paths = (
             request.get("covered_paths_display") or request.get("covered_paths") or []
         )
         if not isinstance(paths, list) or len(paths) < 2:
             return ""
-        lines = "\n".join(f"- {path}" for path in paths)
-        return f"Covers:\n{lines}"
+        coverage = _HintText()
+        coverage.append("Covers:", style="bold")
+        for path in paths:
+            coverage.append(f"\n- {path}")
+        return coverage
 
     @staticmethod
     def _options(request: Mapping[str, Any]) -> tuple[str, ...]:
