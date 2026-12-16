@@ -120,7 +120,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         """
         artefact_count = len(state.artefacts or {})
         self.logger.debug(
-            f"AnswerFromResults._get_prompt_variables: entry "
+            f"entry "
             f"{self._outcome(state) = }\n"
             f"{state.plan.status = }\n"
             f"{artefact_count = }"
@@ -143,7 +143,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         }
         artefact_keys = sorted((state.artefacts or {}).keys())
         self.logger.debug(
-            f"AnswerFromResults._get_prompt_variables: evidence "
+            f"evidence "
             f"{artefact_keys = }\n"
             f"{len(goal_text) = }\n"
             f"{len(variables['observations']) = }\n"
@@ -151,7 +151,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         )
         if state.mode.resolved == "scientific":
             self.logger.debug(
-                f"AnswerFromResults._get_prompt_variables: scientific "
+                f"scientific "
                 f"grounded/cited variant {state.mode.resolved = }\n"
                 f"{state.plan.status = }"
             )
@@ -185,17 +185,12 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         intent can re-plan without repeating the investigation.
         """
         self.logger.debug(
-            f"AnswerFromResults._update_state: entry "
-            f"{self._outcome(state) = }\n"
-            f"{len(result.answer.strip()) = }"
+            f"entry {self._outcome(state) = }\n{len(result.answer.strip()) = }"
         )
         answer = result.answer.strip() or self._fallback_answer(state)
         update: dict[str, Any] = {"message_for_user": answer}
         used_fallback = not result.answer.strip()
-        self.logger.debug(
-            f"AnswerFromResults._update_state: branch "
-            f"{self._outcome(state) = }\n{used_fallback = }"
-        )
+        self.logger.debug(f"branch {self._outcome(state) = }\n{used_fallback = }")
         if self._outcome(state) == "success":
             artefact = self._deliverable_artefact(state, answer)
             artefacts = dict(state.artefacts or {})
@@ -212,7 +207,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         )
         has_continuation_evidence = update.get("continuation_evidence") is not None
         self.logger.debug(
-            f"AnswerFromResults._update_state: processed "
+            f"processed "
             f"{len(answer) = }\n{artefact_ids = }\n"
             f"{has_continuation_evidence = }"
         )
@@ -296,10 +291,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         discarding it.  Blank output and broken JSON are not recovered --
         ``_update_state`` then falls back to the plan.
         """
-        self.logger.error(
-            "AnswerFromResults._get_default_error_result: synthesis failed; "
-            "attempting raw-prose recovery"
-        )
+        self.logger.error("synthesis failed; attempting raw-prose recovery")
         if ctx.output is not None:
             text = extract_llm_output_content(ctx.output).strip()
             if "</think>" in text:
@@ -310,7 +302,6 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
                 )
                 return AnswerSchema(answer=text)
         self.logger.warning(
-            "AnswerFromResults._get_default_error_result: no recoverable prose; "
-            "returning empty answer for the plan fallback"
+            "no recoverable prose; returning empty answer for the plan fallback"
         )
         return AnswerSchema()
