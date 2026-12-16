@@ -87,16 +87,14 @@ class ReasoningNode(BaseLLMNode[KleaAgentState, ReasoningSchema]):
     @override
     def _pre_exec(self, state: KleaAgentState, ctx: LLMNodeContext[Any]) -> bool:
         """Run only when there is a current plan step to reason about."""
-        self.logger.debug(
-            "ReasoningNode._pre_exec: entry plan_status=%s", state.plan.status
-        )
+        self.logger.debug("entry plan_status=%s", state.plan.status)
         return state.plan.current_step() is not None
 
     @override
     def _get_prompt_variables(self, state: KleaAgentState, ctx: Any) -> dict:
         """Format prompt with the goal, plan, current step and observations."""
         self.logger.debug(
-            "ReasoningNode._get_prompt_variables: entry plan_status=%s outputs=%d",
+            "entry plan_status=%s outputs=%d",
             state.plan.status,
             len(state.step_outputs or {}),
         )
@@ -145,7 +143,7 @@ class ReasoningNode(BaseLLMNode[KleaAgentState, ReasoningSchema]):
         step = current_step_key(state)
         conclusion = result.conclusion.strip()
         self.logger.debug(
-            "ReasoningNode._update_state: entry step=%s conclusion_empty=%s",
+            "entry step=%s conclusion_empty=%s",
             step,
             not conclusion,
         )
@@ -169,7 +167,7 @@ class ReasoningNode(BaseLLMNode[KleaAgentState, ReasoningSchema]):
             "messages_internal": [*state.messages_internal, AIMessage(content=message)],
         }
         self.logger.debug(
-            "ReasoningNode._update_state: processed step=%s conclusion_chars=%d attempts=%d",
+            "processed step=%s conclusion_chars=%d attempts=%d",
             step,
             len(conclusion),
             len(outputs[step]),
@@ -205,7 +203,5 @@ class ReasoningNode(BaseLLMNode[KleaAgentState, ReasoningSchema]):
     @override
     def _get_default_error_result(self, ctx: Any) -> ReasoningSchema:
         """Return an explicit failure conclusion so the step cannot pass silently."""
-        self.logger.error(
-            "ReasoningNode._get_default_error_result: returning failure conclusion"
-        )
+        self.logger.error("returning failure conclusion")
         return ReasoningSchema(conclusion=NO_CONCLUSION_FALLBACK)
