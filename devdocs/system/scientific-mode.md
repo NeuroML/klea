@@ -69,9 +69,11 @@ here:
    acceptance of the two foundational ones.
 2. Mode is not delivered through `client_context`.  The single authority is
    the checkpointed `Mode` in graph state, mutated by the `/mode` graph
-   command (the UI selectors dispatch that same command).  `client_context` is
-   a separate, loopback-only runtime carrier (cwd/env/interpreter) that is
-   explicitly never placed in graph state.
+   command (the UI selectors dispatch that same command); a run's `mode` in
+   `extra_state` is an optional request, and omitting it leaves the
+   checkpointed `Mode` intact (it is not a request for general).
+   `client_context` is a separate, loopback-only runtime carrier
+   (cwd/env/interpreter) that is explicitly never placed in graph state.
 3. The assurance literal implemented in state is `unverified`, not
    `unassured`; it defaults to `unverified` and is derived at the answer
    delivery node, so it becomes `verified` only for a fully verified

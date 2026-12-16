@@ -255,6 +255,12 @@ layer, not by nodes.
   ``GET /chat/{user_id}/{chat_id}/events`` endpoint mirrors the ``context``
   hydration endpoint, and both delete paths purge ``chat_events``.  See
   ``system/streams.md`` and ``system/api-sse-sequence.md``.
+* Update (2026-12-01): the API boundary treats the payload ``mode`` as an
+  optional *request*: ``_extra_state`` in ``agent_pkg/klea_agent/api/chat.py``
+  adds ``mode.requested`` only when the client explicitly sends one, so
+  omitting it leaves the checkpointed ``Mode`` intact (it is not a request for
+  general).  The UI's ``query_extra`` sync after a reload (the note above)
+  remains useful but is no longer required to prevent a silent reset.
 * Amended ``2026-09-14``: the shared cross-app state fields are factored
   into ``klea_utils.graph.state.BaseGraphSchema``; ``KleaAgentState`` and
   ``RAGState`` subclass it and add their own fields.  See
