@@ -61,6 +61,40 @@ NO_CLAIM_DISPUTE = (
 )
 
 
+def _claim_notice_lines(
+    round_records: dict[int, list[ClaimVerification]],
+    update: dict[str, Any],
+) -> list[str]:
+    """Return the per-step notice lines for one claim-verification round."""
+    lines: list[str] = []
+    for step_number in sorted(round_records):
+        records = round_records[step_number]
+        unverified = [record for record in records if record.verdict == "unverified"]
+        verified = [record for record in records if record.verdict == "verified"]
+        if unverified:
+            reason = next(
+                (
+                    record.reason.strip()
+                    for record in unverified
+                    if record.reason.strip()
+                ),
+                "",
+            )
+            line = f"Step {step_number}: unverified ({len(unverified)} unverified)"
+            if verified:
+                line += f", {len(verified)} verified"
+            if reason:
+                line = f"{line} - {reason}"
+            lines.append(line)
+        elif verified:
+            lines.append(f"Step {step_number}: verified ({len(verified)} claim(s))")
+        else:
+            lines.append(f"Step {step_number}: recorded (no verdict)")
+    if update.get("plan"):
+        lines.append("Overall: cannot ground - needs input")
+    return lines
+
+
 def _selected_steps(state: KleaAgentState) -> list[Any]:
     """Return the plan steps this invocation verifies: one homogeneous round.
 
@@ -662,4 +696,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                 ctx.inspect_payload = payload
             except (AttributeError, ValueError):
                 self.logger.debug("per-run context refused the inspection payload")
+        notice_lines = _claim_notice_lines(round_records, update)
+        if notice_lines:
+            self._emit_notice("\n".join(notice_lines))
         return update

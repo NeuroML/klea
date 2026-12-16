@@ -468,6 +468,57 @@ def _blocked_plan_update(state: Any, step_numbers: list[int]) -> dict[str, Any]:
     return {"plan": new_plan}
 
 
+def _evidence_notice_lines(state: Any, update: dict[str, Any]) -> list[str]:
+    """Return the per-step notice lines for one evidence round.
+
+    One line per selected step in step order: a missing decision, an exempt
+    step, a retrieved source, a failed lookup below the cap, or a step
+    blocked at the cap.
+
+    :param state: The graph state holding the plan.
+    :param update: The state update :meth:`RetrievingEvidence.retrieve`
+        returned.
+    :returns: The notice lines, or an empty list when there is nothing to
+        report.
+    """
+    records = dict(update.get("step_evidence", {}) or {})
+    lines: list[str] = []
+    for step in _selected_steps(state):
+        number = int(_field(step, "step_number", 0) or 0)
+        record = records.get(number)
+        if record is None:
+            lines.append(f"Step {number}: no evidence decision returned")
+            continue
+        if not bool(_field(record, "required", True)):
+            lines.append(f"Step {number}: evidence not required")
+            continue
+        entries = list(_field(record, "evidence", []) or [])
+        attempts = int(_field(record, "attempts", 0) or 0)
+        found = next(
+            (
+                entry
+                for entry in reversed(entries)
+                if not bool(_field(entry, "failed", False))
+            ),
+            None,
+        )
+        if found is not None:
+            file_name = str(_field(found, "file_name", "") or "")
+            domain = str(
+                _field(found, "domain", "") or _field(record, "domain", "") or ""
+            )
+            location = f"{file_name} from {domain}".strip()
+            lines.append(f"Step {number}: retrieved {location}".strip())
+        elif attempts >= MAX_RETRIEVALS:
+            lines.append(f"Step {number}: blocked after {attempts} attempts")
+        else:
+            lines.append(
+                f"Step {number}: no evidence found "
+                f"(attempt {attempts}/{MAX_RETRIEVALS})"
+            )
+    return lines
+
+
 class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
     """Decide and retrieve the round's supporting evidence.
 
@@ -984,4 +1035,8 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 ctx.inspect_payload = payload
             except (AttributeError, ValueError):
                 self.logger.debug("per-run context refused the inspection payload")
+        if update.get("step_evidence"):
+            notice_lines = _evidence_notice_lines(state, update)
+            if notice_lines:
+                self._emit_notice("\n".join(notice_lines))
         return update
