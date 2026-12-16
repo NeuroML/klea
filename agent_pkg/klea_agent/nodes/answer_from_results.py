@@ -119,11 +119,10 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         stays off for this node).
         """
         self.logger.debug(
-            "AnswerFromResults._get_prompt_variables: entry outcome=%s "
-            "plan_status=%s artefacts=%d",
-            self._outcome(state),
-            state.plan.status,
-            len(state.artefacts or {}),
+            f"entry "
+            f"{self._outcome(state) = }\n"
+            f"{state.plan.status = }\n"
+            f"{artefact_count = }"
         )
         goal_text = state.goal.goal or "(none)"
         if state.goal.success_criteria:
@@ -142,13 +141,18 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
             "observations": state.observations_text(),
         }
         self.logger.debug(
-            "AnswerFromResults._get_prompt_variables: evidence artefacts=%s "
-            "goal_chars=%d observations_chars=%d artefacts_chars=%d",
-            sorted((state.artefacts or {}).keys()),
-            len(goal_text),
-            len(variables["observations"]),
-            len(variables["artefacts"]),
+            f"evidence "
+            f"{artefact_keys = }\n"
+            f"{len(goal_text) = }\n"
+            f"{len(variables['observations']) = }\n"
+            f"{len(variables['artefacts']) = }"
         )
+        if state.mode.resolved == "scientific":
+            self.logger.debug(
+                f"scientific "
+                f"grounded/cited variant {state.mode.resolved = }\n"
+                f"{state.plan.status = }"
+            )
         return variables
 
     def _outcome_details(self, state: KleaAgentState) -> str:
@@ -179,17 +183,12 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         intent can re-plan without repeating the investigation.
         """
         self.logger.debug(
-            "AnswerFromResults._update_state: entry outcome=%s answer_chars=%d",
-            self._outcome(state),
-            len(result.answer.strip()),
+            f"entry {self._outcome(state) = }\n{len(result.answer.strip()) = }"
         )
         answer = result.answer.strip() or self._fallback_answer(state)
         update: dict[str, Any] = {"message_for_user": answer}
-        self.logger.debug(
-            "AnswerFromResults._update_state: branch outcome=%s used_fallback=%s",
-            self._outcome(state),
-            not result.answer.strip(),
-        )
+        used_fallback = not result.answer.strip()
+        self.logger.debug(f"branch {self._outcome(state) = }\n{used_fallback = }")
         if self._outcome(state) == "success":
             artefact = self._deliverable_artefact(state, answer)
             artefacts = dict(state.artefacts or {})
@@ -205,11 +204,9 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
             answer, artefact_ids=artefact_ids
         )
         self.logger.debug(
-            "AnswerFromResults._update_state: processed answer_chars=%d "
-            "artefact_ids=%s continuation_evidence=%s",
-            len(answer),
-            sorted((update.get("artefacts") or state.artefacts or {}).keys()),
-            update.get("continuation_evidence") is not None,
+            f"processed "
+            f"{len(answer) = }\n{artefact_ids = }\n"
+            f"{has_continuation_evidence = }"
         )
         return update
 
@@ -291,10 +288,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         discarding it.  Blank output and broken JSON are not recovered --
         ``_update_state`` then falls back to the plan.
         """
-        self.logger.error(
-            "AnswerFromResults._get_default_error_result: synthesis failed; "
-            "attempting raw-prose recovery"
-        )
+        self.logger.error("synthesis failed; attempting raw-prose recovery")
         if ctx.output is not None:
             text = extract_llm_output_content(ctx.output).strip()
             if "</think>" in text:
@@ -305,7 +299,6 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
                 )
                 return AnswerSchema(answer=text)
         self.logger.warning(
-            "AnswerFromResults._get_default_error_result: no recoverable prose; "
-            "returning empty answer for the plan fallback"
+            "no recoverable prose; returning empty answer for the plan fallback"
         )
         return AnswerSchema()
