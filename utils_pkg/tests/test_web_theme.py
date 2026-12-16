@@ -293,11 +293,14 @@ def test_install_theme_applies_custom_tokens_and_colors(monkeypatch):
     added: list[str] = []
 
     class FakeDark:
+        def __init__(self, value=None):
+            self.value = value
+
         def bind_value(self, *args, **kwargs):
             pass
 
     monkeypatch.setattr(theme_module.ui, "add_css", lambda css: added.append(css))
-    monkeypatch.setattr(theme_module.ui, "dark_mode", lambda: FakeDark())
+    monkeypatch.setattr(theme_module.ui, "dark_mode", FakeDark)
     monkeypatch.setattr(theme_module, "user_storage_or_none", lambda: None)
     monkeypatch.setattr(theme_module, "_INCLUDE_COLORS_CSS", False)
 
@@ -318,6 +321,65 @@ def test_install_theme_applies_custom_tokens_and_colors(monkeypatch):
     assert "--klea-surface: #010101;" in joined
     assert "--q-primary: #64b5f6 !important;" not in joined
     assert isinstance(ctx.dark, FakeDark)
+    # With no user storage the widget stays in auto mode (``None``).
+    assert ctx.dark.value is None
+
+
+def _install_theme_with_storage(monkeypatch, storage: dict[str, object]):
+    """Install the web theme against *storage* as the user-storage stand-in.
+
+    Returns the fake page context, whose ``dark`` attribute stands in for
+    ``ui.dark_mode`` so callers can assert which explicit value it received.
+    """
+    pytest.importorskip("nicegui")
+    import klea_utils.ui.web.nicegui.components.theme as theme_module
+    from klea_utils.ui.web.nicegui.components.context import PageContext
+
+    class FakeDark:
+        def __init__(self, value=None):
+            self.value = value
+
+        def bind_value(self, target_object=None, target_name=None, **_kwargs):
+            # Mirror NiceGUI: a binding only pushes an already stored value.
+            if isinstance(target_object, dict) and target_name in target_object:
+                self.value = target_object[target_name]
+
+        def set_value(self, value):
+            self.value = value
+
+    class FakeCtx:
+        dark = None
+
+    monkeypatch.setattr(theme_module.ui, "add_css", lambda *a, **k: None)
+    monkeypatch.setattr(theme_module.ui, "dark_mode", FakeDark)
+    monkeypatch.setattr(theme_module, "user_storage_or_none", lambda: storage)
+    monkeypatch.setattr(theme_module, "_INCLUDE_COLORS_CSS", False)
+
+    ctx = FakeCtx()
+    cfg = ThemeConfig(light={"--klea-surface": "#fafafa"})
+    theme_module.install_theme(cast(PageContext, ctx), theme=cfg)
+    return ctx
+
+
+def test_install_theme_fresh_session_keeps_auto_dark_mode(monkeypatch):
+    """A fresh session yields auto (``None``) and no seeded ``False``."""
+    store: dict[str, object] = {}
+
+    ctx = _install_theme_with_storage(monkeypatch, store)
+
+    assert ctx.dark.value is None
+    assert store.get("dark_mode") is None
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_install_theme_applies_stored_dark_mode(monkeypatch, stored):
+    """A stored explicit light/dark choice still drives the widget."""
+    store: dict[str, object] = {"dark_mode": stored}
+
+    ctx = _install_theme_with_storage(monkeypatch, store)
+
+    assert ctx.dark.value is stored
+    assert store["dark_mode"] is stored
 
 
 def test_apply_app_colors_from_env_uses_app_colors(monkeypatch):

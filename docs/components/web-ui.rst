@@ -237,6 +237,18 @@ exits with status 1 without starting the web server.
 
 An omitted or empty ``--theme`` keeps the current default theming.
 
+Dark mode
+---------
+
+The web client follows the operating system's colour-scheme preference by
+default: it opens in auto mode, NiceGUI's ``ui.dark_mode()`` with no explicit
+value, and switches between light and dark as the system preference changes.
+The header's dark-mode button pins an explicit choice -- the first click from
+auto selects dark, and later clicks flip between explicit dark and explicit
+light -- and stores it in the browser's user storage so the choice is restored
+on the next visit.  An explicit choice overrides the system preference; a
+fresh session with nothing stored stays in auto mode.
+
 Header logo
 -----------
 

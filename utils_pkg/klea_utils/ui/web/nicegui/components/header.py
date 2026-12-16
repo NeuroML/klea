@@ -167,8 +167,14 @@ def attach_header(ctx: PageContext) -> None:
         ui.space()
 
         def _toggle_dark():
-            """Flip the dark-mode flag in ``app.storage.user``."""
-            ctx.dark.value = not ctx.dark.value
+            """Toggle between explicit dark and light modes.
+
+            From auto mode (``None``, following the system preference) the
+            first click pins explicit dark mode (``True``); subsequent clicks
+            flip between ``True`` and ``False``.  ``DarkMode.toggle()`` is not
+            used because it raises a ``ValueError`` when the value is ``None``.
+            """
+            ctx.dark.value = True if ctx.dark.value is None else not ctx.dark.value
             logger.debug("toggled dark mode: value=%s", ctx.dark.value)
 
         ui.button(icon="dark_mode", on_click=_toggle_dark).props(

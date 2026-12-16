@@ -4,11 +4,11 @@
     "primary": "#37abc8",
     "secondary": "#ffffff",
     "dark": "#434343",
-    "dark_page": "#323232"
+    "dark_page": "#434343"
   },
   "light": {},
   "dark": {
-    "--q-dark-page": "#323232",
+    "--q-dark-page": "#434343",
     "--klea-control": "#a8a5a5",
     "--klea-muted": "#989898",
     "--klea-hint": "#999CA0",

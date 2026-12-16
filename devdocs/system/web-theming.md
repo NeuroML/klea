@@ -370,8 +370,10 @@ When `colors.primary` is supplied and no dark `--q-primary` token is given,
 the built-in dark-mode `--q-primary` fallback (`#64b5f6`) is suppressed so
 the custom primary is not masked; an explicit dark `--q-primary` token still
 wins.  Precedence is: CLI `--theme` > `KLEA_WEB_THEME` environment variable >
-built-in defaults.  The existing persistent `ui.dark_mode()` behaviour is
-unchanged.
+built-in defaults.  Unless the user has an explicit stored preference, the UI follows the
+system colour-scheme preference (NiceGUI `ui.dark_mode()` auto mode, value
+`None`); the header toggle pins and persists an explicit light/dark
+override in `app.storage.user`.
 
 ## Adding a themed control (checklist)
 

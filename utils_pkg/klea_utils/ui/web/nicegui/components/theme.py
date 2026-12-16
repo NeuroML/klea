@@ -507,8 +507,10 @@ def install_theme(ctx: PageContext, theme: ThemeConfig | None = None) -> None:
     """Install the page CSS overrides and persistent dark mode.
 
     Binds the dark-mode flag to ``app.storage.user["dark_mode"]`` when
-    storage is available, and stores the resulting ``ui.dark_mode``
-    element on ``ctx.dark`` for the header toggle.
+    storage is available; without a stored choice the widget starts in
+    auto mode (``None``, following the system preference), and explicit
+    toggles persist.  Stores the resulting ``ui.dark_mode`` element on
+    ``ctx.dark`` for the header toggle.
 
     :param ctx: The shared page context.
     :param theme: An optional loaded custom theme.  When ``None`` the theme
@@ -516,10 +518,11 @@ def install_theme(ctx: PageContext, theme: ThemeConfig | None = None) -> None:
     """
     _add_css_overrides(theme if theme is not None else _resolve_theme())
 
-    dark = ui.dark_mode()
+    dark = ui.dark_mode(None)
     ctx.dark = dark
     store = user_storage_or_none()
     if store is not None:
-        if "dark_mode" not in store:
-            store["dark_mode"] = False
+        # Start in auto mode (``None``) when the user has no stored
+        # preference: an absent key is skipped by the lazy binding instead
+        # of being seeded with ``False``.
         dark.bind_value(store, "dark_mode")

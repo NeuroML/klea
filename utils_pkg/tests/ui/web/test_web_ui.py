@@ -239,6 +239,34 @@ async def test_exit_dialog_cancel_keeps_the_server_running(utils_user, monkeypat
     assert shutdown_calls == []
 
 
+async def test_header_dark_mode_defaults_to_auto_and_toggle_persists(utils_user):
+    """A fresh session starts in auto; header clicks pin explicit modes."""
+    from nicegui import app
+
+    await utils_user.open("/")
+
+    dark_modes = list(utils_user.find(ui.dark_mode).elements)
+    assert len(dark_modes) == 1
+    dark = dark_modes[0]
+    assert dark.value is None
+    assert app.storage.user.get("dark_mode") is None
+
+    dark_buttons = _buttons_with(
+        utils_user,
+        lambda button: "dark_mode" in str(getattr(button, "_props", "")),
+    )
+    assert dark_buttons
+    dark_button = dark_buttons[0]
+
+    UserInteraction(utils_user, {dark_button}, None).click()
+    assert await _wait_for(lambda: dark.value is True)
+    assert await _wait_for(lambda: app.storage.user.get("dark_mode") is True)
+
+    UserInteraction(utils_user, {dark_button}, None).click()
+    assert await _wait_for(lambda: dark.value is False)
+    assert await _wait_for(lambda: app.storage.user.get("dark_mode") is False)
+
+
 async def test_hitl_input_form_separates_consecutive_question_sets(
     fake_backend, utils_user
 ):
