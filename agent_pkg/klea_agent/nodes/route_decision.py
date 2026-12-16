@@ -104,8 +104,7 @@ class RouteDecision(BaseLLMNode[KleaAgentState, RouteSchema]):
         answers instead of deciding ``task`` again.
         """
         self.logger.debug(
-            "RouteDecision._get_prompt_variables: entry query_chars=%d "
-            "history_messages=%d forced_chat=%s plan_status=%s",
+            "entry query_chars=%d history_messages=%d forced_chat=%s plan_status=%s",
             len(state.query),
             len(state.messages),
             state.plan.status == "chat",
@@ -131,8 +130,7 @@ class RouteDecision(BaseLLMNode[KleaAgentState, RouteSchema]):
             "forced_chat_block": self._optional_section("Planner override", override),
         }
         self.logger.debug(
-            "RouteDecision._get_prompt_variables: built prompt query_chars=%d "
-            "forced_chat_block_chars=%d",
+            "built prompt query_chars=%d forced_chat_block_chars=%d",
             len(state.query),
             len(variables["forced_chat_block"]),
         )
@@ -151,24 +149,19 @@ class RouteDecision(BaseLLMNode[KleaAgentState, RouteSchema]):
         legitimately choose ``task``.
         """
         self.logger.debug(
-            "RouteDecision._validate_result: entry forced_chat=%s route=%s",
+            "entry forced_chat=%s route=%s",
             state.plan.status == "chat",
             getattr(result, "route", None),
         )
         if state.plan.status != "chat":
-            self.logger.debug(
-                "RouteDecision._validate_result: pass (normal entry; no forced chat)"
-            )
+            self.logger.debug("pass (normal entry; no forced chat)")
             return None
         if not isinstance(result, RouteSchema):
-            self.logger.warning(
-                "RouteDecision._validate_result: reject (expected a route decision)"
-            )
+            self.logger.warning("reject (expected a route decision)")
             return "expected a route decision"
         if result.route != "chat":
             self.logger.warning(
-                "RouteDecision._validate_result: reject (route=%s; forced chat "
-                "requires 'chat')",
+                "reject (route=%s; forced chat requires 'chat')",
                 result.route,
             )
             return (
@@ -176,12 +169,10 @@ class RouteDecision(BaseLLMNode[KleaAgentState, RouteSchema]):
                 "'chat' and put your conversational reply in 'answer'"
             )
         if not result.answer.strip():
-            self.logger.warning(
-                "RouteDecision._validate_result: reject (empty chat answer)"
-            )
+            self.logger.warning("reject (empty chat answer)")
             return "a chat reply is required; put the conversational answer in 'answer'"
         self.logger.debug(
-            "RouteDecision._validate_result: pass (chat answer_chars=%d)",
+            "pass (chat answer_chars=%d)",
             len(result.answer.strip()),
         )
         return None
@@ -202,7 +193,7 @@ class RouteDecision(BaseLLMNode[KleaAgentState, RouteSchema]):
         An empty answer is left for ``AnswerUser``'s fallback.
         """
         self.logger.debug(
-            "RouteDecision._update_state: entry plan_status=%s route=%s",
+            "entry plan_status=%s route=%s",
             state.plan.status,
             result.route,
         )
@@ -218,15 +209,14 @@ class RouteDecision(BaseLLMNode[KleaAgentState, RouteSchema]):
             if answer:
                 state_update["message_for_user"] = answer
             self.logger.debug(
-                "RouteDecision._update_state: branch forced-chat answer_chars=%d "
-                "has_answer=%s",
+                "branch forced-chat answer_chars=%d has_answer=%s",
                 len(answer),
                 bool(answer),
             )
             return state_update
 
         self.logger.debug(
-            "RouteDecision._update_state: branch normal route=%s answer_chars=%d",
+            "branch normal route=%s answer_chars=%d",
             result.route,
             len(result.answer),
         )
@@ -234,7 +224,7 @@ class RouteDecision(BaseLLMNode[KleaAgentState, RouteSchema]):
         if result.route == "chat" and result.answer.strip():
             state_update["message_for_user"] = result.answer.strip()
             self.logger.debug(
-                "RouteDecision._update_state: wrote inline chat answer (%d chars)",
+                "wrote inline chat answer (%d chars)",
                 len(result.answer.strip()),
             )
         return state_update
@@ -273,8 +263,5 @@ class RouteDecision(BaseLLMNode[KleaAgentState, RouteSchema]):
     @override
     def _get_default_error_result(self, ctx: Any) -> RouteSchema:
         """Default to ``continue`` when routing fails (fail-closed)."""
-        self.logger.error(
-            "RouteDecision._get_default_error_result: routing failed; "
-            "defaulting to continue (fail-closed)"
-        )
+        self.logger.error("routing failed; defaulting to continue (fail-closed)")
         return RouteSchema(route="continue")
