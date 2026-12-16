@@ -34,6 +34,8 @@ ALLOWED_TOKENS = frozenset(
         "--klea-bubble-tool",
         "--klea-bubble-system",
         "--klea-attention",
+        "--klea-header-bg",
+        "--klea-header-fg",
         "--q-primary",
         "--q-dark-page",
     }

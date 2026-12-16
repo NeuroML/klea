@@ -66,6 +66,21 @@ variable and never need paired light/dark rules.
 | `--klea-bubble-system` | `#eef1f6` | `#23272e` | system transcript block surface (a client command's output) |
 | `--q-primary` | `#1976D2` (Quasar default) | `#64b5f6` | primary brand colour |
 | `--q-dark-page` | n/a (light theme) | `#1d1d1d` | dark page background, set to match the `q-dark` panels/drawers |
+| `--klea-header-bg` | unset (falls back to `--q-primary`) | unset (falls back to `--q-primary`) | application header bar background (`.klea-header`) |
+| `--klea-header-fg` | unset (falls back to `#ffffff`) | unset (falls back to `#ffffff`) | application header text and icon colour (`.klea-header`) |
+
+The two `--klea-header-*` tokens are optional: they are not declared in
+`:root`, so a theme that omits them emits no rule and the `.klea-header` rule
+(inside the built-in `@layer overrides` sheet) uses
+`var(--klea-header-bg, var(--q-primary))` and
+`var(--klea-header-fg, #ffffff)`.  That keeps the header on the live Quasar
+primary (including a `colors.primary` override and the dark-mode primary
+lightening) with white text, exactly as before; a theme that sets either token
+overrides it.  `theme_css()` emits a `light` token under `:root` and a `dark`
+token under `body.body--dark` like the other `--klea-*` tokens, so the header
+can have different colours in each mode.  The rule carries `!important`
+because NiceGUI's `ui.header` colours the bar through a Quasar utility in the
+later `quasar_importants` layer, as described in the cascade-layer section.
 
 ### Derived role tokens (phase 2)
 
@@ -370,8 +385,10 @@ When `colors.primary` is supplied and no dark `--q-primary` token is given,
 the built-in dark-mode `--q-primary` fallback (`#64b5f6`) is suppressed so
 the custom primary is not masked; an explicit dark `--q-primary` token still
 wins.  Precedence is: CLI `--theme` > `KLEA_WEB_THEME` environment variable >
-built-in defaults.  The existing persistent `ui.dark_mode()` behaviour is
-unchanged.
+built-in defaults.  Unless the user has an explicit stored preference, the UI follows the
+system colour-scheme preference (NiceGUI `ui.dark_mode()` auto mode, value
+`None`); the header toggle pins and persists an explicit light/dark
+override in `app.storage.user`.
 
 ## Adding a themed control (checklist)
 

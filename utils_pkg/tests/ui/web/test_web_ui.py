@@ -239,6 +239,101 @@ async def test_exit_dialog_cancel_keeps_the_server_running(utils_user, monkeypat
     assert shutdown_calls == []
 
 
+async def test_header_dark_mode_defaults_to_auto_and_toggle_persists(utils_user):
+    """A fresh session starts in auto; header clicks pin explicit modes."""
+    from nicegui import app
+
+    await utils_user.open("/")
+
+    dark_modes = list(utils_user.find(ui.dark_mode).elements)
+    assert len(dark_modes) == 1
+    dark = dark_modes[0]
+    assert dark.value is None
+    assert app.storage.user.get("dark_mode") is None
+
+    dark_buttons = _buttons_with(
+        utils_user,
+        lambda button: "dark_mode" in str(getattr(button, "_props", "")),
+    )
+    assert dark_buttons
+    dark_button = dark_buttons[0]
+
+    UserInteraction(utils_user, {dark_button}, None).click()
+    assert await _wait_for(lambda: dark.value is True)
+    assert await _wait_for(lambda: app.storage.user.get("dark_mode") is True)
+
+    UserInteraction(utils_user, {dark_button}, None).click()
+    assert await _wait_for(lambda: dark.value is False)
+    assert await _wait_for(lambda: app.storage.user.get("dark_mode") is False)
+
+
+def _capture_theme_css(monkeypatch) -> list[str]:
+    """Record ``ui.add_css`` calls and reset the theme resolution cache."""
+    from klea_utils.ui.web.nicegui.components import theme as theme_module
+
+    added: list[str] = []
+    monkeypatch.setattr(
+        theme_module.ui, "add_css", lambda css, *a, **k: added.append(css)
+    )
+    monkeypatch.setattr(theme_module, "_THEME_RESOLVED", False)
+    monkeypatch.setattr(theme_module, "_ACTIVE_THEME", None)
+    monkeypatch.setattr(theme_module, "_INCLUDE_COLORS_CSS", False)
+    return added
+
+
+async def test_header_carries_themed_class_with_primary_defaults(
+    utils_user, monkeypatch
+):
+    """The header carries ``.klea-header`` and falls back to the primary."""
+    from klea_utils.web_theme import THEME_ENV_VAR
+
+    added = _capture_theme_css(monkeypatch)
+    monkeypatch.delenv(THEME_ENV_VAR, raising=False)
+
+    await utils_user.open("/")
+
+    headers = list(utils_user.find(ui.header).elements)
+    assert len(headers) == 1
+    assert "klea-header" in _class_names(headers[0])
+
+    joined = "\n".join(added)
+    # The base rule resolves the optional tokens with today's primary/white
+    # defaults, so no theme tokens are emitted when none is configured.
+    assert "var(--klea-header-bg, var(--q-primary))" in joined
+    assert "var(--klea-header-fg, #ffffff)" in joined
+    assert "--klea-header-bg:" not in joined
+    assert "--klea-header-fg:" not in joined
+
+
+async def test_header_applies_theme_configured_colours(
+    utils_user, monkeypatch, tmp_path
+):
+    """A theme's header colours are emitted and applied to the header."""
+    from klea_utils.web_theme import THEME_ENV_VAR
+
+    theme_file = tmp_path / "theme.json"
+    theme_file.write_text(
+        '{"name": "HeaderTest", '
+        '"light": {"--klea-header-bg": "#0b5fff", "--klea-header-fg": "#fefefe"}, '
+        '"dark": {"--klea-header-bg": "#101010", "--klea-header-fg": "#f0f0f0"}}',
+        encoding="utf-8",
+    )
+    added = _capture_theme_css(monkeypatch)
+    monkeypatch.setenv(THEME_ENV_VAR, str(theme_file))
+
+    await utils_user.open("/")
+
+    joined = "\n".join(added)
+    assert "--klea-header-bg: #0b5fff;" in joined
+    assert "--klea-header-fg: #fefefe;" in joined
+    assert "--klea-header-bg: #101010;" in joined
+    assert "--klea-header-fg: #f0f0f0;" in joined
+
+    headers = list(utils_user.find(ui.header).elements)
+    assert len(headers) == 1
+    assert "klea-header" in _class_names(headers[0])
+
+
 async def test_hitl_input_form_separates_consecutive_question_sets(
     fake_backend, utils_user
 ):
