@@ -511,7 +511,7 @@ async def test_permission_interrupt_outside_renders_and_submits(
     _send(agent_user, "Hello")
     await agent_user.should_see("Permission required", retries=50)
     await agent_user.should_see("Outside project path: /etc/hosts")
-    await agent_user.should_see("Session approval covers: /etc")
+    await agent_user.should_see("<b>Session approval covers:</b> /etc")
 
     # Structural guard, no layout or visual claim: the Submit control is a
     # descendant of the ask's pinned footer, which is itself inside the ask's
@@ -594,7 +594,85 @@ async def test_permission_long_path_is_truncated(fake_backend, agent_user):
     await agent_user.should_see("Permission required", retries=50)
     await agent_user.should_see("Outside project path: /home/user/aaa")
     await agent_user.should_see("chars omitted")
-    await agent_user.should_see("Session approval covers: /home/user")
+    await agent_user.should_see("<b>Session approval covers:</b> /home/user")
+
+
+def test_permission_scope_and_coverage_bold_key_labels():
+    """The scope and coverage HTML bold their key labels and escape values."""
+    from klea_utils.ui.web.nicegui.components.chat_area import (
+        _permission_coverage,
+        _permission_scope,
+    )
+
+    scope = _permission_scope(
+        {"kind": "outside", "path": "/tmp/<x>/file.txt", "directory": "/tmp/<x>"}
+    )
+    assert scope == "<b>Session approval covers:</b> /tmp/&lt;x&gt;"
+
+    coverage = _permission_coverage(
+        {"covered_paths_display": ["/tmp/a", "/tmp/<b>b</b>"]}
+    )
+    assert coverage == "<b>Covers:</b>\n- /tmp/a\n- /tmp/&lt;b&gt;b&lt;/b&gt;"
+
+
+def test_render_permission_hint_bolds_key_labels(monkeypatch):
+    """Both hint branches emit bold key labels with escaped values."""
+    from klea_utils.ui.web.nicegui.components import chat_area
+
+    rendered: list[tuple[str, str]] = []
+
+    class _Element:
+        def classes(self, *_args, **_kwargs):
+            return self
+
+        def style(self, *_args, **_kwargs):
+            return self
+
+    class _RecordingUI:
+        def html(self, content):
+            rendered.append(("html", str(content)))
+            return _Element()
+
+        def code(self, content, language=None):
+            rendered.append(("code", str(content)))
+            return _Element()
+
+        def label(self, content):
+            rendered.append(("label", str(content)))
+            return _Element()
+
+    monkeypatch.setattr(chat_area, "ui", _RecordingUI())
+
+    base = {
+        "tool": "run_command",
+        "argument": "command",
+        "raw": "/etc/<hosts>",
+        "argument_preview": "cat /etc/<hosts>",
+        "preview_omitted_before": 0,
+        "preview_omitted_after": 0,
+    }
+    tiers = (
+        {"confidence": "guess", "source": "value:command"},
+        {
+            "confidence": "declared",
+            "confidence_reason": "declared by the tool",
+            "source": "checkpaths:path",
+        },
+    )
+    branches = (
+        {"preview_token_start": 4, "preview_token_end": 16},
+        {"preview_token_start": -1, "preview_token_end": -1},
+    )
+    for offsets in branches:
+        for tier in tiers:
+            rendered.clear()
+            chat_area._render_permission_hint({**base, **offsets, **tier})
+            html_parts = [text for kind, text in rendered if kind == "html"]
+            assert "<b>Tool:</b> run_command" in html_parts
+            assert "<b>Argument:</b> command" in html_parts
+            assert any("<b>Context:</b>" in text for text in html_parts)
+            assert any("&lt;hosts&gt;" in text for text in html_parts)
+            assert not any("<hosts>" in text for text in html_parts)
 
 
 async def test_permission_coverage_lists_all_paths(fake_backend, agent_user):
@@ -703,7 +781,7 @@ async def test_permission_guess_offers_not_a_path(fake_backend, agent_user):
     # The tool call is shown for context, and the guess offers "Not a path".
     await agent_user.should_see("run_command")
     await agent_user.should_see("echo /tmp/")
-    await agent_user.should_see("Source: value:command")
+    await agent_user.should_see("<b>Source:</b> value:command")
     await agent_user.should_see("Not a path")
 
     agent_user.find("Not a path").click()

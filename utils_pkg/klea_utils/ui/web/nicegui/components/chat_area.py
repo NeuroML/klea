@@ -273,11 +273,16 @@ def _permission_directory_display(request: dict[str, Any]) -> str:
 
 
 def _permission_scope(request: dict[str, Any]) -> str:
-    """Return the session-approval scope when it differs from the target path."""
+    """Return the session-approval scope as HTML when it differs from the path.
+
+    The ``Session approval covers:`` key label is bold and the directory is
+    escaped because it names a model-provided path (ADR-0007).
+    """
     path = str(request.get("path", ""))
     directory = str(request.get("directory", ""))
     if request.get("kind") != "sensitive" and path and directory and path != directory:
-        return f"Session approval covers: {_permission_directory_display(request)}"
+        display = html.escape(_permission_directory_display(request))
+        return f"<b>Session approval covers:</b> {display}"
     return ""
 
 
@@ -309,32 +314,24 @@ def _permission_hint(request: dict[str, Any]) -> str:
     return detail
 
 
-def _permission_hint_parts(request: dict[str, Any]) -> dict[str, Any]:
-    """Return the structured parts of a permission hint (ADR-0007).
+def _permission_hint_data(request: dict[str, Any]) -> dict[str, Any]:
+    """Return the shared hint values for a path request (ADR-0007).
 
-    Splits the tool-call context into separately rendered elements so the web
-    form can show the tool, the argument, the detected token (with its
-    confidence reason) and the argument context with the token highlighted.
-    The context is escaped before it is embedded in HTML: it is a
-    model-provided argument value, never trusted markup.
-
-    Returns an empty mapping when the request carries no token offsets (an
-    older checkpoint), so the caller can fall back to the single-line
-    :func:`_permission_hint` text.
+    Reads the tool, the argument, the detected token with its confidence
+    reason and the bounded preview once, so the structured renderer and its
+    no-preview-offsets fallback show the same data.  The values are
+    model-provided and are escaped by the caller before HTML embedding.
 
     :param request: A serialized path request.
-    :returns: The hint parts, or ``{}`` when the preview offsets are missing.
+    :returns: The hint values; ``preview`` is the unescaped argument preview
+        and ``context_html`` is absent.
     """
-    token_start = request.get("preview_token_start", -1)
-    token_end = request.get("preview_token_end", -1)
-    if not isinstance(token_start, int) or token_start < 0:
-        return {}
-
     tool = str(request.get("tool", ""))
     argument = str(request.get("argument", ""))
     confidence = str(request.get("confidence", ""))
     reason = str(request.get("confidence_reason") or confidence)
     raw = str(request.get("raw_preview") or request.get("raw", ""))
+    source = str(request.get("source", ""))
     preview = str(request.get("argument_preview", ""))
     token_line = request.get("token_line", 1)
     if not isinstance(token_line, int) or token_line < 1:
@@ -345,30 +342,58 @@ def _permission_hint_parts(request: dict[str, Any]) -> dict[str, Any]:
         omitted_after if isinstance(omitted_after, int) else 0
     )
     total_lines = preview.count("\n") + 1
+    return {
+        "source": source,
+        "tool": tool,
+        "argument": argument,
+        "reason": reason,
+        "raw": raw,
+        "preview": preview,
+        "omitted": omitted,
+        "token_line": token_line,
+        "total_lines": total_lines,
+    }
+
+
+def _permission_hint_parts(request: dict[str, Any]) -> dict[str, Any]:
+    """Return the structured parts of a permission hint (ADR-0007).
+
+    Splits the tool-call context into separately rendered elements so the web
+    form can show the tool, the argument, the detected token (with its
+    confidence reason) and the argument context with the token highlighted.
+    The context is escaped before it is embedded in HTML: it is a
+    model-provided argument value, never trusted markup.
+
+    Returns an empty mapping when the request carries no token offsets (an
+    older checkpoint), so the caller can fall back to
+    :func:`_permission_hint_data`, which renders the same bold-key hint
+    without the highlighted context.
+
+    :param request: A serialized path request.
+    :returns: The hint parts, or ``{}`` when the preview offsets are missing.
+    """
+    token_start = request.get("preview_token_start", -1)
+    token_end = request.get("preview_token_end", -1)
+    if not isinstance(token_start, int) or token_start < 0:
+        return {}
+
+    parts = _permission_hint_data(request)
+    preview = str(parts.pop("preview"))
     start = min(token_start, len(preview))
     end = token_end if isinstance(token_end, int) and token_end > start else start
     end = min(end, len(preview))
     logger.debug(
-        f"Building permission hint parts\n{tool = }\n{argument = }\n"
-        f"{start = }\n{end = }\n{reason = }"
+        f"Building permission hint parts\n{parts['tool'] = }\n"
+        f"{parts['argument'] = }\n{start = }\n{end = }\n{parts['reason'] = }"
     )
-    context_html = (
+    parts["context_html"] = (
         html.escape(preview[:start])
         + "<mark><code>"
         + html.escape(preview[start:end])
         + "</code></mark>"
         + html.escape(preview[end:])
     )
-    return {
-        "tool": tool,
-        "argument": argument,
-        "reason": reason,
-        "raw": raw,
-        "context_html": context_html,
-        "omitted": omitted,
-        "token_line": token_line,
-        "total_lines": total_lines,
-    }
+    return parts
 
 
 def _render_permission_hint(request: dict[str, Any]) -> None:
@@ -376,18 +401,23 @@ def _render_permission_hint(request: dict[str, Any]) -> None:
 
     Emits separate elements: the tool and argument, the detected token in
     monospace with its confidence reason as a caption, and the argument
-    context with the detected token highlighted.  The context is escaped HTML
-    rendered through :func:`nicegui.ui.html`, never raw markup.  A request
-    without token offsets (an older checkpoint) falls back to the single-line
-    :func:`_permission_hint` text, so an ask always renders.
+    context with the detected token highlighted.  The key labels are bold in
+    both branches and every dynamic value is escaped HTML rendered through
+    :func:`nicegui.ui.html`, never raw markup.  A request without token
+    offsets (an older checkpoint) renders the same bold-key hint without the
+    token highlight, so an ask always renders and its key labels read alike
+    for detected and declared path checks; the request's discovery source is
+    shown as a bold ``Source:`` label.
 
     :param request: A serialized path request.
     """
     parts = _permission_hint_parts(request)
     if not parts:
-        hint = _permission_hint(request)
-        if hint:
-            ui.label(hint).classes("text-xs text-grey-6").style("white-space: pre-line")
+        parts = _permission_hint_data(request)
+    if not any(
+        parts.get(field)
+        for field in ("source", "tool", "argument", "raw", "reason", "preview")
+    ):
         return
     if parts["tool"]:
         tool = html.escape(parts["tool"])
@@ -399,21 +429,33 @@ def _render_permission_hint(request: dict[str, Any]) -> None:
         ui.code(parts["raw"], language=None).classes("text-xs")
     if parts["reason"]:
         ui.label(parts["reason"]).classes("text-xs text-grey-6")
-    ui.html(
-        "<div><b>Context:</b> "
-        f"{parts['context_html']} "
-        f"({parts['omitted']} chars omitted before/after, "
-        f"line {parts['token_line']} of {parts['total_lines']})</div>"
-    ).classes("text-xs text-grey-6").style("white-space: pre-wrap")
+    if parts.get("source"):
+        source = html.escape(parts["source"])
+        ui.html(f"<b>Source:</b> {source}").classes("text-xs text-grey-6")
+    if "context_html" in parts:
+        context = parts["context_html"]
+    else:
+        context = html.escape(str(parts.get("preview", "")))
+    if context:
+        ui.html(
+            "<div><b>Context:</b> "
+            f"{context} "
+            f"({parts['omitted']} chars omitted before/after, "
+            f"line {parts['token_line']} of {parts['total_lines']})</div>"
+        ).classes("text-xs text-grey-6").style("white-space: pre-wrap")
 
 
 def _permission_coverage(request: dict[str, Any]) -> str:
-    """Return the paths covered by this request's session approval, if plural."""
+    """Return the covered paths as HTML when the session approval is plural.
+
+    The ``Covers:`` key label is bold and each model-provided path is escaped
+    before it is embedded in HTML (ADR-0007).
+    """
     paths = request.get("covered_paths_display") or request.get("covered_paths") or []
     if not isinstance(paths, list) or len(paths) < 2:
         return ""
-    lines = "\n".join(f"- {path}" for path in paths)
-    return f"Covers:\n{lines}"
+    lines = "\n".join(f"- {html.escape(str(path))}" for path in paths)
+    return f"<b>Covers:</b>\n{lines}"
 
 
 def _permission_options(request: dict[str, Any]) -> dict[str, str]:
@@ -791,11 +833,11 @@ def _render_permission_form(
                             group_width="16rem",
                         )
                         if scope:
-                            ui.label(scope).classes("text-xs text-grey-6")
+                            ui.html(scope).classes("text-xs text-grey-6")
                         _render_permission_hint(request)
                         coverage = _permission_coverage(request)
                         if coverage:
-                            ui.label(coverage).classes("text-xs text-grey-6").style(
+                            ui.html(coverage).classes("text-xs text-grey-6").style(
                                 "white-space: pre-line"
                             )
 

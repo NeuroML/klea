@@ -38,6 +38,15 @@ These only read; they are available at every access level.
        Works with no setup; an optional Semantic Scholar key adds one more
        source (see :doc:`../install`).
      - ``web``
+   * - ``search_stores``
+     - Search the deployment's configured document stores for one domain:
+       query its vector and BM25 stores, fuse and re-rank the results, and
+       return character-budgeted reference material.  ``mode`` is
+       ``hybrid`` (default), ``vector``, ``bm25`` or ``catalogue``; an
+       empty ``domain`` or the ``catalogue`` mode lists the configured
+       domains and the filter fields each accepts.  Needs a stores
+       configuration, plus an embedding model for vector retrieval.
+     - ``local``, ``stores``
    * - ``list_files``
      - List files and directories in the project.
      - ``local``, ``files``
