@@ -10,6 +10,8 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 
 import asyncio
 import logging
+import os
+from pathlib import Path
 
 from nicegui import app, background_tasks, ui
 
@@ -22,6 +24,71 @@ logger = logging.getLogger(__name__)
 #: Delay before shutting the server down, so the fire-and-forget
 #: ``window.close()`` has a chance to reach the browser first.
 _TAB_CLOSE_GRACE_SECONDS = 0.2
+
+#: Environment variable naming the header logo image file.
+LOGO_ENV_VAR = "KLEA_WEB_LOGO"
+
+#: URL path the header logo is served from (a single file, never a directory).
+_LOGO_URL_PATH = "/_klea/logo"
+
+#: Image suffixes a browser can render for the header logo.
+_SUPPORTED_LOGO_SUFFIXES = frozenset(
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".svg",
+        ".webp",
+        ".ico",
+        ".bmp",
+        ".avif",
+    }
+)
+
+#: Cached URL returned by ``app.add_static_file`` for the header logo, or
+#: ``None`` when no logo is configured.
+_LOGO_URL: str | None = None
+
+#: Whether the logo has been resolved already, so the route is registered once.
+_LOGO_RESOLVED = False
+
+
+def resolve_logo_url() -> str | None:
+    """Return the served URL of the header logo named by ``KLEA_WEB_LOGO``.
+
+    Registers the logo file once with NiceGUI's ``app.add_static_file`` route
+    (a single file, so no directory is exposed) and caches the returned URL.
+    The environment variable is read once per process.  Returns ``None`` when
+    no logo is configured, or when the configured path or suffix is unusable --
+    a warning is logged rather than aborting startup.
+    """
+    global _LOGO_URL, _LOGO_RESOLVED
+    if _LOGO_RESOLVED:
+        return _LOGO_URL
+
+    _LOGO_RESOLVED = True
+    raw = os.environ.get(LOGO_ENV_VAR, "").strip()
+    if not raw:
+        return None
+
+    path = Path(raw).expanduser().resolve()
+    if not path.is_file():
+        logger.warning("header logo file not found: %s", raw)
+        return None
+    if path.suffix.lower() not in _SUPPORTED_LOGO_SUFFIXES:
+        logger.warning("unsupported header logo file type: %s", raw)
+        return None
+    try:
+        _LOGO_URL = app.add_static_file(
+            local_file=path,
+            url_path=_LOGO_URL_PATH,
+            single_use=False,
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("could not register header logo %s: %s", raw, e)
+        _LOGO_URL = None
+    return _LOGO_URL
 
 
 def attach_header(ctx: PageContext) -> None:
@@ -83,7 +150,17 @@ def attach_header(ctx: PageContext) -> None:
 
     ctx.exit_app = _exit_app
 
+    # Register the configured header logo once and keep its served URL at hand
+    # for the header row below (``None`` when no logo is configured).
+    logo_url = resolve_logo_url()
+    if logo_url:
+        logger.debug("header logo served from %s", logo_url)
+
     with ui.header().classes("items-center"):
+        if logo_url:
+            ui.image(logo_url).classes("h-8 w-auto shrink-0 mr-2 object-contain").props(
+                'fit=contain alt="Application logo"'
+            )
         ui.label(ctx.title).classes("text-xl font-bold")
         if ctx.subtitle:
             ui.label(ctx.subtitle).classes("text-sm text-grey-4 ml-2 mr-2")

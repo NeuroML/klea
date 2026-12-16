@@ -17,11 +17,45 @@ from nicegui import ui
 from klea_utils.ui.web.nicegui.components.context import PageContext
 from klea_utils.ui.web.nicegui.components.inspector_code import CODE_HL_CLASS
 from klea_utils.ui.web.nicegui.components.storage import user_storage_or_none
+from klea_utils.web_theme import ThemeConfig, load_theme_from_env, theme_css
 
 logger = logging.getLogger(__name__)
 
+_ACTIVE_THEME: ThemeConfig | None = None
+_THEME_RESOLVED = False
+_INCLUDE_COLORS_CSS = False
 
-def _add_css_overrides() -> None:
+
+def _resolve_theme() -> ThemeConfig | None:
+    """Load the web theme from the environment once per process."""
+    global _ACTIVE_THEME, _THEME_RESOLVED
+    if not _THEME_RESOLVED:
+        _ACTIVE_THEME = load_theme_from_env()
+        _THEME_RESOLVED = True
+    return _ACTIVE_THEME
+
+
+def apply_app_colors_from_env() -> ThemeConfig | None:
+    """Apply app-wide Quasar colors from the environment theme, if any."""
+    global _INCLUDE_COLORS_CSS
+
+    theme = _resolve_theme()
+    if theme is None or not theme.colors:
+        return theme
+    from nicegui import app as nicegui_app
+
+    if hasattr(nicegui_app, "colors"):
+        nicegui_app.colors(**theme.colors)
+    else:
+        logger.warning(
+            "NiceGUI does not expose app.colors(); emitting theme colors as CSS "
+            "overrides instead."
+        )
+        _INCLUDE_COLORS_CSS = True
+    return theme
+
+
+def _add_css_overrides(theme: ThemeConfig | None = None) -> None:
     """Install the shared page CSS overrides (flex layout, alerts, panels)."""
     # Make q-page a flex container so the nicegui-content can flex-fill
     # the available page height, which in turn lets the center column
@@ -125,7 +159,7 @@ def _add_css_overrides() -> None:
     # auto-applies a ``ui.colors`` element whose ``colors.js`` sets them
     # *inline* on ``<body>`` (``document.body.style.setProperty``), and inline
     # normal declarations beat stylesheet declarations whatever their layer.
-    ui.add_css(
+    base_css = (
         "@layer overrides {\n"
         "  :root {\n"
         "    --klea-control: #424242;\n"
@@ -235,8 +269,21 @@ def _add_css_overrides() -> None:
         # content beneath it; no ``!important`` is needed because nothing else
         # sets a background on this div.
         "  .status-pane-header { background: var(--klea-pane-surface); }\n"
-        "}"
+        "}\n"
     )
+    if (
+        theme is not None
+        and theme.colors.get("primary")
+        and "--q-primary" not in theme.dark
+    ):
+        # A custom primary from app.colors() must not be masked by the built-in
+        # dark-mode lightening fallback.
+        base_css = base_css.replace("    --q-primary: #64b5f6 !important;\n", "")
+    ui.add_css(base_css)
+    theme_css_text = theme_css(theme, include_colors=_INCLUDE_COLORS_CSS)
+    if theme_css_text:
+        ui.add_css(theme_css_text)
+
     ui.add_css(
         ".inspector-entry > summary { list-style: none; display: flex; align-items: center; gap: 0.25rem; }"
     )
@@ -456,7 +503,7 @@ def _add_css_overrides() -> None:
     ui.add_css(".status-entry-body .nicegui-markdown > :first-child { margin-top: 0; }")
 
 
-def install_theme(ctx: PageContext) -> None:
+def install_theme(ctx: PageContext, theme: ThemeConfig | None = None) -> None:
     """Install the page CSS overrides and persistent dark mode.
 
     Binds the dark-mode flag to ``app.storage.user["dark_mode"]`` when
@@ -464,8 +511,10 @@ def install_theme(ctx: PageContext) -> None:
     element on ``ctx.dark`` for the header toggle.
 
     :param ctx: The shared page context.
+    :param theme: An optional loaded custom theme.  When ``None`` the theme
+        is resolved from the ``KLEA_WEB_THEME`` environment variable.
     """
-    _add_css_overrides()
+    _add_css_overrides(theme if theme is not None else _resolve_theme())
 
     dark = ui.dark_mode()
     ctx.dark = dark

@@ -61,6 +61,140 @@ async def test_page_renders_chrome(utils_user):
     await utils_user.should_see("inspect")
 
 
+def _slot_children(element) -> list:
+    slot = getattr(element, "default_slot", None)
+    children = getattr(slot, "children", None)
+    return list(children) if children is not None else []
+
+
+def _class_names(element) -> set:
+    classes = getattr(element, "_classes", None)
+    if classes is None:
+        attr = getattr(element, "classes", "")
+        classes = attr() if callable(attr) else attr
+    if isinstance(classes, (list, tuple, set)):
+        return {str(name) for name in classes}
+    return set(str(classes).split())
+
+
+def _image_source(image) -> str:
+    props = getattr(image, "_props", None) or {}
+    if isinstance(props, dict):
+        for key in ("src", "source"):
+            value = props.get(key)
+            if value:
+                return str(value)
+    for attr in ("source", "_source"):
+        value = getattr(image, attr, None)
+        if value:
+            return str(value)
+    return ""
+
+
+def _reset_logo_cache(monkeypatch) -> None:
+    """Force the header logo resolver to re-read ``KLEA_WEB_LOGO``."""
+    monkeypatch.setattr(header, "_LOGO_RESOLVED", False)
+    monkeypatch.setattr(header, "_LOGO_URL", None)
+
+
+async def test_header_renders_logo_left_of_title(utils_user, monkeypatch, tmp_path):
+    """A configured logo renders one image immediately left of the title."""
+    logo_file = tmp_path / "logo.png"
+    logo_file.write_bytes(b"\x89PNG\r\n\x1a\n")
+    registered: list = []
+
+    def fake_add_static_file(**kwargs):
+        registered.append(kwargs)
+        return "/_klea/logo"
+
+    monkeypatch.setenv(header.LOGO_ENV_VAR, str(logo_file))
+    monkeypatch.setattr(header.app, "add_static_file", fake_add_static_file)
+    _reset_logo_cache(monkeypatch)
+
+    await utils_user.open("/")
+
+    images = list(utils_user.find(ui.image).elements)
+    assert len(images) == 1
+    image = images[0]
+    assert _image_source(image) == "/_klea/logo"
+    assert {"h-8", "w-auto", "shrink-0", "mr-2"} <= _class_names(image)
+    props = getattr(image, "_props", None) or {}
+    assert isinstance(props, dict)
+    assert props.get("alt") == "Application logo"
+    assert registered
+    assert registered[0]["url_path"] == "/_klea/logo"
+    assert str(registered[0]["local_file"]) == str(logo_file.resolve())
+
+    headers = list(utils_user.find(ui.header).elements)
+    assert len(headers) == 1
+    children = _slot_children(headers[0])
+    assert image in children
+    title_index = next(
+        index
+        for index, child in enumerate(children)
+        if isinstance(child, ui.label)
+        and str(getattr(child, "text", "")) == "Klea Test"
+    )
+    assert children.index(image) + 1 == title_index
+
+
+async def test_header_without_logo_has_no_image(utils_user, monkeypatch):
+    """Without a configured logo the header carries no image."""
+    monkeypatch.delenv(header.LOGO_ENV_VAR, raising=False)
+    monkeypatch.setattr(
+        header.app,
+        "add_static_file",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("unexpected logo")),
+    )
+    _reset_logo_cache(monkeypatch)
+
+    await utils_user.open("/")
+
+    headers = list(utils_user.find(ui.header).elements)
+    assert len(headers) == 1
+    children = _slot_children(headers[0])
+    assert children
+    assert not [child for child in children if isinstance(child, ui.image)]
+    assert isinstance(children[0], ui.label)
+    assert str(getattr(children[0], "text", "")) == "Klea Test"
+
+
+def test_resolve_logo_url_registers_static_file_once(monkeypatch, tmp_path):
+    """The resolver registers the logo once and caches the served URL."""
+    logo_file = tmp_path / "logo.png"
+    logo_file.write_bytes(b"\x89PNG\r\n\x1a\n")
+    calls: list = []
+
+    def fake_add_static_file(**kwargs):
+        calls.append(kwargs)
+        return "/_klea/logo"
+
+    monkeypatch.setenv(header.LOGO_ENV_VAR, str(logo_file))
+    monkeypatch.setattr(header.app, "add_static_file", fake_add_static_file)
+    _reset_logo_cache(monkeypatch)
+
+    assert header.resolve_logo_url() == "/_klea/logo"
+    assert len(calls) == 1
+    assert str(calls[0]["local_file"]) == str(logo_file.resolve())
+    assert calls[0]["url_path"] == "/_klea/logo"
+
+    assert header.resolve_logo_url() == "/_klea/logo"
+    assert len(calls) == 1
+
+
+def test_resolve_logo_url_unset_is_noop(monkeypatch):
+    """With no KLEA_WEB_LOGO the resolver returns None and registers nothing."""
+    calls: list = []
+    monkeypatch.delenv(header.LOGO_ENV_VAR, raising=False)
+    monkeypatch.setattr(
+        header.app, "add_static_file", lambda **kwargs: calls.append(kwargs)
+    )
+    _reset_logo_cache(monkeypatch)
+
+    assert header.resolve_logo_url() is None
+    assert calls == []
+
+
 async def test_header_has_an_exit_button(utils_user):
     """The header offers an exit button (the ``/exit`` affordance)."""
     await utils_user.open("/")

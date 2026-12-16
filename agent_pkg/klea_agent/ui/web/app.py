@@ -18,6 +18,17 @@ from klea_utils.ui.web.nicegui.entry import default_storage_env
 
 default_storage_env("klea-agent-web")
 
+from klea_utils.ui.web.nicegui.components.theme import apply_app_colors_from_env
+from klea_utils.web_theme import ThemeError
+
+try:
+    apply_app_colors_from_env()
+except ThemeError as exc:
+    import sys
+
+    print(str(exc), file=sys.stderr)
+    raise SystemExit(1) from None
+
 from klea_utils.ui.web.nicegui.parser import make_parser
 
 from klea_agent.ui.web.page import run_agent_web

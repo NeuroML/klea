@@ -150,6 +150,117 @@ its action buttons stay visible at the bottom; that holds for every ask,
 including the path-approval form, which offers one **Once** / **Session** /
 **Deny** choice per path.
 
+Custom themes
+-------------
+
+The look of the web client can be changed with a JSON theme file passed to the
+``web`` subcommand through ``--theme``.  The option lives in the shared client
+CLI, so both ``klea web --theme ...`` and ``klea-rag web --theme ...`` accept
+it; without ``--theme`` the built-in Klea theme is used unchanged.
+
+.. code-block:: bash
+
+   klea web --theme path/to/theme.json
+
+A ``~`` in the path is expanded, and a relative path is resolved against the
+directory the command is run from.  The file is validated before the web
+server starts, and the resolved path is handed to the NiceGUI process through
+the ``KLEA_WEB_THEME`` environment variable.
+
+A complete example that mirrors the OpenSourceBrain colour scheme is available
+for download: :download:`opensourcebrain.json <../themes/opensourcebrain.json>`.
+
+Theme file format
+~~~~~~~~~~~~~~~~~
+
+A theme file is a JSON object; every key in it is optional.
+
+.. code-block:: json
+
+   {
+     "name": "midnight-blue",
+     "colors": {
+       "primary": "#2563eb",
+       "accent": "#7c3aed"
+     },
+     "light": {
+       "--klea-bubble-user": "#eef2ff",
+       "--klea-attention": "#b45309"
+     },
+     "dark": {
+       "--klea-bubble-user": "#1e293b",
+       "--klea-attention": "#fbbf24"
+     }
+   }
+
+The keys are:
+
+``name``
+   Optional non-empty string naming the theme.  It is not used for styling.
+
+``colors``
+   Mapping of Quasar colour names to CSS colour strings, applied app-wide.
+   The built-in names are ``primary``, ``secondary``, ``accent``, ``dark``,
+   ``dark_page``, ``positive``, ``negative``, ``info`` and ``warning``;
+   custom names must match ``^[A-Za-z][A-Za-z0-9_-]*$``.  Underscores in a
+   name become hyphens in the resulting ``--q-`` token.
+
+``light``
+   Mapping of Klea CSS tokens to colour values, applied in both light and
+   dark mode.
+
+``dark``
+   Same keys as ``light``, applied only in dark mode (``body.body--dark``),
+   where it wins over ``light``.
+
+The tokens accepted in ``light`` and ``dark`` are ``--klea-control``,
+``--klea-muted``, ``--klea-hint``, ``--klea-surface``, ``--klea-pane-surface``,
+``--klea-bubble-user``, ``--klea-bubble-tool``, ``--klea-bubble-system``,
+``--klea-attention``, ``--q-primary`` and ``--q-dark-page``.
+
+Precedence
+~~~~~~~~~~~~~~~~~~~~
+
+A theme overrides only what it sets, so a partial theme leaves the other
+defaults in place.  Setting ``colors.primary`` suppresses the built-in
+dark-mode lightening fallback for the primary colour.  All overrides are
+emitted into NiceGUI's ``@layer overrides`` stylesheet.
+
+Validation errors
+~~~~~~~~~~~~~~~~~~~~
+
+The file is rejected when it is missing, is not valid JSON, is not a JSON
+object, has unknown top-level keys or tokens, uses an invalid colour name,
+has an empty colour value, or has a value containing ``{``, ``}``, ``;``,
+``<``, ``>`` or a newline.  The error is printed to stderr and the command
+exits with status 1 without starting the web server.
+
+An omitted or empty ``--theme`` keeps the current default theming.
+
+Header logo
+-----------
+
+The header can show a logo to the left of the application title using the
+``--logo`` option, which takes a path to a local image file.  The option lives
+in the shared client CLI, so both ``klea web --logo ...`` and ``klea-rag web
+--logo ...`` accept it.
+
+.. code-block:: bash
+
+   klea web --logo path/to/logo.png
+
+A ``~`` in the path is expanded, and a relative path is resolved against the
+directory the command is run from.  The file is validated before the web server
+starts: a missing file or an unsupported image suffix prints an error to stderr
+and the command exits with status 1.  The accepted suffixes are ``.png``,
+``.jpg``, ``.jpeg``, ``.gif``, ``.svg``, ``.webp``, ``.ico``, ``.bmp`` and
+``.avif``.
+
+The resolved path is handed to the NiceGUI process through the
+``KLEA_WEB_LOGO`` environment variable.  The image is rendered at a fixed
+2rem height with its width scaled to preserve the aspect ratio; without
+``--logo`` the header is unchanged.
+
 .. note::
 
    The screenshots on this page are captured from a local deployment and
