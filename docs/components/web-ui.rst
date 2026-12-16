@@ -167,6 +167,9 @@ directory the command is run from.  The file is validated before the web
 server starts, and the resolved path is handed to the NiceGUI process through
 the ``KLEA_WEB_THEME`` environment variable.
 
+A complete example that mirrors the OpenSourceBrain colour scheme is available
+for download: :download:`opensourcebrain.json <../themes/opensourcebrain.json>`.
+
 Theme file format
 ~~~~~~~~~~~~~~~~~
 
