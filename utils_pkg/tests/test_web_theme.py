@@ -33,9 +33,21 @@ from klea_utils.web_theme import (
 )
 from typer.testing import CliRunner
 
+#: Environment variable the CLI uses to forward the header logo path.
+LOGO_ENV_VAR = "KLEA_WEB_LOGO"
+
+#: Minimal PNG payload: the CLI only checks file existence and suffix.
+_PNG_BYTES = b"\x89PNG\r\n\x1a\n"
+
 
 def _write_theme(path: Path, data: object) -> Path:
     path.write_text(json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _write_logo(tmp_path: Path, name: str = "logo.png") -> Path:
+    path = tmp_path / name
+    path.write_bytes(_PNG_BYTES)
     return path
 
 
@@ -52,7 +64,7 @@ def _client_app():
     )
 
 
-def _invoke_run_web(theme: str = "") -> None:
+def _invoke_run_web(theme: str = "", logo: str = "") -> None:
     """Call ``_run_web`` with the standard test arguments."""
     cli._run_web(
         server_url="http://127.0.0.1:9999",
@@ -68,6 +80,7 @@ def _invoke_run_web(theme: str = "") -> None:
         app_module="fake.module:app",
         web_entry="fake.module:web",
         theme=theme,
+        logo=logo,
     )
 
 
@@ -330,3 +343,78 @@ def test_apply_app_colors_from_env_uses_app_colors(monkeypatch):
     theme_module.apply_app_colors_from_env()
 
     assert recorded == {"primary": "#123456"}
+
+
+def test_web_cli_help_lists_logo_option():
+    result = CliRunner().invoke(_client_app(), ["web", "--help"])
+
+    assert result.exit_code == 0, result.output
+    assert "--logo" in result.output
+
+
+def test_web_cli_passes_logo_option_to_run_web(tmp_path, monkeypatch):
+    logo_file = _write_logo(tmp_path)
+    captured: dict[str, object] = {}
+
+    def fake_run_web(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(cli, "_run_web", fake_run_web)
+    result = CliRunner().invoke(_client_app(), ["web", "--logo", str(logo_file)])
+
+    assert result.exit_code == 0, result.output
+    assert captured["logo"] == str(logo_file)
+
+
+def test_web_cli_without_logo_passes_empty_default(monkeypatch):
+    captured: dict[str, object] = {}
+
+    def fake_run_web(**kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.setattr(cli, "_run_web", fake_run_web)
+    result = CliRunner().invoke(_client_app(), ["web"])
+
+    assert result.exit_code == 0, result.output
+    assert captured["logo"] == ""
+
+
+def test_run_web_rejects_missing_logo_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(imports_module, "require_extra", lambda *a, **k: None)
+
+    with pytest.raises(typer.Exit) as excinfo:
+        _invoke_run_web(logo=str(tmp_path / "missing.png"))
+
+    assert excinfo.value.exit_code == 1
+    assert "Logo file not found" in capsys.readouterr().err
+
+
+def test_run_web_rejects_unsupported_logo_file(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(imports_module, "require_extra", lambda *a, **k: None)
+    logo_file = _write_logo(tmp_path, name="logo.txt")
+
+    with pytest.raises(typer.Exit) as excinfo:
+        _invoke_run_web(logo=str(logo_file))
+
+    assert excinfo.value.exit_code == 1
+    assert "Unsupported logo file type" in capsys.readouterr().err
+
+
+def test_run_web_forwards_logo_via_environment(tmp_path, monkeypatch):
+    logo_file = _write_logo(tmp_path)
+    calls = _patch_run_web_launch(monkeypatch, tmp_path)
+
+    _invoke_run_web(logo=str(logo_file))
+
+    env = calls["kwargs"]["env"]
+    assert env[LOGO_ENV_VAR] == str(logo_file.resolve())
+
+
+def test_run_web_omitting_logo_does_not_set_env(tmp_path, monkeypatch):
+    monkeypatch.delenv(LOGO_ENV_VAR, raising=False)
+    calls = _patch_run_web_launch(monkeypatch, tmp_path)
+
+    _invoke_run_web()
+
+    env = calls["kwargs"]["env"]
+    assert LOGO_ENV_VAR not in env

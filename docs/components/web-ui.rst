@@ -237,6 +237,30 @@ exits with status 1 without starting the web server.
 
 An omitted or empty ``--theme`` keeps the current default theming.
 
+Header logo
+-----------
+
+The header can show a logo to the left of the application title using the
+``--logo`` option, which takes a path to a local image file.  The option lives
+in the shared client CLI, so both ``klea web --logo ...`` and ``klea-rag web
+--logo ...`` accept it.
+
+.. code-block:: bash
+
+   klea web --logo path/to/logo.png
+
+A ``~`` in the path is expanded, and a relative path is resolved against the
+directory the command is run from.  The file is validated before the web server
+starts: a missing file or an unsupported image suffix prints an error to stderr
+and the command exits with status 1.  The accepted suffixes are ``.png``,
+``.jpg``, ``.jpeg``, ``.gif``, ``.svg``, ``.webp``, ``.ico``, ``.bmp`` and
+``.avif``.
+
+The resolved path is handed to the NiceGUI process through the
+``KLEA_WEB_LOGO`` environment variable.  The image is rendered at a fixed
+2rem height with its width scaled to preserve the aspect ratio; without
+``--logo`` the header is unchanged.
+
 .. note::
 
    The screenshots on this page are captured from a local deployment and
