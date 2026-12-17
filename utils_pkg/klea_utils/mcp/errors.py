@@ -21,6 +21,10 @@ class DocumentConversionError(Exception):
     """
 
 
+class OcrUnavailableError(DocumentConversionError):
+    """Raised when an image needs OCR but the OCR extra is not installed."""
+
+
 class FileEditError(Exception):
     """Raised when a file cannot be read or written by the editing tools.
 

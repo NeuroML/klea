@@ -20,6 +20,7 @@ from typing import Any, BinaryIO
 from klea_utils.mcp.errors import DocumentConversionError
 from klea_utils.mcp.tool_impls.file_ops import split_bom, split_lines
 from klea_utils.mcp.tool_impls.list_files import missing_target_note, nearby_entries
+from klea_utils.mcp.tool_impls.ocr import image_to_text, is_image
 from klea_utils.mcp.tool_impls.web_fetch import _html_to_text
 
 logger = logging.getLogger(__name__)
@@ -136,8 +137,10 @@ def read_file(
     wrap this in an MCP tool (see klea_utils.mcp.server.bundled_tools).
 
     Files are converted to plain text first: HTML is stripped with
-    BeautifulSoup, and office documents/PDF/EPUB/CSV are converted to
-    Markdown with the anydoc library; anything else is read as plain text.
+    BeautifulSoup, office documents/PDF/EPUB/CSV are converted to
+    Markdown with the anydoc library, and the text in raster images is read
+    with local OCR (the optional ``ocr`` extra); anything else is read as
+    plain text.
     For document formats the offsets/limits apply to that *converted* text,
     and the returned ``line_end``/``total_lines`` let the caller continue
     reading a large document in pages.
@@ -1212,9 +1215,10 @@ def _cache_max_bytes() -> int:
 
 
 def _should_convert(suffix: str) -> bool:
-    """Return whether *suffix* should be converted with the anydoc library.
+    """Return whether *suffix* should be converted to text before reading.
 
-    When anydoc is available, the decision is delegated to anydoc itself
+    Raster images are converted with OCR.  For other files, when anydoc is
+    available, the decision is delegated to anydoc itself
     (``format_from_extension``) so newly supported formats are picked up
     automatically without maintaining a suffix list here.  When anydoc is
     missing, a small fallback list is used so document-like files still get
@@ -1223,6 +1227,8 @@ def _should_convert(suffix: str) -> bool:
     :param suffix: File extension, lower-cased and including the dot.
     :returns: ``True`` when the file should go through document conversion.
     """
+    if is_image(suffix):
+        return True
     if not _anydoc_available():
         return suffix in _FALLBACK_ANYDOC_SUFFIXES
     import anydoc
@@ -1231,12 +1237,15 @@ def _should_convert(suffix: str) -> bool:
 
 
 def _converted_text(path: Path) -> str:
-    """Return the converted Markdown for *path*, using the in-memory cache.
+    """Return the converted text for *path*, using the in-memory cache.
+
+    Images are read with OCR; other documents are converted to Markdown
+    with anydoc.
 
     The cache is keyed on ``(path, mtime_ns, size)`` so a file edited on
     disk is converted again; conversion happens outside the lock so a slow
-    anydoc pass never blocks other readers, only the cache dict access is
-    locked.
+    anydoc or OCR pass never blocks other readers, only the cache dict access
+    is locked.
 
     Admission is bounded: an entry is stored with its converted byte size,
     a conversion larger than :data:`_MAX_CACHE_ENTRY_BYTES` is not cached at
@@ -1245,7 +1254,7 @@ def _converted_text(path: Path) -> str:
     :func:`_cache_max_bytes` bytes.
 
     :param path: Document file to convert.
-    :returns: Converted Markdown text.
+    :returns: Converted text (Markdown for documents).
     :raises DocumentConversionError: when the file cannot be converted.
     """
     stat = path.stat()
@@ -1257,7 +1266,12 @@ def _converted_text(path: Path) -> str:
             _CONVERT_CACHE.move_to_end(key)
             return cached[0]
 
-    converted = _to_markdown(path.read_bytes(), path.suffix)
+    data = path.read_bytes()
+    suffix = path.suffix.lower()
+    if is_image(suffix):
+        converted = image_to_text(data)
+    else:
+        converted = _to_markdown(data, path.suffix)
     entry_bytes = len(converted.encode("utf-8"))
 
     with _CONVERT_CACHE_LOCK:
