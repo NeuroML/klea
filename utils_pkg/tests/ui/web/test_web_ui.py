@@ -15,6 +15,10 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 
 from klea_utils.ui.web.nicegui.components import header
 from klea_utils.ui.web.nicegui.components.chat_list import _chat_preview
+from klea_utils.ui.web.nicegui.components.context import (
+    SHARED_ENV_VAR,
+    is_shared_mode,
+)
 from nicegui import ui
 from nicegui.testing.user_interaction import UserInteraction
 
@@ -199,6 +203,35 @@ async def test_header_has_an_exit_button(utils_user):
     """The header offers an exit button (the ``/exit`` affordance)."""
     await utils_user.open("/")
     assert _power_button(utils_user)
+
+
+def test_is_shared_mode_reads_env(monkeypatch):
+    """Shared mode is on only when KLEA_WEB_SHARED is ``1``."""
+    monkeypatch.delenv(SHARED_ENV_VAR, raising=False)
+    assert is_shared_mode() is False
+    monkeypatch.setenv(SHARED_ENV_VAR, "1")
+    assert is_shared_mode() is True
+    monkeypatch.setenv(SHARED_ENV_VAR, "0")
+    assert is_shared_mode() is False
+
+
+async def test_shared_page_hides_exit_and_has_no_exit_hook(utils_user, monkeypatch):
+    """Shared mode hides the exit button and registers no exit hook."""
+    monkeypatch.setenv(SHARED_ENV_VAR, "1")
+    captured: list = []
+    original = header.attach_header
+
+    def _capture(ctx):
+        original(ctx)
+        captured.append(ctx)
+
+    monkeypatch.setattr(header, "attach_header", _capture)
+
+    await utils_user.open("/")
+
+    assert not _power_button(utils_user)
+    assert captured
+    assert captured[0].exit_app is None
 
 
 async def test_exit_button_confirms_before_exiting(utils_user, monkeypatch):

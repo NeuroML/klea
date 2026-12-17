@@ -21,6 +21,9 @@ import typer
 
 from klea_utils.api.utils import validate_url
 
+#: Default NiceGUI session storage secret; shared mode requires an explicit one.
+_DEFAULT_STORAGE_SECRET = "klea-nicegui-secret-change-me"
+
 
 def _validate_url(value: str) -> str:
     try:
@@ -303,6 +306,7 @@ def _run_web(
     config_env_var: str | None = None,
     config_dir: str | Path | None = None,
     template_writer: Callable[[Path], Path] | None = None,
+    shared: bool = False,
 ) -> None:
     """Run the NiceGUI web client.
 
@@ -321,6 +325,27 @@ def _run_web(
     except ImportError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(code=1) from None
+    if shared:
+        if reload:
+            typer.echo("--reload cannot be used with --shared.", err=True)
+            raise typer.Exit(code=1)
+        if user_id.strip():
+            typer.echo(
+                "--user-id cannot be used with --shared; shared mode uses "
+                "per-browser identity.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        if (
+            not (storage_secret or "").strip()
+            or storage_secret == _DEFAULT_STORAGE_SECRET
+        ):
+            typer.echo(
+                "--shared requires an explicit non-default --storage-secret.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        open_browser = False
     try:
         favicon = _resolve_favicon(favicon)
     except ValueError as exc:
@@ -390,6 +415,11 @@ def _run_web(
         from platformdirs import PlatformDirs
 
         env = dict(os.environ)
+        if shared:
+            env["KLEA_WEB_SHARED"] = "1"
+            env.pop("KLEA_USER_ID", None)
+        else:
+            env.pop("KLEA_WEB_SHARED", None)
         if "NICEGUI_STORAGE_PATH" not in env:
             env["NICEGUI_STORAGE_PATH"] = str(
                 (Path(PlatformDirs(web_app_name).user_data_dir) / "nicegui").resolve()
@@ -622,7 +652,7 @@ def make_client_app(
             help="Host:port to bind the NiceGUI web server to",
         ),
         storage_secret: str = typer.Option(
-            "klea-nicegui-secret-change-me",
+            _DEFAULT_STORAGE_SECRET,
             "--storage-secret",
             help="NiceGUI storage secret for session persistence",
         ),
@@ -673,6 +703,15 @@ def make_client_app(
                 "(fixed height, aspect ratio preserved)."
             ),
         ),
+        shared: bool = typer.Option(
+            False,
+            "--shared",
+            help=(
+                "Run as a shared deployment: pin tool access to read-only, "
+                "fix the project root, disable exit, and suppress browser "
+                "auto-open. Requires an explicit non-default --storage-secret."
+            ),
+        ),
     ):
         _run_web(
             server_url=server_url,
@@ -694,6 +733,7 @@ def make_client_app(
             continue_session=continue_,
             theme=theme,
             logo=logo,
+            shared=shared,
             open_browser=open_browser,
             profile=profile,
             config_env_var=config_env_var,

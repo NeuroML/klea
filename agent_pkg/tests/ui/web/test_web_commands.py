@@ -292,6 +292,16 @@ def test_exit_without_the_hook_fails_cleanly():
     assert "not supported" in result.error
 
 
+def test_exit_refused_in_shared_mode(monkeypatch):
+    """``/exit`` fails closed in shared mode without calling the hook."""
+    monkeypatch.setenv("KLEA_WEB_SHARED", "1")
+    calls: list[str] = []
+    context = CommandContext(services={"exit_app": lambda: calls.append("exit")})
+    result = client_commands().dispatch(ParsedCommand(name="exit"), context)
+    assert calls == []
+    assert "not supported" in result.error
+
+
 def test_export_handler_requires_an_active_chat():
     """``/export`` with no active session is an error."""
     result = client_commands().dispatch(

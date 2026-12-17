@@ -161,11 +161,20 @@ The entrypoint starts three services in order:
    klea-rag-serve --host 127.0.0.1 --port 8005 &
 
    # Start the web frontend (foreground, keeps container alive)
-   klea-rag web --title "Your Project Name" --server "http://127.0.0.1:8005"
+   klea-rag web --shared --storage-secret "$KLEA_STORAGE_SECRET" \
+       --title "Your Project Name" --server "http://127.0.0.1:8005"
 
 The template uses ``nml-mcp`` (the NeuroML MCP server) by default.
 If you do not need NeuroML-specific tools, replace it with your own
 MCP server or remove the line entirely.
+
+Shared mode (``--shared``) is required for a public deployment: it pins tool
+access to read-only, fixes the project root, disables browser auto-open, and
+hides the exit control so a visitor cannot terminate the container.  Store a
+long random value as a Space secret (for example ``KLEA_STORAGE_SECRET`` under
+Settings > Repository secrets) and pass it as ``--storage-secret``; the
+command rejects an empty or default secret.  ``--shared`` cannot be combined
+with ``--reload`` or ``--user-id``.
 
 .. note::
 

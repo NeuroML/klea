@@ -172,3 +172,62 @@ async def test_access_command_reconciles_the_selector(fake_backend, agent_user):
     new_chats = _new_chats(before)
     assert new_chats
     assert any(data.get("access_pref") == "read_only" for data in new_chats)
+
+
+def _cwd_command_metadata() -> dict:
+    """Server-side ``/cwd`` catalogue entry so the input would be forwarded."""
+    return {
+        "name": "cwd",
+        "summary": "Show or set the session working directory",
+        "arg_hint": "[path]",
+        "side": "server",
+        "klass": "session-state",
+        "while_streaming": "block",
+        "persists": "checkpoint",
+        "capabilities": [],
+        "implemented": True,
+        "aliases": [],
+    }
+
+
+async def test_shared_mode_pins_access_and_hides_controls(
+    fake_backend, agent_user, monkeypatch
+):
+    """Shared mode hides the access/root rows and pins read-only access."""
+    monkeypatch.setenv("KLEA_WEB_SHARED", "1")
+    fake_backend.stream_events = [
+        {"type": "complete", "message_for_user": "shared-response"}
+    ]
+    await agent_user.open("/")
+    await agent_user.should_not_see("Backend is starting")
+    await agent_user.should_not_see("Access:")
+    await agent_user.should_not_see("Project root:")
+    _send(agent_user, "hello")
+    await agent_user.should_see("shared-response", retries=50)
+    body = fake_backend.stream_bodies()[-1]
+    extra = body.get("extra") or {}
+    assert (
+        body.get("access_level") == "read_only"
+        or extra.get("access_level") == "read_only"
+    )
+
+
+async def test_shared_mode_blocks_access_and_cwd_commands(
+    fake_backend, agent_user, monkeypatch
+):
+    """Shared mode refuses /access full and /cwd, forwarding neither."""
+    monkeypatch.setenv("KLEA_WEB_SHARED", "1")
+    fake_backend.commands = [_access_command_metadata(), _cwd_command_metadata()]
+    await agent_user.open("/")
+    await agent_user.should_not_see("Backend is starting")
+    before = len(fake_backend.stream_bodies())
+
+    _send(agent_user, "/access full")
+    await agent_user.should_see(
+        "Tool access is pinned to read-only in shared mode.", retries=50
+    )
+    _send(agent_user, "/cwd /tmp")
+    await agent_user.should_see(
+        "The project root is fixed by the server in shared mode.", retries=50
+    )
+    assert len(fake_backend.stream_bodies()) == before

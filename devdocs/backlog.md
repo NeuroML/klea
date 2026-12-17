@@ -460,7 +460,11 @@ remaining ordered phases and deferred items.
   - **Operator allowlist** (needs auth): without authentication the root is the
     user's free choice (they run the server).  An authenticated/multi-tenant
     deployment should bound what a session may choose before `/cwd` is exposed
-    to untrusted users.
+    to untrusted users.  The `--shared` web flag narrows this surface for a
+    hosted instance -- it hides the project-root row and rejects `/cwd` in the
+    web client, so the backend's working directory stays fixed -- but it
+    authenticates nobody: authentication/authorisation remains the real
+    boundary.
   - **MCP roots interop**: Klea sends absolute paths and gates client-side;
     servers that rigidly enforce MCP roots or prefix all paths with a root are
     incompatible (ADR-0053).  Advertise roots only if such servers become a
@@ -470,6 +474,24 @@ remaining ordered phases and deferred items.
     server (whose invocation the client context does not change) or a remote
     server that does not share the client's filesystem remains out of scope;
     only OS sandboxing is a hard boundary (advisory gate, ADR-0007).
+- **Shared deployments (`--shared`) follow-ups**: the `--shared` web flag pins
+  tool access to read-only, fixes the project root, hides the exit control and
+  suppresses browser auto-open; it is a usability guard for a hosted instance,
+  not an authentication boundary.
+  - **Real multi-tenant authentication**: shared mode assumes one trusted
+    operator deploying the Space; per-user identity and authorisation are still
+    needed before a deployment may expose write tools or a per-chat project
+    root.
+  - **Per-browser storage cleanup**: a shared instance keeps accumulating
+    NiceGUI per-browser session storage; it needs an expiry/sweep policy.
+  - **Deployment template**: the `deployments/huggingface` submodule should
+    pass `--shared` together with an explicit non-default
+    `--storage-secret` (e.g. a Space secret); deferred because that submodule
+    carries uncommitted local changes.
+  - **Pre-existing checkpoints**: a chat checkpointed before `--shared` that
+    already stores a `project_root` keeps reporting it, since the graph honours
+    the checkpointed value; those sessions need resetting or archiving when an
+    instance is switched to shared mode.
 - Chat ordering tie-breaker in `SessionStore.list_chats`
   (`utils_pkg/klea_utils/api/sessions_db.py:251`): the query ends in
   `ORDER BY cs.updated_at DESC` with no secondary sort key, so two chats whose

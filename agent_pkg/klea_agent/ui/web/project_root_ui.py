@@ -19,7 +19,7 @@ import logging
 
 from klea_utils.ui.state import chats
 from klea_utils.ui.web.nicegui.components.choice import DEFAULT_LABEL_WIDTH
-from klea_utils.ui.web.nicegui.components.context import PageContext
+from klea_utils.ui.web.nicegui.components.context import PageContext, is_shared_mode
 from nicegui import ui
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,9 @@ def attach_project_root_ui(ctx: PageContext) -> None:
 
     :param ctx: The shared page context.
     """
+    if is_shared_mode():
+        logger.debug("shared mode: hiding project-root row")
+        return
 
     def _render() -> None:
         """Render the effective project root for the active chat."""
