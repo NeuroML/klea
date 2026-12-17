@@ -35,7 +35,11 @@ _ENGINE_PARAMS = {
 
 _MISSING_EXTRA = "Reading text from images needs the OCR extra: install klea_utils[ocr]"
 
+#: One engine per process, created on the first image read and reused, since
+#: loading the models is slow.  Each chat session runs its own bundled MCP
+#: server process, so sessions never share an engine.
 _ENGINE: Any = None
+#: Guards creating the engine and calling it (see image_to_text).
 _ENGINE_LOCK = threading.Lock()
 
 
@@ -58,8 +62,9 @@ def image_to_text(data: bytes) -> str:
         text is found in it.
     """
     engine = _get_engine()
-    # The engine is shared and not documented as thread safe, so calls are
-    # serialised.
+    # rapidocr does not document thread safety, and each call keeps state on
+    # the shared instance (RapidOCR.update_params writes the call's options,
+    # TextDetector stores its preprocess op on self), so calls are serialised.
     with _ENGINE_LOCK:
         try:
             result = engine(data)
