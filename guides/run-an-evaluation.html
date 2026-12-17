@@ -1,0 +1,1053 @@
+<!doctype html>
+<html class="no-js" lang="en" data-content_root="../">
+  <head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="CLI Reference" href="../cli/index.html"><link rel="prev" title="Deploying Klea RAG on HuggingFace Spaces" href="huggingface.html">
+        <link rel="prefetch" href="../_static/klea-logo.png" as="image">
+
+    <link rel="shortcut icon" href="../_static/klea-logo-notext.png"><!-- Generated with Sphinx 9.2.0 and Furo 2025.12.19 -->
+        <title>Running an evaluation - Klea</title>
+      <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=d111a655" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinxcontrib_typer.css" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
+    <link rel="stylesheet" type="text/css" href="../_static/custom.css?v=06e26041" />
+    
+    
+
+
+<style>
+  body {
+    --color-code-background: #f2f2f2;
+  --color-code-foreground: #1e1e1e;
+  
+  }
+  @media not print {
+    body[data-theme="dark"] {
+      --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+    }
+    @media (prefers-color-scheme: dark) {
+      body:not([data-theme="light"]) {
+        --color-code-background: #202020;
+  --color-code-foreground: #d0d0d0;
+  
+      }
+    }
+  }
+</style></head>
+  <body>
+    
+    <script>
+      document.body.dataset.theme = localStorage.getItem("theme") || "auto";
+    </script>
+    
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display: none;">
+  <symbol id="svg-toc" viewBox="0 0 24 24">
+    <title>Contents</title>
+    <svg stroke="currentColor" fill="currentColor" stroke-width="0" viewBox="0 0 1024 1024">
+      <path d="M408 442h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8zm-8 204c0 4.4 3.6 8 8 8h480c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8H408c-4.4 0-8 3.6-8 8v56zm504-486H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zm0 632H120c-4.4 0-8 3.6-8 8v56c0 4.4 3.6 8 8 8h784c4.4 0 8-3.6 8-8v-56c0-4.4-3.6-8-8-8zM115.4 518.9L271.7 642c5.8 4.6 14.4.5 14.4-6.9V388.9c0-7.4-8.5-11.5-14.4-6.9L115.4 505.1a8.74 8.74 0 0 0 0 13.8z"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+    <title>Menu</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-menu">
+      <line x1="3" y1="12" x2="21" y2="12"></line>
+      <line x1="3" y1="6" x2="21" y2="6"></line>
+      <line x1="3" y1="18" x2="21" y2="18"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+    <title>Expand</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather-chevron-right">
+      <polyline points="9 18 15 12 9 6"></polyline>
+    </svg>
+  </symbol>
+  <symbol id="svg-sun" viewBox="0 0 24 24">
+    <title>Light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="feather-sun">
+      <circle cx="12" cy="12" r="5"></circle>
+      <line x1="12" y1="1" x2="12" y2="3"></line>
+      <line x1="12" y1="21" x2="12" y2="23"></line>
+      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+      <line x1="1" y1="12" x2="3" y2="12"></line>
+      <line x1="21" y1="12" x2="23" y2="12"></line>
+      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon" viewBox="0 0 24 24">
+    <title>Dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-moon">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M12 3c.132 0 .263 0 .393 0a7.5 7.5 0 0 0 7.92 12.446a9 9 0 1 1 -8.313 -12.454z" />
+    </svg>
+  </symbol>
+  <symbol id="svg-sun-with-moon" viewBox="0 0 24 24">
+    <title>Auto light/dark, in light mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path style="opacity: 50%" d="M 5.411 14.504 C 5.471 14.504 5.532 14.504 5.591 14.504 C 3.639 16.319 4.383 19.569 6.931 20.352 C 7.693 20.586 8.512 20.551 9.25 20.252 C 8.023 23.207 4.056 23.725 2.11 21.184 C 0.166 18.642 1.702 14.949 4.874 14.536 C 5.051 14.512 5.231 14.5 5.411 14.5 L 5.411 14.504 Z"/>
+      <line x1="14.5" y1="3.25" x2="14.5" y2="1.25"/>
+      <line x1="14.5" y1="15.85" x2="14.5" y2="17.85"/>
+      <line x1="10.044" y1="5.094" x2="8.63" y2="3.68"/>
+      <line x1="19" y1="14.05" x2="20.414" y2="15.464"/>
+      <line x1="8.2" y1="9.55" x2="6.2" y2="9.55"/>
+      <line x1="20.8" y1="9.55" x2="22.8" y2="9.55"/>
+      <line x1="10.044" y1="14.006" x2="8.63" y2="15.42"/>
+      <line x1="19" y1="5.05" x2="20.414" y2="3.636"/>
+      <circle cx="14.5" cy="9.55" r="3.6"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-moon-with-sun" viewBox="0 0 24 24">
+    <title>Auto light/dark, in dark mode</title>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round"
+      class="icon-custom-derived-from-feather-sun-and-tabler-moon">
+      <path d="M 8.282 7.007 C 8.385 7.007 8.494 7.007 8.595 7.007 C 5.18 10.184 6.481 15.869 10.942 17.24 C 12.275 17.648 13.706 17.589 15 17.066 C 12.851 22.236 5.91 23.143 2.505 18.696 C -0.897 14.249 1.791 7.786 7.342 7.063 C 7.652 7.021 7.965 7 8.282 7 L 8.282 7.007 Z"/>
+      <line style="opacity: 50%" x1="18" y1="3.705" x2="18" y2="2.5"/>
+      <line style="opacity: 50%" x1="18" y1="11.295" x2="18" y2="12.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="4.816" x2="14.464" y2="3.964"/>
+      <line style="opacity: 50%" x1="20.711" y1="10.212" x2="21.563" y2="11.063"/>
+      <line style="opacity: 50%" x1="14.205" y1="7.5" x2="13.001" y2="7.5"/>
+      <line style="opacity: 50%" x1="21.795" y1="7.5" x2="23" y2="7.5"/>
+      <line style="opacity: 50%" x1="15.316" y1="10.184" x2="14.464" y2="11.036"/>
+      <line style="opacity: 50%" x1="20.711" y1="4.789" x2="21.563" y2="3.937"/>
+      <circle style="opacity: 50%" cx="18" cy="7.5" r="2.169"/>
+    </svg>
+  </symbol>
+  <symbol id="svg-pencil" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-pencil-code">
+      <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+      <path d="M13.5 6.5l4 4" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+  <symbol id="svg-eye" viewBox="0 0 24 24">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      stroke-width="1" stroke-linecap="round" stroke-linejoin="round" class="icon-tabler-eye-code">
+      <path stroke="none" d="M0 0h24v24H0z" fill="none" />
+      <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+      <path
+        d="M11.11 17.958c-3.209 -.307 -5.91 -2.293 -8.11 -5.958c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6c-.21 .352 -.427 .688 -.647 1.008" />
+      <path d="M20 21l2 -2l-2 -2" />
+      <path d="M17 17l-2 2l2 2" />
+    </svg>
+  </symbol>
+</svg>
+
+<input type="checkbox" class="sidebar-toggle" name="__navigation" id="__navigation" aria-label="Toggle site navigation sidebar">
+<input type="checkbox" class="sidebar-toggle" name="__toc" id="__toc" aria-label="Toggle table of contents sidebar">
+<label class="overlay sidebar-overlay" for="__navigation"></label>
+<label class="overlay toc-overlay" for="__toc"></label>
+
+<a class="skip-to-content muted-link" href="#furo-main-content">Skip to content</a>
+
+
+
+<div class="page">
+  <header class="mobile-header">
+    <div class="header-left">
+      <label class="nav-overlay-icon" for="__navigation">
+        <span class="icon"><svg><use href="#svg-menu"></use></svg></span>
+      </label>
+    </div>
+    <div class="header-center">
+      <a href="../index.html"><div class="brand">Klea</div></a>
+    </div>
+    <div class="header-right">
+      <div class="theme-toggle-container theme-toggle-header">
+        <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+          <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+          <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+          <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+          <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+        </button>
+      </div>
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
+        <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+      </label>
+    </div>
+  </header>
+  <aside class="sidebar-drawer">
+    <div class="sidebar-container">
+      
+      <div class="sidebar-sticky"><a class="sidebar-brand" href="../index.html">
+  <div class="sidebar-logo-container">
+    <img class="sidebar-logo" src="../_static/klea-logo.png" alt="Logo"/>
+  </div>
+  
+  
+</a><form class="sidebar-search-container" method="get" action="../search.html" role="search">
+  <input class="sidebar-search" placeholder="Search" name="q" aria-label="Search">
+  <input type="hidden" name="check_keywords" value="yes">
+  <input type="hidden" name="area" value="default">
+</form>
+<div id="searchbox"></div><div class="sidebar-scroll"><div class="sidebar-tree">
+  <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
+<ul class="current">
+<li class="toctree-l1"><a class="reference internal" href="../install.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../storage.html">Storage</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../concepts/index.html">Concepts</a><input aria-label="Toggle navigation of Concepts" class="toctree-checkbox" id="toctree-checkbox-1" name="toctree-checkbox-1" role="switch" type="checkbox"/><label for="toctree-checkbox-1"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../concepts/rag.html">RAG</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../concepts/mcp.html">MCP</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../components/index.html">Components</a><input aria-label="Toggle navigation of Components" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../components/rag.html">Klea RAG</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../components/mcp-servers.html">MCP servers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../components/tools.html">Tools</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../components/commands.html">Session commands</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../components/web-ui.html">Web interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../components/tui.html">Terminal interface</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../components/agent.html">Klea Agent</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../components/utils.html">Klea Utils</a></li>
+</ul>
+</li>
+<li class="toctree-l1 current has-children"><a class="reference internal" href="index.html">Guides</a><input aria-label="Toggle navigation of Guides" checked="" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="create-and-use-rag.html">Create and use a RAG system</a></li>
+<li class="toctree-l2"><a class="reference internal" href="skills.html">Skills</a></li>
+<li class="toctree-l2"><a class="reference internal" href="huggingface.html">Deploying Klea RAG on HuggingFace Spaces</a></li>
+<li class="toctree-l2 current current-page"><a class="current reference internal" href="#">Running an evaluation</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../cli/index.html">CLI Reference</a><input aria-label="Toggle navigation of CLI Reference" class="toctree-checkbox" id="toctree-checkbox-4" name="toctree-checkbox-4" role="switch" type="checkbox"/><label for="toctree-checkbox-4"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../cli/klea-serve.html">klea-serve</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cli/klea.html">klea</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cli/klea-rag-serve.html">klea-rag-serve</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cli/klea-rag.html">klea-rag</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cli/klea-stores-create.html">klea-stores-create</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cli/nml-mcp.html">nml-mcp</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cli/klea-eval.html">klea-eval</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cli/klea.html">klea</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cli/klea-serve.html">klea-serve</a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="../glossary.html">Glossary</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../troubleshooting.html">Troubleshooting</a></li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Develop</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../contributing.html">Contributing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../developer-info.html">Developer info</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../developer-guides/index.html">Developer guides</a><input aria-label="Toggle navigation of Developer guides" class="toctree-checkbox" id="toctree-checkbox-5" name="toctree-checkbox-5" role="switch" type="checkbox"/><label for="toctree-checkbox-5"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2"><a class="reference internal" href="../developer-guides/writing-mcp-tools.html">Writing MCP tools</a></li>
+</ul>
+</li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../api/index.html">API Reference</a><input aria-label="Toggle navigation of API Reference" class="toctree-checkbox" id="toctree-checkbox-6" name="toctree-checkbox-6" role="switch" type="checkbox"/><label for="toctree-checkbox-6"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../api/klea_utils.html">klea_utils</a><input aria-label="Toggle navigation of klea_utils" class="toctree-checkbox" id="toctree-checkbox-7" name="toctree-checkbox-7" role="switch" type="checkbox"/><label for="toctree-checkbox-7"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/graph.html">Orchestrator framework</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/stores.html">Vector stores</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/biblio.html">Bibliographic metadata extraction (<code class="docutils literal notranslate"><span class="pre">klea\_utils.biblio</span></code>)</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/llm.html">LLM utilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/mcp.html">MCP utilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/skills.html">Skills utilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/models_catalog.html">Model catalog</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/api.html">API</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/commands.html">Commands</a></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../api/utils/ui.html">UI</a><input aria-label="Toggle navigation of UI" class="toctree-checkbox" id="toctree-checkbox-8" name="toctree-checkbox-8" role="switch" type="checkbox"/><label for="toctree-checkbox-8"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
+<li class="toctree-l4"><a class="reference internal" href="../api/utils/ui-nicegui.html">UI — NiceGUI</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/utils/ui-tui.html">UI - terminal client</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/utils/ui-cli.html">UI — client CLI</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../api/utils/ui-stores-create.html">UI — store creation CLI</a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/nodes.html">Nodes</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/imports.html">Optional-dependency imports</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/net.html">Host helpers</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/client_context.html">Runtime client context</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/paths.html">Path utilities</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/plogging.html">Logging</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/errors.html">Error types</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../api/utils/tools.html">Tool formatting</a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+<p class="caption" role="heading"><span class="caption-text">Project</span></p>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../getting-help.html">Getting help</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../code-of-conduct.html">Code of Conduct</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../license.html">License</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../dissemination.html">Dissemination</a></li>
+</ul>
+
+</div>
+</div>
+
+      </div>
+      
+    </div>
+  </aside>
+  <div class="main">
+    <div class="content">
+      <div class="article-container">
+        <a href="#" class="back-to-top muted-link">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8v12z"></path>
+          </svg>
+          <span>Back to top</span>
+        </a>
+        <div class="content-icon-container">
+          <div class="view-this-page">
+  <a class="muted-link" href="https://github.com/NeuroML/klea/blob/development/docs/guides/run-an-evaluation.rst?plain=true" title="View this page">
+    <svg><use href="#svg-eye"></use></svg>
+    <span class="visually-hidden">View this page</span>
+  </a>
+</div><div class="edit-this-page">
+  <a class="muted-link" href="https://github.com/NeuroML/klea/edit/development/docs/guides/run-an-evaluation.rst" rel="edit" title="Edit this page">
+    <svg><use href="#svg-pencil"></use></svg>
+    <span class="visually-hidden">Edit this page</span>
+  </a>
+</div><div class="theme-toggle-container theme-toggle-content">
+            <button class="theme-toggle" aria-label="Toggle Light / Dark / Auto color theme">
+              <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+              <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+              <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+              <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+            </button>
+          </div>
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
+            <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
+          </label>
+        </div>
+        <article role="main" id="furo-main-content">
+          <section id="running-an-evaluation">
+<h1>Running an evaluation<a class="headerlink" href="#running-an-evaluation" title="Link to this heading">¶</a></h1>
+<p><code class="docutils literal notranslate"><span class="pre">klea-eval</span></code> runs a suite of test cases against a live Klea server, scores
+each case, and stores the result so it can be inspected, summarised and
+reported on afterwards.  This page takes you from a running server to a
+stored, readable run.  See <a class="reference internal" href="../cli/klea-eval.html"><span class="doc">klea-eval</span></a> for the complete command
+reference.</p>
+<p><code class="docutils literal notranslate"><span class="pre">klea-eval</span></code> is the Klea-specific evaluation harness: it exists to evaluate
+Klea and is not a general-purpose evaluation harness or benchmarking
+platform.  Every suite, fixture and check targets Klea’s own agent or RAG
+server.</p>
+<section id="prerequisites">
+<h2>Prerequisites<a class="headerlink" href="#prerequisites" title="Link to this heading">¶</a></h2>
+<ul>
+<li><p>An environment with the package installed from the repository, so the
+<code class="docutils literal notranslate"><span class="pre">klea-eval</span></code> console script is on <code class="docutils literal notranslate"><span class="pre">PATH</span></code>:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">uv</span> <span class="n">pip</span> <span class="n">install</span> <span class="o">-</span><span class="n">e</span> <span class="n">eval_pkg</span>
+</pre></div>
+</div>
+</li>
+<li><p>A running Klea server.  The harness drives the same <code class="docutils literal notranslate"><span class="pre">/query/stream</span></code> SSE
+route the web and TUI clients use, so either server is a valid target:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">klea-serve</span></code>, the agent, at <code class="docutils literal notranslate"><span class="pre">127.0.0.1:8006</span></code>;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">klea-rag-serve</span></code>, the RAG pipeline, at <code class="docutils literal notranslate"><span class="pre">127.0.0.1:8005</span></code>.</p></li>
+</ul>
+</li>
+<li><p>The base URL of that server.  Pass <code class="docutils literal notranslate"><span class="pre">--base-url</span></code> / <code class="docutils literal notranslate"><span class="pre">-u</span></code> or export
+<code class="docutils literal notranslate"><span class="pre">KLEA_EVAL_BASE_URL</span></code>.  There is no default: <code class="docutils literal notranslate"><span class="pre">run</span></code> exits <code class="docutils literal notranslate"><span class="pre">2</span></code> with
+<code class="docutils literal notranslate"><span class="pre">error:</span> <span class="pre">no</span> <span class="pre">base</span> <span class="pre">URL</span> <span class="pre">configured;</span> <span class="pre">...</span></code> when neither is supplied.  The
+endpoint path defaults to <code class="docutils literal notranslate"><span class="pre">/query/stream</span></code>; pass <code class="docutils literal notranslate"><span class="pre">--endpoint</span></code> only for a
+different surface.</p></li>
+<li><p>Model overrides for a run, passed with <code class="docutils literal notranslate"><span class="pre">--model</span></code> / <code class="docutils literal notranslate"><span class="pre">-m</span> <span class="pre">ROLE=MODEL</span></code>.  A
+model name carries its provider prefix, for example
+<code class="docutils literal notranslate"><span class="pre">opencode:deepseek-v4.1-flash</span></code>.  Override every role the run resolves
+(<code class="docutils literal notranslate"><span class="pre">chat</span></code>, <code class="docutils literal notranslate"><span class="pre">plan</span></code> and <code class="docutils literal notranslate"><span class="pre">tool_picker</span></code>) so no role is left on a default the
+target server cannot serve; a role a case’s own <code class="docutils literal notranslate"><span class="pre">run_config</span></code> pins still
+wins for that role:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">run</span> <span class="n">suites</span><span class="o">/</span><span class="n">smoke</span><span class="o">.</span><span class="n">jsonl</span> \
+    <span class="o">--</span><span class="n">base</span><span class="o">-</span><span class="n">url</span> <span class="n">http</span><span class="p">:</span><span class="o">//</span><span class="mf">127.0.0.1</span><span class="p">:</span><span class="mi">8006</span> \
+    <span class="o">-</span><span class="n">m</span> <span class="n">chat</span><span class="o">=</span><span class="n">opencode</span><span class="p">:</span><span class="n">deepseek</span><span class="o">-</span><span class="n">v4</span><span class="mf">.1</span><span class="o">-</span><span class="n">flash</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">-m</span></code> is repeatable, once per role.  A role neither <code class="docutils literal notranslate"><span class="pre">-m</span></code> nor the case pins
+is left on the target server’s own model configuration, and the model that
+served the turn is then recorded only in the run’s results
+(<code class="docutils literal notranslate"><span class="pre">resolved_models</span></code> in <code class="docutils literal notranslate"><span class="pre">run.json</span></code>), never in the suite.  Pin the models a
+case needs in the case file, in <code class="docutils literal notranslate"><span class="pre">run_config.model_overrides</span></code>
+(<a class="reference internal" href="#per-case-model-selection">Per-case model selection</a>), so the model choice is part of the case
+definition and travels with it.</p>
+</li>
+<li><p>Credentials for the provider of any <code class="docutils literal notranslate"><span class="pre">--model</span></code> override you use, taken
+from the environment of the harness process using the <code class="docutils literal notranslate"><span class="pre">&lt;PROVIDER&gt;_API_KEY</span></code>
+convention: the <code class="docutils literal notranslate"><span class="pre">opencode:</span></code> prefix needs <code class="docutils literal notranslate"><span class="pre">OPENCODE_API_KEY</span></code> (not
+<code class="docutils literal notranslate"><span class="pre">OPENAI_API_KEY</span></code>), while <code class="docutils literal notranslate"><span class="pre">OPENAI_API_KEY</span></code>, <code class="docutils literal notranslate"><span class="pre">ANTHROPIC_API_KEY</span></code>,
+<code class="docutils literal notranslate"><span class="pre">MISTRAL_API_KEY</span></code> and <code class="docutils literal notranslate"><span class="pre">HF_TOKEN</span></code> cover their own providers and a local
+<code class="docutils literal notranslate"><span class="pre">ollama</span></code> runtime needs none.  A key is pushed only to the run’s own user
+scope and is never printed, echoed in an error, or recorded in the run’s
+artefacts.  A locked role rejects an override with <code class="docutils literal notranslate"><span class="pre">403</span></code> and
+<code class="docutils literal notranslate"><span class="pre">The</span> <span class="pre">'&lt;role&gt;'</span> <span class="pre">model</span> <span class="pre">is</span> <span class="pre">locked</span></code>; the lock is a server-side setting.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--timeout</span></code> above its 60 s default for suites whose turns run long agent
+paths, and a <code class="docutils literal notranslate"><span class="pre">--workspace</span></code> / <code class="docutils literal notranslate"><span class="pre">-w</span></code> directory outside the repository so
+the run artefacts do not pollute the working tree.  The agent works in the
+run’s own <code class="docutils literal notranslate"><span class="pre">workspace/</span></code> directory, not the server’s working directory, and
+a case’s execution-check <code class="docutils literal notranslate"><span class="pre">command</span></code> runs there too.</p></li>
+<li><p>A backend started with human-in-the-loop approvals turned off.  Without it a
+path request outside the run workspace halts an unattended run; see
+<a class="reference internal" href="#starting-an-evaluation-backend">Starting an evaluation backend</a> for the recipe.</p></li>
+</ul>
+</section>
+<section id="starting-an-evaluation-backend">
+<h2>Starting an evaluation backend<a class="headerlink" href="#starting-an-evaluation-backend" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">klea-eval</span></code> drives a live server, so the server’s own safety settings decide
+whether a case can finish unattended.  Under the default settings a tool call
+that touches a path outside the run’s workspace pauses the run for human
+approval: the harness receives an <code class="docutils literal notranslate"><span class="pre">interrupt</span></code> event and the turn ends without
+an answer.  Start the backend with human-in-the-loop approvals turned off
+before running a suite:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">klea</span><span class="o">-</span><span class="n">serve</span> <span class="o">--</span><span class="n">no</span><span class="o">-</span><span class="n">hitl</span>
+</pre></div>
+</div>
+<p>or export the toggle in the server’s environment:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">KLEA_AGENT_HITL</span><span class="o">=</span><span class="n">off</span> <span class="n">klea</span><span class="o">-</span><span class="n">serve</span>
+</pre></div>
+</div>
+<p>With HITL off, a path outside the permitted root becomes a non-halting tool
+error instead of an interrupt: the run continues, and the denial is counted in
+the run’s <code class="docutils literal notranslate"><span class="pre">tool_error_count</span></code>.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>These settings belong to the server process.  The safety flags on <code class="docutils literal notranslate"><span class="pre">klea</span>
+<span class="pre">headless</span></code> (<code class="docutils literal notranslate"><span class="pre">--hitl/--no-hitl</span></code>, <code class="docutils literal notranslate"><span class="pre">--path-check</span></code>, <code class="docutils literal notranslate"><span class="pre">--path-check-stance</span></code>)
+only configure a server that command spawns itself, and <code class="docutils literal notranslate"><span class="pre">--base-url</span></code> may
+name an already-running or remote server that keeps its own configuration.
+Configure that server where it runs; the harness has no per-run override.</p>
+</div>
+</section>
+<section id="the-per-run-workspace">
+<h2>The per-run workspace<a class="headerlink" href="#the-per-run-workspace" title="Link to this heading">¶</a></h2>
+<p>Every turn is posted with <code class="docutils literal notranslate"><span class="pre">client_context.cwd</span></code> pinned to the run’s own
+workspace, <code class="docutils literal notranslate"><span class="pre">&lt;workspace&gt;/&lt;run_id&gt;/workspace</span></code>, so that directory is the
+server’s default permission root.  A case is assumed to work inside it, and a
+case’s execution-check <code class="docutils literal notranslate"><span class="pre">command</span></code> runs there too.</p>
+<p>A case that needs files from outside the workspace cannot read them: with HITL
+off the attempt fails as a tool error rather than stalling, so the case is
+recorded as a failure and the missing access shows up in the run’s tool-error
+count.</p>
+<p>To grant wider access deliberately, relax the path gate on the backend.
+<code class="docutils literal notranslate"><span class="pre">--path-check-stance</span> <span class="pre">allow</span></code> lets a detected path proceed without a prompt
+(the stance is only read when HITL is off), and <code class="docutils literal notranslate"><span class="pre">--path-check</span> <span class="pre">off</span></code> disables
+client-side path checking entirely:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">klea</span><span class="o">-</span><span class="n">serve</span> <span class="o">--</span><span class="n">no</span><span class="o">-</span><span class="n">hitl</span> <span class="o">--</span><span class="n">path</span><span class="o">-</span><span class="n">check</span><span class="o">-</span><span class="n">stance</span> <span class="n">allow</span>
+</pre></div>
+</div>
+<p>Prefer copying the inputs a case needs into its workspace, so the run stays
+self-contained and attributable.</p>
+</section>
+<section id="writing-a-suite">
+<h2>Writing a suite<a class="headerlink" href="#writing-a-suite" title="Link to this heading">¶</a></h2>
+<p>A suite is a JSONL file: one JSON object per line, one case per line.  The
+loader relies on these fields:</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">case_id</span></code></dt><dd><p>Required.  Identifies the case in the run index, in the stored artefacts
+and in the per-case line the CLI prints.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">schema_version</span></code></dt><dd><p>Required.  A string pinning the case layout; the only accepted value is
+<code class="docutils literal notranslate"><span class="pre">&quot;1.0&quot;</span></code>.  Any other value, or a non-string, is a validation error.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">turns</span></code></dt><dd><p>Required.  The ordered turns one case sends.  Each turn carries
+<code class="docutils literal notranslate"><span class="pre">turn_number</span></code> (1-based and matching its position in the list), <code class="docutils literal notranslate"><span class="pre">role</span></code>,
+and the message text in <code class="docutils literal notranslate"><span class="pre">content</span></code> (required, a non-empty string).  The
+allowed turn keys are <code class="docutils literal notranslate"><span class="pre">turn_number</span></code>, <code class="docutils literal notranslate"><span class="pre">role</span></code>, <code class="docutils literal notranslate"><span class="pre">content</span></code>,
+<code class="docutils literal notranslate"><span class="pre">expected_outputs</span></code> and <code class="docutils literal notranslate"><span class="pre">tool_expectations</span></code>; any other key is a
+validation error.  The accepted roles are <code class="docutils literal notranslate"><span class="pre">user</span></code>, <code class="docutils literal notranslate"><span class="pre">plan</span></code>,
+<code class="docutils literal notranslate"><span class="pre">execute</span></code>, <code class="docutils literal notranslate"><span class="pre">eval</span></code> and <code class="docutils literal notranslate"><span class="pre">chat</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">run_config</span></code></dt><dd><p>Optional.  Per-case overrides merged over the harness defaults: the run
+seed (<code class="docutils literal notranslate"><span class="pre">harness_seed</span></code>) and, for model selection, <code class="docutils literal notranslate"><span class="pre">model_overrides</span></code>
+(<a class="reference internal" href="#per-case-model-selection">Per-case model selection</a>).</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">rubrics</span></code></dt><dd><p>Optional.  Per-case grading criteria layered on top of task success
+(ADR-0056, ADR-0061).</p>
+</dd>
+</dl>
+<p>Optional per-case <code class="docutils literal notranslate"><span class="pre">fixtures</span></code> are resolved relative to the directory of the
+JSONL file that owns the case, so a suite can carry its own fixture tree.  A
+minimal case looks like this:</p>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span><span class="nt">"case_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"smoke-001"</span><span class="p">,</span><span class="w"> </span><span class="nt">"schema_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"turns"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"turn_number"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"user"</span><span class="p">,</span><span class="w"> </span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Summarise the NeuroML repository layout."</span><span class="p">}]}</span>
+</pre></div>
+</div>
+<section id="per-case-model-selection">
+<span id="eval-per-case-models"></span><h3>Per-case model selection<a class="headerlink" href="#per-case-model-selection" title="Link to this heading">¶</a></h3>
+<p>A case can pin the model used for each model-backed role, so the model choice
+is part of the case rather than of the command that runs it.  The map goes in
+the case’s <code class="docutils literal notranslate"><span class="pre">run_config.model_overrides</span></code> and follows these rules:</p>
+<ul class="simple">
+<li><p>The value is <code class="docutils literal notranslate"><span class="pre">&lt;provider&gt;:&lt;model&gt;</span></code>, for example
+<code class="docutils literal notranslate"><span class="pre">opencode:deepseek-v4.1-flash</span></code>.  The provider decides the credential: an
+<code class="docutils literal notranslate"><span class="pre">opencode:</span></code> model reads <code class="docutils literal notranslate"><span class="pre">OPENCODE_API_KEY</span></code> from the harness
+environment; the key is pushed only to the run’s own user scope and is
+never printed, echoed in an error or recorded in the run’s artefacts.</p></li>
+<li><p>The roles are whatever the target app exposes in its <code class="docutils literal notranslate"><span class="pre">models/active</span></code> map
+(<code class="docutils literal notranslate"><span class="pre">chat</span></code>, <code class="docutils literal notranslate"><span class="pre">plan</span></code> and <code class="docutils literal notranslate"><span class="pre">tool_picker</span></code> for the agent).  A role name is not
+checked at load time, but the merged set is checked once before the first
+case runs: an unknown role aborts the whole run with exit <code class="docutils literal notranslate"><span class="pre">2</span></code> and
+<code class="docutils literal notranslate"><span class="pre">unknown</span> <span class="pre">role</span> <span class="pre">'&lt;role&gt;'</span> <span class="pre">(the</span> <span class="pre">backend</span> <span class="pre">exposes:</span> <span class="pre">...)</span></code>.</p></li>
+<li><p>A case’s value wins over the <code class="docutils literal notranslate"><span class="pre">-m</span></code> flag for the same role.  The merged set
+is applied once, after the run directory is prepared and before the first
+turn; a role that neither source pins keeps the target server’s own model.</p></li>
+<li><p>The requested map enters the derived <code class="docutils literal notranslate"><span class="pre">run_id</span></code>, so changing a case’s models
+makes it a new run rather than an overwrite of the old one.</p></li>
+</ul>
+<div class="highlight-json notranslate"><div class="highlight"><pre><span></span><span class="p">{</span><span class="nt">"case_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"hello-model"</span><span class="p">,</span><span class="w"> </span><span class="nt">"schema_version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"1.0"</span><span class="p">,</span><span class="w"> </span><span class="nt">"run_config"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"model_overrides"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"chat"</span><span class="p">:</span><span class="w"> </span><span class="s2">"opencode:deepseek-v4.1-flash"</span><span class="p">}},</span><span class="w"> </span><span class="nt">"turns"</span><span class="p">:</span><span class="w"> </span><span class="p">[{</span><span class="nt">"turn_number"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="nt">"role"</span><span class="p">:</span><span class="w"> </span><span class="s2">"user"</span><span class="p">,</span><span class="w"> </span><span class="nt">"content"</span><span class="p">:</span><span class="w"> </span><span class="s2">"Create a file named hello.txt containing the text hello."</span><span class="p">}]}</span>
+</pre></div>
+</div>
+<p>Pin the models a case needs rather than relying on the server’s defaults: the
+model choice is then documented in the case file beside the task it applies
+to.  A case left on the server’s default records its model only in the run’s
+results (<code class="docutils literal notranslate"><span class="pre">resolved_models</span></code> in <code class="docutils literal notranslate"><span class="pre">run.json</span></code>), so the suite no longer says
+which model it was evaluated with.</p>
+</section>
+</section>
+<section id="validate-before-running">
+<h2>Validate before running<a class="headerlink" href="#validate-before-running" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">validate</span></code> loads the suite without touching the network, so it is the
+cheapest way to catch a bad <code class="docutils literal notranslate"><span class="pre">turn_number</span></code>, an unknown <code class="docutils literal notranslate"><span class="pre">schema_version</span></code> or
+a misplaced key:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">validate</span> <span class="n">suites</span><span class="o">/</span><span class="n">smoke</span><span class="o">.</span><span class="n">jsonl</span>
+</pre></div>
+</div>
+<p>It prints <code class="docutils literal notranslate"><span class="pre">&lt;source&gt;:</span> <span class="pre">&lt;n&gt;</span> <span class="pre">cases</span> <span class="pre">valid</span></code>, or the first fault as
+<code class="docutils literal notranslate"><span class="pre">&lt;source&gt;:&lt;line&gt;:</span> <span class="pre">&lt;message&gt;</span></code>, and exits <code class="docutils literal notranslate"><span class="pre">2</span></code>.</p>
+</section>
+<section id="running-a-suite">
+<h2>Running a suite<a class="headerlink" href="#running-a-suite" title="Link to this heading">¶</a></h2>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">run</span> <span class="n">suites</span><span class="o">/</span><span class="n">smoke</span><span class="o">.</span><span class="n">jsonl</span> \
+    <span class="o">--</span><span class="n">base</span><span class="o">-</span><span class="n">url</span> <span class="n">http</span><span class="p">:</span><span class="o">//</span><span class="mf">127.0.0.1</span><span class="p">:</span><span class="mi">8006</span> \
+    <span class="o">--</span><span class="n">workspace</span> <span class="n">runs</span><span class="o">/</span><span class="n">smoke</span> \
+    <span class="o">--</span><span class="n">harness</span><span class="o">-</span><span class="n">seed</span> <span class="mi">0</span> \
+    <span class="o">--</span><span class="nb">max</span><span class="o">-</span><span class="n">attempts</span> <span class="mi">3</span>
+</pre></div>
+</div>
+<p>The options are:</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">SUITE</span></code></dt><dd><p>The JSONL suite to run (positional, required).</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">--workspace</span></code>, <code class="docutils literal notranslate"><span class="pre">-w</span></code></dt><dd><p>Directory to write run artefacts into.  Defaults to
+<code class="docutils literal notranslate"><span class="pre">$KLEA_EVAL_WORKSPACE</span></code>, else the current directory.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">--base-url</span></code>, <code class="docutils literal notranslate"><span class="pre">-u</span></code></dt><dd><p>Base URL of the server.  Defaults to <code class="docutils literal notranslate"><span class="pre">$KLEA_EVAL_BASE_URL</span></code>; required.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">--endpoint</span></code></dt><dd><p>Path appended to the base URL.  Defaults to <code class="docutils literal notranslate"><span class="pre">/query/stream</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">--timeout</span></code></dt><dd><p>Per-request timeout in seconds.  Defaults to <code class="docutils literal notranslate"><span class="pre">60.0</span></code>; raise it for suites
+whose turns run long agent paths.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">--harness-seed</span></code>, <code class="docutils literal notranslate"><span class="pre">-s</span></code></dt><dd><p>Seed for the deterministic harness.  Defaults to <code class="docutils literal notranslate"><span class="pre">0</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">--max-attempts</span></code></dt><dd><p>Attempts per case before it is recorded as failed.  Defaults to <code class="docutils literal notranslate"><span class="pre">3</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">--overwrite</span></code></dt><dd><p>Replace an existing run’s <code class="docutils literal notranslate"><span class="pre">run_id</span></code> instead of skipping it.  Off by
+default.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">--model</span></code>, <code class="docutils literal notranslate"><span class="pre">-m</span> <span class="pre">ROLE=MODEL</span></code></dt><dd><p>Override a model role for this run; repeatable.  A malformed pair is a
+configuration fault and exits <code class="docutils literal notranslate"><span class="pre">2</span></code>.  The roles are whatever the target
+app exposes in its <code class="docutils literal notranslate"><span class="pre">models/active</span></code> map; an unknown role aborts the whole
+run before the first case with exit <code class="docutils literal notranslate"><span class="pre">2</span></code> and
+<code class="docutils literal notranslate"><span class="pre">unknown</span> <span class="pre">role</span> <span class="pre">'&lt;role&gt;'</span> <span class="pre">(the</span> <span class="pre">backend</span> <span class="pre">exposes:</span> <span class="pre">...)</span></code>.  The check covers the
+flag’s defaults together with every case’s <code class="docutils literal notranslate"><span class="pre">run_config.model_overrides</span></code>,
+so a case-level typo aborts the run too.  A case’s own
+<code class="docutils literal notranslate"><span class="pre">run_config.model_overrides</span></code> still wins over the flag for the same role;
+see <a class="reference internal" href="#per-case-model-selection">Per-case model selection</a>.</p>
+</dd>
+</dl>
+<p>Every command also accepts <code class="docutils literal notranslate"><span class="pre">--debug</span></code> (verbose logging) and <code class="docutils literal notranslate"><span class="pre">--log-level</span></code>
+(defaults to <code class="docutils literal notranslate"><span class="pre">$KLEA_LOG_LEVEL</span></code>, otherwise <code class="docutils literal notranslate"><span class="pre">INFO</span></code>).</p>
+<p>Each case prints one line, <code class="docutils literal notranslate"><span class="pre">&lt;case_id&gt;:</span> <span class="pre">pass</span></code> or <code class="docutils literal notranslate"><span class="pre">&lt;case_id&gt;:</span> <span class="pre">fail</span></code>, and the
+command exits with the suite’s exit code (see below).</p>
+<p>A <code class="docutils literal notranslate"><span class="pre">run_id</span></code> is derived from the case’s identity and the harness seed, not
+from the wall clock, so rerunning the same suite with the same seed targets
+the same stored record.  Without <code class="docutils literal notranslate"><span class="pre">--overwrite</span></code> that is not an error: the
+case is logged as <code class="docutils literal notranslate"><span class="pre">already</span> <span class="pre">complete,</span> <span class="pre">skipping</span> <span class="pre">it</span></code>, recorded as <code class="docutils literal notranslate"><span class="pre">skipped</span></code>
+with its stored metrics, and its directory is left untouched.  With
+<code class="docutils literal notranslate"><span class="pre">--overwrite</span></code> the existing run directory is cleared and the case is
+republished under that <code class="docutils literal notranslate"><span class="pre">run_id</span></code>.  To keep both runs, change
+<code class="docutils literal notranslate"><span class="pre">--harness-seed</span></code> or use a fresh <code class="docutils literal notranslate"><span class="pre">--workspace</span></code>.</p>
+</section>
+<section id="reading-the-results">
+<h2>Reading the results<a class="headerlink" href="#reading-the-results" title="Link to this heading">¶</a></h2>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">runs</span>                       <span class="c1"># the run index, one line per run</span>
+<span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">runs</span> <span class="o">--</span><span class="n">case</span><span class="o">-</span><span class="nb">id</span> <span class="n">smoke</span><span class="o">-</span><span class="mi">001</span> <span class="o">--</span><span class="n">status</span> <span class="n">completed</span>
+<span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">show</span> <span class="o">&lt;</span><span class="n">run_id</span><span class="o">&gt;</span>              <span class="c1"># &lt;run_id&gt;: &lt;case_id&gt; &lt;status&gt; pass|fail</span>
+<span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">summary</span> <span class="o">--</span><span class="n">k</span> <span class="mi">1</span>              <span class="c1"># suite_score, pass_at_k, input_output_ratio</span>
+<span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">report</span> <span class="o">&lt;</span><span class="n">workspace</span><span class="o">&gt;</span> <span class="o">-</span><span class="n">o</span> <span class="n">report</span><span class="o">.</span><span class="n">md</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">runs</span></code> prints <code class="docutils literal notranslate"><span class="pre">&lt;run_id&gt;</span> <span class="pre">&lt;case_id&gt;</span> <span class="pre">&lt;status&gt;</span> <span class="pre">&lt;timestamp&gt;</span></code> per stored run and
+accepts <code class="docutils literal notranslate"><span class="pre">--case-id</span></code> and <code class="docutils literal notranslate"><span class="pre">--status</span></code> filters.  <code class="docutils literal notranslate"><span class="pre">show</span></code> reads one run back
+through the API.  <code class="docutils literal notranslate"><span class="pre">summary</span></code> prints <code class="docutils literal notranslate"><span class="pre">suite_score</span></code>, <code class="docutils literal notranslate"><span class="pre">pass_at_k</span></code> and the output-to-input
+<code class="docutils literal notranslate"><span class="pre">input_output_ratio</span></code>
+for <code class="docutils literal notranslate"><span class="pre">--k</span></code> attempts per case (default <code class="docutils literal notranslate"><span class="pre">1</span></code>), plus the usage and retry lines
+described in <a class="reference internal" href="#eval-run-metrics"><span class="std std-ref">Reading the run metrics</span></a> below.  <code class="docutils literal notranslate"><span class="pre">report</span></code>
+takes the run workspace root (the value passed to <code class="docutils literal notranslate"><span class="pre">run</span> <span class="pre">--workspace</span></code>), reads
+<code class="docutils literal notranslate"><span class="pre">&lt;workspace&gt;/runs/index.jsonl</span></code> and renders a report to <code class="docutils literal notranslate"><span class="pre">--output</span></code> / <code class="docutils literal notranslate"><span class="pre">-o</span></code>,
+where <code class="docutils literal notranslate"><span class="pre">-</span></code> means standard output; it never takes a results JSON file.</p>
+<p>Artefacts are written under <code class="docutils literal notranslate"><span class="pre">--workspace</span></code>.  Each case runs in its own
+directory, removed on success and on failure; what survives a successful run
+is the stored result record, which is what the inspection commands read.  A
+failed run leaves no stored record and appends no index line.</p>
+<p><code class="docutils literal notranslate"><span class="pre">show</span></code>, <code class="docutils literal notranslate"><span class="pre">runs</span></code>, <code class="docutils literal notranslate"><span class="pre">summary</span></code>, <code class="docutils literal notranslate"><span class="pre">prune</span></code> and <code class="docutils literal notranslate"><span class="pre">check</span></code> accept <code class="docutils literal notranslate"><span class="pre">--workspace</span></code>
+/ <code class="docutils literal notranslate"><span class="pre">-w</span></code> and fall back to <code class="docutils literal notranslate"><span class="pre">$KLEA_EVAL_WORKSPACE</span></code>.</p>
+</section>
+<section id="reading-the-run-metrics">
+<span id="eval-run-metrics"></span><h2>Reading the run metrics<a class="headerlink" href="#reading-the-run-metrics" title="Link to this heading">¶</a></h2>
+<p>This section is the canonical reference for every measurement the harness
+records, aggregates and prints.  A measurement keeps one name across the turn,
+run, case and suite levels; the level is marked by a prefix: <code class="docutils literal notranslate"><span class="pre">t</span></code> for one
+turn, <code class="docutils literal notranslate"><span class="pre">r</span></code> for a run, <code class="docutils literal notranslate"><span class="pre">c</span></code> for a case score and <code class="docutils literal notranslate"><span class="pre">s</span></code> for a suite aggregate.
+Other documents should refer to this section rather than restate a field, so a
+definition cannot drift.</p>
+<section id="field-reference">
+<h3>Field reference<a class="headerlink" href="#field-reference" title="Link to this heading">¶</a></h3>
+<p>Every field the harness derives, with the level it exists at, its definition,
+its unit and how an absent value is reported.  <code class="docutils literal notranslate"><span class="pre">t</span></code> = turn, <code class="docutils literal notranslate"><span class="pre">r</span></code> = run,
+<code class="docutils literal notranslate"><span class="pre">c</span></code> = case, <code class="docutils literal notranslate"><span class="pre">s</span></code> = suite.</p>
+<div class="table-wrapper colwidths-given docutils container">
+<table class="docutils align-default">
+<colgroup>
+<col style="width: 21.8%" />
+<col style="width: 10.9%" />
+<col style="width: 36.4%" />
+<col style="width: 12.7%" />
+<col style="width: 18.2%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Field</p></th>
+<th class="head"><p>Levels</p></th>
+<th class="head"><p>Definition</p></th>
+<th class="head"><p>Unit</p></th>
+<th class="head"><p>When absent</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">input_tokens</span></code> (t) / <code class="docutils literal notranslate"><span class="pre">total_input_tokens</span></code> (r, c, s)</p></td>
+<td><p>t, r, c, s</p></td>
+<td><p>Input tokens recorded for a turn, summed over a run’s turns and a
+suite’s cases.</p></td>
+<td><p>tokens</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code> (never null)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">output_tokens</span></code> (t) / <code class="docutils literal notranslate"><span class="pre">total_output_tokens</span></code> (r, c, s)</p></td>
+<td><p>t, r, c, s</p></td>
+<td><p>Output tokens recorded for a turn, summed over a run’s turns and a
+suite’s cases.</p></td>
+<td><p>tokens</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code> (never null)</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">cached_tokens</span></code> (t) / <code class="docutils literal notranslate"><span class="pre">total_cached_tokens</span></code> (r, c, s)</p></td>
+<td><p>t, r, c, s</p></td>
+<td><p>Cached tokens recorded for a turn, summed over a run’s turns and a
+suite’s cases.</p></td>
+<td><p>tokens</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code> (never null)</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">normalised_units</span></code> (t) / <code class="docutils literal notranslate"><span class="pre">total_normalised_units</span></code> (r, c, s)</p></td>
+<td><p>t, r, c, s</p></td>
+<td><p>Token counts expressed as weighted token-equivalent units, summed the
+same way as the raw totals.</p></td>
+<td><p>weighted units (float)</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0.0</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">latency_ms</span></code> (t) / <code class="docutils literal notranslate"><span class="pre">total_latency_ms</span></code> (r)</p></td>
+<td><p>t, r</p></td>
+<td><p>Per-turn request latency, summed over a run’s turns.</p></td>
+<td><p>milliseconds</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code> when no turn carried one</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">tool_error_count</span></code></p></td>
+<td><p>r</p></td>
+<td><p>Tool calls that ended in an error over a run.</p></td>
+<td><p>count</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">llm_calls</span></code></p></td>
+<td><p>t, r, c, s</p></td>
+<td><p>LLM calls a turn made, summed over a run’s turns and a suite’s cases.</p></td>
+<td><p>count</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">per_call_usage</span></code></p></td>
+<td><p>t, r, c</p></td>
+<td><p>Per-invocation usage entries of those calls: kept per turn and
+concatenated in order on a run and a case.  No suite-level field
+exists, so the suite aggregate stays compact.</p></td>
+<td><p>sequence of mappings</p></td>
+<td><p>empty sequence; a non-mapping entry is skipped rather than raising</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">peak_context_tokens</span></code></p></td>
+<td><p>t, r, c, s</p></td>
+<td><p>The largest input-plus-output token count of a single call, taken over
+a run’s turns and then over a suite’s cases.</p></td>
+<td><p>tokens</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code> when nothing was recorded, printed <code class="docutils literal notranslate"><span class="pre">n/a</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">evaluator_retry_count</span></code> (t, c) / <code class="docutils literal notranslate"><span class="pre">evaluator_retry_total</span></code> (r, s)</p></td>
+<td><p>t, r, c, s</p></td>
+<td><p>Evaluator retries retained on a turn, summed over a run’s turns and a
+suite’s cases.</p></td>
+<td><p>count</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">evaluator_retries</span></code></p></td>
+<td><p>t</p></td>
+<td><p>The retained raw retry mappings behind <code class="docutils literal notranslate"><span class="pre">evaluator_retry_count</span></code>.</p></td>
+<td><p>sequence of mappings</p></td>
+<td><p>empty sequence</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">max_attempt_seen</span></code></p></td>
+<td><p>t, r</p></td>
+<td><p>The highest <code class="docutils literal notranslate"><span class="pre">attempt</span></code> counter among a turn’s retained retries; a run
+reports the highest across its turns.  Not carried at case or suite
+level.</p></td>
+<td><p>attempt counter</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code> when the stream sent none</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">first_try</span></code></p></td>
+<td><p>t</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">true</span></code> when the turn’s work was accepted on its first attempt,
+<code class="docutils literal notranslate"><span class="pre">false</span></code> when an evaluator retry was recorded, and <code class="docutils literal notranslate"><span class="pre">null</span></code> when the
+stream carried neither a retry nor a verdict.</p></td>
+<td><p>tri-state bool</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">first_try_passes</span></code></p></td>
+<td><p>r, c, s</p></td>
+<td><p>Turns whose first attempt was accepted at run level; cases whose first
+attempt was accepted at case and suite level.</p></td>
+<td><p>count</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">recovered_after_retry</span></code></p></td>
+<td><p>r, c, s</p></td>
+<td><p>Turns that only passed after a retry at run level; cases that only
+passed after a retry at case and suite level.</p></td>
+<td><p>count</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">first_try_pass_rate</span></code></p></td>
+<td><p>r, c, s</p></td>
+<td><p>At run level, <code class="docutils literal notranslate"><span class="pre">first_try_passes</span></code> over graded turns; a case carries
+that run value; the suite reports the unweighted mean of the per-case
+rates.</p></td>
+<td><p>fraction 0-1</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code> on a zero denominator, printed <code class="docutils literal notranslate"><span class="pre">n/a</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">task_success</span></code></p></td>
+<td><p>r</p></td>
+<td><p>Whether the run’s retained checks all passed.</p></td>
+<td><p>tri-state bool</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code> when ungraded</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cost_estimate</span></code></p></td>
+<td><p>r, c, s</p></td>
+<td><p>Cost relayed from the run envelope, summed over a suite’s cases.  No
+price table exists, so it is never derived.</p></td>
+<td><p>currency as reported</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code> at run and case; <code class="docutils literal notranslate"><span class="pre">0.0</span></code> (never null) at suite</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">score</span></code></p></td>
+<td><p>c</p></td>
+<td><p>Unitless mean of the run’s recorded grades.</p></td>
+<td><p>unitless</p></td>
+<td><p>n/a</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">passed</span></code></p></td>
+<td><p>c</p></td>
+<td><p>Whether the case met its recorded expectation verdicts.</p></td>
+<td><p>bool</p></td>
+<td><p>n/a</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">suite_score</span></code></p></td>
+<td><p>s</p></td>
+<td><p>Unitless mean of the per-case scores.</p></td>
+<td><p>unitless</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0.0</span></code> on an empty aggregate</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pass_at_k</span></code></p></td>
+<td><p>s</p></td>
+<td><p>Passed cases over considered cases, <code class="docutils literal notranslate"><span class="pre">k</span></code> being how many of a case’s
+stored attempts are inspected.</p></td>
+<td><p>fraction 0-1</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0.0</span></code> on an empty aggregate</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">case_count</span></code>, <code class="docutils literal notranslate"><span class="pre">pass_count</span></code></p></td>
+<td><p>s</p></td>
+<td><p>Cases in the aggregate and cases that passed.</p></td>
+<td><p>count</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">ungraded_count</span></code>, <code class="docutils literal notranslate"><span class="pre">grade_missing_count</span></code></p></td>
+<td><p>s</p></td>
+<td><p>Cases with no evaluator verdict, and cases that expected a grade but
+recorded none.</p></td>
+<td><p>count</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">0</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">missing_runs</span></code></p></td>
+<td><p>s</p></td>
+<td><p>Run identifiers whose metrics could not be read; they score <code class="docutils literal notranslate"><span class="pre">0.0</span></code>
+without aborting the aggregate.</p></td>
+<td><p>run-id list</p></td>
+<td><p>empty list</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">input_output_ratio</span></code></p></td>
+<td><p>s</p></td>
+<td><p>Output tokens per input token over the aggregate totals.</p></td>
+<td><p>ratio</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">None</span></code> when the total input is <code class="docutils literal notranslate"><span class="pre">0</span></code>, printed <code class="docutils literal notranslate"><span class="pre">n/a</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>The serialised form (<code class="docutils literal notranslate"><span class="pre">to_dict()</span></code>) uses these field names one-for-one, so a
+JSON consumer reads the same key as the reference above.  The keys inside a
+<code class="docutils literal notranslate"><span class="pre">per_call_usage</span></code> entry are owned by the backend stream contract
+(<code class="docutils literal notranslate"><span class="pre">devdocs/system/streams.md</span></code>) rather than the harness.</p>
+</section>
+<section id="klea-eval-summary-output">
+<h3><code class="docutils literal notranslate"><span class="pre">klea-eval</span> <span class="pre">summary</span></code> output<a class="headerlink" href="#klea-eval-summary-output" title="Link to this heading">¶</a></h3>
+<p>The command prints exactly seven lines, in this order.  It prints a subset of
+the fields above: the token, latency and cost totals, <code class="docutils literal notranslate"><span class="pre">first_try_passes</span></code>,
+<code class="docutils literal notranslate"><span class="pre">recovered_after_retry</span></code>, <code class="docutils literal notranslate"><span class="pre">max_attempt_seen</span></code> and <code class="docutils literal notranslate"><span class="pre">missing_runs</span></code> are not
+printed.</p>
+<div class="table-wrapper colwidths-given docutils container">
+<table class="docutils align-default">
+<colgroup>
+<col style="width: 26.0%" />
+<col style="width: 38.0%" />
+<col style="width: 36.0%" />
+</colgroup>
+<thead>
+<tr class="row-odd"><th class="head"><p>Line</p></th>
+<th class="head"><p>Format</p></th>
+<th class="head"><p>Fallback</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">suite_score</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">suite_score:</span> <span class="pre">{:.4f}</span></code></p></td>
+<td><p>always numeric</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">pass_at_k</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">pass_at_k:</span> <span class="pre">{:.4f}</span></code></p></td>
+<td><p>always numeric</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">input_output_ratio</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">input_output_ratio:</span> <span class="pre">{:.4f}</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">n/a</span></code> when the ratio is <code class="docutils literal notranslate"><span class="pre">null</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">llm_calls</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">llm_calls:</span> <span class="pre">{int}</span></code></p></td>
+<td><p>always numeric</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">peak_context_tokens</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">peak_context_tokens:</span> <span class="pre">{int}</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">n/a</span></code> when no peak was recorded</p></td>
+</tr>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">evaluator_retry_total</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">evaluator_retry_total:</span> <span class="pre">{int}</span></code></p></td>
+<td><p>always numeric</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">first_try_pass_rate</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">first_try_pass_rate:</span> <span class="pre">{:.4f}</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">n/a</span></code> when no case carried a verdict</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="caveats-and-known-limits">
+<h3>Caveats and known limits<a class="headerlink" href="#caveats-and-known-limits" title="Link to this heading">¶</a></h3>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">peak_context_tokens</span></code> is a retry-merged upper bound: it spans every call a
+turn made, retried calls included, so it is not the context size of a single
+attempt and must not be read as the size of one prompt.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">evaluator_retry_total</span></code> is a lower bound, not an exact tally: the retry
+detail is reported on the first retried step of a batch, so a batch that
+retried several steps is counted once.</p></li>
+<li><p>An older stored run that carries no per-call usage yields an empty
+<code class="docutils literal notranslate"><span class="pre">per_call_usage</span></code> rather than raising, so it still aggregates.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">first_try_pass_rate</span></code> is <code class="docutils literal notranslate"><span class="pre">null</span></code> – printed <code class="docutils literal notranslate"><span class="pre">n/a</span></code> – when no case carried
+an evaluator verdict, so a missing denominator never reads as <code class="docutils literal notranslate"><span class="pre">0.0</span></code>, and a
+turn without a verdict is left out of the rate rather than counted as a
+clean pass.</p></li>
+</ul>
+</section>
+</section>
+<section id="housekeeping">
+<h2>Housekeeping<a class="headerlink" href="#housekeeping" title="Link to this heading">¶</a></h2>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">check</span>                      <span class="c1"># index vs run directories</span>
+<span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">check</span> <span class="o">--</span><span class="n">repair</span> <span class="o">--</span><span class="n">json</span>
+<span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">prune</span> <span class="o">--</span><span class="n">keep</span> <span class="mi">20</span>            <span class="c1"># archive beyond the window</span>
+<span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">prune</span> <span class="o">--</span><span class="n">keep</span> <span class="mi">20</span> <span class="o">--</span><span class="n">purge</span>    <span class="c1"># delete instead of archiving</span>
+<span class="n">klea</span><span class="o">-</span><span class="nb">eval</span> <span class="n">prune</span> <span class="o">--</span><span class="n">keep</span> <span class="mi">20</span> <span class="o">--</span><span class="n">dry</span><span class="o">-</span><span class="n">run</span>  <span class="c1"># report the plan, touch nothing</span>
+</pre></div>
+</div>
+<p><code class="docutils literal notranslate"><span class="pre">check</span></code> compares the run index with the run directories and reports missing,
+orphan, duplicate, unmarked and staging entries.  <code class="docutils literal notranslate"><span class="pre">--repair</span></code> fixes the drift
+it can (re-indexing a complete run, dropping duplicate or orphan lines);
+<code class="docutils literal notranslate"><span class="pre">--json</span></code> emits the findings as one JSON document.</p>
+<p><code class="docutils literal notranslate"><span class="pre">prune</span></code> applies the retention policy, keeping <code class="docutils literal notranslate"><span class="pre">--keep</span></code> / <code class="docutils literal notranslate"><span class="pre">-k</span></code> completed
+runs per case (default <code class="docutils literal notranslate"><span class="pre">20</span></code>).  Archiving is the default: a run beyond the
+window loses only its workspace tree, while its <code class="docutils literal notranslate"><span class="pre">run.json</span></code>,
+<code class="docutils literal notranslate"><span class="pre">metrics.jsonl</span></code> and index line survive and an archived marker is written
+beside them, so the run stays listed and readable.  Pass <code class="docutils literal notranslate"><span class="pre">--purge</span></code> to delete
+the whole run directory and drop its index line, or <code class="docutils literal notranslate"><span class="pre">--dry-run</span></code> to report
+what would happen without touching the disk.  Retention only ever runs from
+this explicit command.</p>
+</section>
+<section id="exit-codes">
+<h2>Exit codes<a class="headerlink" href="#exit-codes" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">run</span></code> (and the scheduler) return:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">0</span></code> – every case passed.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">1</span></code> – a case failed.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">2</span></code> – a configuration or validation fault, raised before any case ran.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">4</span></code> – a completed case declared rubrics but recorded no grade
+(<code class="docutils literal notranslate"><span class="pre">EXIT_GRADE_MISSING</span></code>), which is distinct from the <code class="docutils literal notranslate"><span class="pre">1</span></code> of a real case
+failure.  A real case failure outranks a grade-missing case, so a run with
+both exits <code class="docutils literal notranslate"><span class="pre">1</span></code>.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">check</span></code> returns a different set:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">0</span></code> – the index is consistent.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">1</span></code> – drift was found and not repaired.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">2</span></code> – a configuration or read fault.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">3</span></code> – drift a repair cannot fix, such as an unmarked directory or an
+unreadable <code class="docutils literal notranslate"><span class="pre">run.json</span></code>.</p></li>
+</ul>
+</section>
+<section id="troubleshooting">
+<h2>Troubleshooting<a class="headerlink" href="#troubleshooting" title="Link to this heading">¶</a></h2>
+<ul class="simple">
+<li><p><strong>``error: no base URL configured; …`` (exit 2).</strong>  Neither <code class="docutils literal notranslate"><span class="pre">--base-url</span></code>
+nor <code class="docutils literal notranslate"><span class="pre">$KLEA_EVAL_BASE_URL</span></code> was set.</p></li>
+<li><p><strong>Connection refused / ``endpoint request failed``.</strong>  No server is
+listening on the base URL; start <code class="docutils literal notranslate"><span class="pre">klea-serve</span></code> (8006) or
+<code class="docutils literal notranslate"><span class="pre">klea-rag-serve</span></code> (8005) and check the scheme, host and port.</p></li>
+<li><p><strong>``endpoint answered 404``.</strong>  The path appended to the base URL does not
+exist on that server.  Both Klea servers serve <code class="docutils literal notranslate"><span class="pre">/query/stream</span></code>; drop
+<code class="docutils literal notranslate"><span class="pre">--endpoint</span></code> to get the default.</p></li>
+<li><p><strong>``stream ended without a complete event`` / ``endpoint reported an
+error``.</strong>  The server answered but the turn failed inside the graph, or the
+target is not the Klea SSE contract.  Check the server log.</p></li>
+<li><p><strong>``endpoint timed out after 60.0s``.</strong>  Raise <code class="docutils literal notranslate"><span class="pre">--timeout</span></code>; long agent
+paths exceed the default.</p></li>
+<li><p><strong>A validation fault from ``validate`` / ``run`` (exit 2).</strong>  The message is
+<code class="docutils literal notranslate"><span class="pre">&lt;source&gt;:&lt;line&gt;:</span> <span class="pre">&lt;message&gt;</span></code>; common causes are a <code class="docutils literal notranslate"><span class="pre">schema_version</span></code> other
+than <code class="docutils literal notranslate"><span class="pre">&quot;1.0&quot;</span></code>, a <code class="docutils literal notranslate"><span class="pre">turn_number</span></code> that does not match the turn’s position,
+or an unknown turn key.</p></li>
+<li><p><strong>``unknown role ‘&lt;role&gt;’ (the backend exposes: …)``.</strong>  A <code class="docutils literal notranslate"><span class="pre">--model</span></code> role
+the target app does not expose; the whole run aborted before the first case
+and nothing was stored.</p></li>
+<li><p><strong>``No model configured for role ‘&lt;role&gt;’``.</strong>  A model-backed turn ran with
+no model for that role: no <code class="docutils literal notranslate"><span class="pre">-m</span></code> covered it and the case did not pin it in
+<code class="docutils literal notranslate"><span class="pre">run_config.model_overrides</span></code>, and the target server has no default for the
+role (a fresh harness chat starts with an empty model map).  Pass <code class="docutils literal notranslate"><span class="pre">-m</span>
+<span class="pre">&lt;role&gt;=&lt;provider&gt;:&lt;model&gt;</span></code> or pin the model in the case.  The turn fails
+before an answer, so the case fails.</p></li>
+<li><p><strong>A rerun reports ``skipped``.</strong>  The deterministic <code class="docutils literal notranslate"><span class="pre">run_id</span></code> matched a
+complete stored run; pass <code class="docutils literal notranslate"><span class="pre">--overwrite</span></code>, or change <code class="docutils literal notranslate"><span class="pre">--harness-seed</span></code> /
+<code class="docutils literal notranslate"><span class="pre">--workspace</span></code> to keep both runs.</p></li>
+</ul>
+</section>
+</section>
+
+        </article>
+      </div>
+      <footer>
+        
+        <div class="related-pages">
+          <a class="next-page" href="../cli/index.html">
+              <div class="page-info">
+                <div class="context">
+                  <span>Next</span>
+                </div>
+                <div class="title">CLI Reference</div>
+              </div>
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+            </a>
+          <a class="prev-page" href="huggingface.html">
+              <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
+              <div class="page-info">
+                <div class="context">
+                  <span>Previous</span>
+                </div>
+                
+                <div class="title">Deploying Klea RAG on HuggingFace Spaces</div>
+                
+              </div>
+            </a>
+        </div>
+        <div class="bottom-of-page">
+          <div class="left-details">
+            <div class="copyright">
+                Copyright &#169; 2026, NeuroML contributors
+            </div>
+            Made with 
+            <a href="https://github.com/pradyunsg/furo">Furo</a>
+            
+          </div>
+          <div class="right-details">
+            
+          </div>
+        </div>
+        
+      </footer>
+    </div>
+    <aside class="toc-drawer">
+      
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Running an evaluation</a><ul>
+<li><a class="reference internal" href="#prerequisites">Prerequisites</a></li>
+<li><a class="reference internal" href="#starting-an-evaluation-backend">Starting an evaluation backend</a></li>
+<li><a class="reference internal" href="#the-per-run-workspace">The per-run workspace</a></li>
+<li><a class="reference internal" href="#writing-a-suite">Writing a suite</a><ul>
+<li><a class="reference internal" href="#per-case-model-selection">Per-case model selection</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#validate-before-running">Validate before running</a></li>
+<li><a class="reference internal" href="#running-a-suite">Running a suite</a></li>
+<li><a class="reference internal" href="#reading-the-results">Reading the results</a></li>
+<li><a class="reference internal" href="#reading-the-run-metrics">Reading the run metrics</a><ul>
+<li><a class="reference internal" href="#field-reference">Field reference</a></li>
+<li><a class="reference internal" href="#klea-eval-summary-output"><code class="docutils literal notranslate"><span class="pre">klea-eval</span> <span class="pre">summary</span></code> output</a></li>
+<li><a class="reference internal" href="#caveats-and-known-limits">Caveats and known limits</a></li>
+</ul>
+</li>
+<li><a class="reference internal" href="#housekeeping">Housekeeping</a></li>
+<li><a class="reference internal" href="#exit-codes">Exit codes</a></li>
+<li><a class="reference internal" href="#troubleshooting">Troubleshooting</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
+      
+      
+    </aside>
+  </div>
+</div><script src="../_static/documentation_options.js?v=5929fcd5"></script>
+    <script src="../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../_static/scripts/furo.js?v=46bd48cc"></script>
+    </body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "name": "OpenSourceBrain",
+  "colors": {
+    "primary": "#37abc8",
+    "secondary": "#ffffff",
+    "dark": "#434343",
+    "dark_page": "#434343"
+  },
+  "light": {
+    "--klea-header-fg": "#212121",
+    "--klea-header-bg": "#e0e0e0"
+  },
+  "dark": {
+    "--q-dark-page": "#434343",
+    "--klea-header-bg": "#212121",
+    "--klea-header-fg": "#ffffff",
+    "--klea-control": "#a8a5a5",
+    "--klea-muted": "#989898",
+    "--klea-hint": "#999CA0",
+    "--klea-surface": "#212121",
+    "--klea-pane-surface": "#434343",
+    "--klea-bubble-user": "rgba(55, 171, 200, 0.2)",
+    "--klea-bubble-tool": "#3b3b3b",
+    "--klea-bubble-system": "#3c3c3c",
+    "--klea-attention": "#F2994A"
+  }
+}
