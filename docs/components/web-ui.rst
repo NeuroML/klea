@@ -282,6 +282,30 @@ The resolved path is handed to the NiceGUI process through the
 2rem height with its width scaled to preserve the aspect ratio; without
 ``--logo`` the header is unchanged.
 
+Shared deployments
+------------------
+
+For a deployed instance visited by multiple people (for example a HuggingFace
+Space), pass ``--shared`` to the ``web`` subcommand.  The option lives in the
+shared client CLI, so both ``klea web --shared ...`` and ``klea-rag web
+--shared ...`` accept it.  Shared mode makes the web client safe to expose: it
+hides the header's power button and refuses ``/exit`` so a visitor cannot stop
+the server or the container it runs in, pins tool access to read-only (the
+access selector is hidden and ``/access`` refuses anything but ``read_only``),
+and fixes the project root to the backend's working directory (the project-root
+row is hidden and ``/cwd`` is refused).
+
+Shared mode requires an explicit non-default ``--storage-secret``; an empty
+value or the built-in default is rejected before the server starts.  It also
+rejects ``--reload`` and ``--user-id`` (shared mode uses per-browser identity)
+and disables browser auto-open.
+
+.. code-block:: bash
+
+   klea web --shared --storage-secret a-long-random-secret
+
+Without ``--shared`` the behaviour is unchanged.
+
 .. note::
 
    The screenshots on this page are captured from a local deployment and

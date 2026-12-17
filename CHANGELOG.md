@@ -15,6 +15,7 @@
 
 ### Added
 
+- A `--shared` mode for the web client, for deployed instances: it hides the exit control and refuses `/exit`, pins tool access to read-only, fixes the project root (`/cwd` is refused), requires an explicit non-default `--storage-secret`, disables browser auto-open, and rejects `--reload` and `--user-id`.
 - A live per-model LLM smoke test (`llmsmoke` marker, `utils_pkg/tests/test_llm_smoke.py`) pings each model in `KLEA_SMOKE_MODELS` once, and a dev-branch `.github/workflows/model-smoke.yml` job runs it on push to `development` across nine OpenRouter models from distinct provider families and, in a second direct-OpenAI run, `openai:gpt-6-luna`, taking the keys from `secrets.OPENROUTER_API_KEY` and `secrets.OPENAI_API_KEY` respectively.
 - `klea-stores-create map-lint` now prints an advisory `Provenance coverage:` line naming how many source-file entries carry a `_provenance` block and how many fields are `unknown` or unlabelled; it never affects the exit status.
 - Metadata maps written by `klea-stores-create chunk` now carry a per-field `_provenance` block (per-process `doi`/`pdfmeta`/`docling`/`layout-regex`/`regex`/`chunk-heading`/`filename-stem`/`bibtex` labels naming the extraction stage that won each field), advisory only: a map without it still lints and loads unchanged, and legacy chunk caches read as `unknown` without re-conversion.
