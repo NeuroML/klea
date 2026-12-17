@@ -283,3 +283,84 @@ class TestChat:
             "/query/cancel", json={"chat_id": "c", "user_id": "u"}
         )
         assert response.status_code == 204
+
+    async def test_query_without_options_keeps_existing_behaviour(self, client, app):
+        """A request that sends no options is still accepted unchanged."""
+        response = await client.post(
+            "/query",
+            json={"query": "hello", "chat_id": "c-no-options", "user_id": "u"},
+        )
+        assert response.status_code == 200
+        assert response.json() == {"result": "mock answer"}
+        app.state.graph.run_graph_invoke.assert_awaited_once_with(
+            "hello",
+            "user_u:chat_c-no-options",
+            extra_state=None,
+            context={"model_overrides": {}},
+        )
+
+    async def test_query_empty_options_behaves_as_absent(self, client, app):
+        """An empty ``options`` mapping is accepted and behaves as absent."""
+        response = await client.post(
+            "/query",
+            json={
+                "query": "hello",
+                "chat_id": "c-empty-options",
+                "user_id": "u",
+                "options": {},
+            },
+        )
+        assert response.status_code == 200
+        assert response.json() == {"result": "mock answer"}
+        app.state.graph.run_graph_invoke.assert_awaited_once_with(
+            "hello",
+            "user_u:chat_c-empty-options",
+            extra_state=None,
+            context={"model_overrides": {}},
+        )
+
+    async def test_query_rejects_any_supplied_option_key(self, client):
+        """RAG declares no options, so any key is rejected naming the key."""
+        response = await client.post(
+            "/query",
+            json={
+                "query": "hello",
+                "chat_id": "c-unknown-option",
+                "user_id": "u",
+                "options": {"mode": "general"},
+            },
+        )
+        assert response.status_code == 422
+        body = response.json()
+        assert "mode" in str(body)
+        # The validation failure is attached to the ``options`` field.
+        assert body["detail"][0]["loc"] == ["body", "options"]
+
+    async def test_query_stream_rejects_supplied_option_key(self, client):
+        """POST /query/stream also rejects any supplied option key."""
+        response = await client.post(
+            "/query/stream",
+            json={
+                "query": "hello",
+                "chat_id": "c-unknown-option-stream",
+                "user_id": "u",
+                "options": {"temperature": 0.5},
+            },
+        )
+        assert response.status_code == 422
+        assert "temperature" in str(response.json())
+
+    async def test_query_stream_without_options_still_streams(self, client):
+        """A stream request with no options still emits the complete event."""
+        async with client.stream(
+            "POST",
+            "/query/stream",
+            json={"query": "hello", "chat_id": "c-stream-no-options", "user_id": "u"},
+        ) as response:
+            assert response.status_code == 200
+            lines = []
+            async for line in response.aiter_lines():
+                lines.append(line)
+
+        events = [json.loads(f[6:]) for f in lines if f.startswith("data: ")]
+        assert events[-1] == {"type": "complete", "message_for_user": "mock answer"}

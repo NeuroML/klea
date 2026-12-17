@@ -17,10 +17,19 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
+from typing import Any
+
 from fastapi import APIRouter, Request, Response
 from klea_utils.api import chat_common, chat_core
+from klea_utils.api.options import OptionSpec, apply_options
 from klea_utils.client_context import ClientContext
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+#: The entry options the RAG chat contract accepts, keyed by option name
+#: (ADR-0066).  RAG declares no app-specific entry options today, so any
+#: supplied option key is rejected as unknown instead of being silently
+#: dropped.
+RAG_OPTION_SPECS: dict[str, OptionSpec] = {}
 
 
 class ChatPayload(BaseModel):
@@ -33,6 +42,42 @@ class ChatPayload(BaseModel):
         default=None,
         description="Client environment for the bundled tool server (loopback only)",
     )
+    # Optional app-defined entry options (ADR-0066): validated fail-closed
+    # against RAG_OPTION_SPECS, so a key this app does not declare is a 422
+    # instead of a silently dropped key.  Empty means absent.
+    options: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Entry options, validated against the RAG's option table",
+    )
+
+    @field_validator("options")
+    @classmethod
+    def _validate_options(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Validate ``options`` against the RAG's declared option table.
+
+        :param value: The request's ``options`` mapping.
+        :returns: The unchanged mapping (the extras are built in
+            :func:`_extra_state`).
+        :raises ValueError: On an unknown option, a non-string key or a value
+            the option rejects.
+        """
+        apply_options(value, RAG_OPTION_SPECS)
+        return value
+
+
+def _extra_state(payload: ChatPayload) -> dict[str, Any]:
+    """Build the graph's initial-state extras from the payload.
+
+    RAG declares no entry options yet: the payload's ``options`` mapping is
+    validated through :func:`klea_utils.api.options.apply_options` and mapped
+    onto the extras a graph invocation receives (ADR-0066); an empty result is
+    passed as ``None``.
+
+    :param payload: The validated chat payload.
+    :returns: Extra state fields passed to :class:`~klea_utils.graph.base.BaseLangGraph`
+        invocation methods, or ``{}`` when the request carries no options.
+    """
+    return apply_options(payload.options, RAG_OPTION_SPECS)
 
 
 def create_chat_router() -> APIRouter:
@@ -52,6 +97,7 @@ def create_chat_router() -> APIRouter:
             query=payload.query,
             user_id=payload.user_id,
             chat_id=payload.chat_id,
+            extra_state=_extra_state(payload) or None,
             client_context=payload.client_context,
         )
         return {"result": message}
@@ -63,6 +109,7 @@ def create_chat_router() -> APIRouter:
             query=payload.query,
             user_id=payload.user_id,
             chat_id=payload.chat_id,
+            extra_state=_extra_state(payload) or None,
             client_context=payload.client_context,
         )
 
