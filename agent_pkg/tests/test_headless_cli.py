@@ -427,3 +427,99 @@ def test_headless_reports_an_error_event_and_exits_non_zero(monkeypatch):
 
     assert result.exit_code == 1
     assert "boom" in _text(result)
+
+
+def _capture_headless_request(monkeypatch):
+    """Stub the server spawn and stream, returning the captured request."""
+    from contextlib import nullcontext
+
+    import klea_utils.api.server as server_module
+    import klea_utils.api.sse as sse_module
+
+    captured: dict = {"spawns": 0, "streams": 0, "body": {}}
+
+    def fake_spawn(app_module, **kwargs):
+        captured["spawns"] += 1
+        return nullcontext()
+
+    async def fake_stream(query, chat_id, server_url, user_id="", extra=None, **kwargs):
+        captured["streams"] += 1
+        captured["body"] = sse_module._stream_payload(
+            query, chat_id, user_id, False, extra
+        )
+        yield {"type": "complete", "message_for_user": ANSWER}
+
+    monkeypatch.setattr(server_module, "spawn_server", fake_spawn)
+    monkeypatch.setattr(sse_module, "stream_events", fake_stream)
+    return captured
+
+
+def test_headless_without_option_sends_no_options_key(monkeypatch):
+    """Without --option the /query/stream body carries no options key."""
+    captured = _capture_headless_request(monkeypatch)
+
+    result = runner.invoke(agent_app, ["headless", "hello"])
+
+    assert result.exit_code == 0, _text(result)
+    assert "options" not in captured["body"]
+
+
+def test_headless_repeated_options_build_one_request_mapping(monkeypatch):
+    """Repeated --option flags merge into one top-level options mapping."""
+    captured = _capture_headless_request(monkeypatch)
+
+    result = runner.invoke(
+        agent_app,
+        [
+            "headless",
+            "hello",
+            "--option",
+            "mode=scientific",
+            "--option",
+            "access_level=read_only",
+        ],
+    )
+
+    assert result.exit_code == 0, _text(result)
+    assert captured["body"]["options"] == {
+        "mode": "scientific",
+        "access_level": "read_only",
+    }
+
+
+@pytest.mark.parametrize("entry", ["mode", "=scientific", "mode=", " = scientific"])
+def test_headless_rejects_invalid_option_entries(monkeypatch, entry):
+    """A malformed or empty-valued --option is a usage error before spawning."""
+    captured = _capture_headless_request(monkeypatch)
+
+    result = runner.invoke(agent_app, ["headless", "hello", "--option", entry])
+
+    assert result.exit_code == 2
+    assert "--option expects KEY=VALUE" in _text(result)
+    assert captured["spawns"] == 0
+    assert captured["streams"] == 0
+
+
+def test_headless_rejects_duplicate_option_key(monkeypatch):
+    """Repeating an --option key is rejected instead of silently overwriting."""
+    captured = _capture_headless_request(monkeypatch)
+
+    result = runner.invoke(
+        agent_app,
+        [
+            "headless",
+            "hello",
+            "--option",
+            "mode=general",
+            "--option",
+            "mode=scientific",
+        ],
+    )
+
+    assert result.exit_code == 2
+    text = _text(result)
+    assert "--option" in text
+    assert "mode" in text
+    assert "more than once" in text
+    assert captured["spawns"] == 0
+    assert captured["streams"] == 0
