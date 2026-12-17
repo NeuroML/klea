@@ -309,6 +309,53 @@ def _parse_case(line: str, line_number: int, source: Path) -> TestCase:
                         case_id,
                     )
 
+        options = run_config.get("options")
+        if options is not None:
+            if not isinstance(options, dict):
+                logger.debug(
+                    f"case {case_id!r}: rejecting run_config.options of type "
+                    f"{type(options).__name__}"
+                )
+                raise _fail(
+                    "field 'run_config.options' must be an object",
+                    source,
+                    line_number,
+                    case_id,
+                )
+            for key, value in options.items():
+                if not isinstance(key, str) or not key.strip():
+                    logger.debug(
+                        f"case {case_id!r}: rejecting non-empty check for option "
+                        f"key {key!r}"
+                    )
+                    raise _fail(
+                        "field 'run_config.options' must map non-empty string "
+                        f"option names to scalar values, got key {key!r}",
+                        source,
+                        line_number,
+                        case_id,
+                    )
+                # ``bool`` is a subclass of ``int``, so it is accepted first; a
+                # list, object or null is not a scalar option value and is
+                # rejected naming the option.
+                if isinstance(value, bool):
+                    continue
+                if not isinstance(value, (str, int, float)):
+                    logger.debug(
+                        f"case {case_id!r}: rejecting option {key!r}: {value!r}"
+                    )
+                    raise _fail(
+                        f"field 'run_config.options' entry '{key}' must be a "
+                        "scalar value (string, number or boolean), got "
+                        f"{type(value).__name__}",
+                        source,
+                        line_number,
+                        case_id,
+                    )
+            logger.debug(
+                f"case {case_id!r}: validated run_config.options keys {sorted(options)}"
+            )
+
     command = _parse_command(payload.get("command"), source, line_number, case_id)
     command_timeout = _parse_command_timeout(
         payload.get("command_timeout"), bool(command), source, line_number, case_id

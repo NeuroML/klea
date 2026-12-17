@@ -119,6 +119,7 @@ class HttpRunner:
         client: httpx.AsyncClient | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
         headers: Mapping[str, str] | None = None,
+        options: Mapping[str, Any] | None = None,
     ) -> None:
         text = str(base_url or "").strip()
         if not text:
@@ -128,10 +129,12 @@ class HttpRunner:
         self.endpoint = _checked_endpoint(endpoint)
         self.timeout = _checked_timeout(timeout)
         self.headers: dict[str, str] = dict(headers) if headers else {}
+        self.options: dict[str, Any] = dict(options) if options else {}
         self._client = client
         self._transport = transport
         logger.debug(
             f"{self.base_url = }, {self.endpoint = }, {self.timeout = }, "
+            f"option keys={sorted(self.options)}, "
             f"{client = }, {transport = }"
         )
 
@@ -154,7 +157,7 @@ class HttpRunner:
         if not isinstance(context, RunContext):
             raise RunnerError(f"expected a RunContext, got {type(context).__name__}")
 
-        payload = _build_payload(context, turn)
+        payload = _build_payload(context, turn, self.options)
         owner = self._client is None
         client = self._client
         if client is None:
@@ -505,8 +508,17 @@ def _is_error_tool(call: Mapping[str, Any]) -> bool:
     return bool(isinstance(meta, Mapping) and meta.get("is_error"))
 
 
-def _build_payload(context: RunContext, turn: Turn) -> dict[str, Any]:
-    """Build the JSON body of one turn request."""
+def _build_payload(
+    context: RunContext,
+    turn: Turn,
+    options: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the JSON body of one turn request.
+
+    The runner-level ``options`` and the run's ``context.options`` are merged
+    (the context wins) into one top-level ``options`` mapping, emitted only
+    when at least one option is set (ADR-0066).
+    """
     payload: dict[str, Any] = {
         "run_id": context.run_id,
         "user_id": context.user_id,
@@ -529,6 +541,15 @@ def _build_payload(context: RunContext, turn: Turn) -> dict[str, Any]:
     # path explicitly keeps a review from assuming the harness sandboxes the
     # agent itself.
     payload["client_context"] = {"cwd": str(context.run_dir / "workspace")}
+
+    resolved_options: dict[str, Any] = dict(options or {})
+    resolved_options.update(context.options or {})
+    if resolved_options:
+        payload["options"] = resolved_options
+    logger.debug(
+        f"{context.run_id = }, {getattr(turn, 'turn_number', None) = }, "
+        f"option keys={sorted(resolved_options)}"
+    )
 
     return payload
 

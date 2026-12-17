@@ -17,10 +17,10 @@ Derivation rules:
 - ``run_id`` is a UUID v5 over ``RUN_NAMESPACE`` and the length-prefixed
   name ``"<len(case_id)>:<case_id>:<len(seed)>:<seed>"``, suffixed with
   ``"|<config>"`` when a result-affecting configuration (model overrides,
-  endpoint, base URL) is supplied, where ``<config>`` is its ``sort_keys``
-  JSON serialisation.  The length prefix makes the encoding unambiguous, so a
-  ``:`` or ``|`` inside a case id or seed can no longer collide with another
-  pair.
+  endpoint, base URL, entry options) is supplied, where ``<config>`` is its
+  ``sort_keys`` JSON serialisation.  The length prefix makes the encoding
+  unambiguous, so a ``:`` or ``|`` inside a case id or seed can no longer
+  collide with another pair.
 - ``user_id`` is a UUID v5 over ``USER_NAMESPACE`` and the same name, so it is
   deterministic in the same inputs while staying independent of ``run_id``.
 - ``chat_id`` is a UUID v5 over ``CHAT_NAMESPACE`` and the name
@@ -95,6 +95,7 @@ def _config_text(
     model_overrides: Any = None,
     endpoint: str | None = None,
     base_url: str | None = None,
+    options: Any = None,
 ) -> str:
     """Serialise the result-affecting configuration deterministically.
 
@@ -104,7 +105,10 @@ def _config_text(
     ``"<len(case_id)>:<case_id>:<len(seed)>:<seed>"`` name unchanged.  The base
     URL is normalised like the runner and the model-override helper do (stripped,
     with its trailing slashes removed) and only enters the payload when one is
-    supplied, so an id derived without a base URL stays byte-identical.
+    supplied, so an id derived without a base URL stays byte-identical.  Entry
+    options are normalised like the model overrides and enter the payload only
+    when non-empty, so an options-free id also stays byte-identical while two
+    different option sets derive distinct ids (ADR-0066).
     """
     payload: dict[str, Any] = {}
     overrides = _clean_mapping(model_overrides)
@@ -116,6 +120,9 @@ def _config_text(
     base_text = str(base_url).strip().rstrip("/") if base_url is not None else ""
     if base_text:
         payload["base_url"] = base_text
+    options_map = _clean_mapping(options)
+    if options_map:
+        payload["options"] = options_map
     if not payload:
         return ""
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -149,15 +156,16 @@ def derive_run_id(
     model_overrides: Any = None,
     endpoint: str | None = None,
     base_url: str | None = None,
+    options: Any = None,
 ) -> str:
     """Derive the deterministic ``run_id`` for ``case_id`` and ``harness_seed``.
 
     The result is a UUID v5 string: the same inputs and the same
     result-affecting configuration always give the same id.  Two different
-    model sets, endpoints or base URLs for one case and seed therefore derive
-    two distinct run ids.
+    model sets, endpoints, base URLs or entry option sets for one case and seed
+    therefore derive two distinct run ids.
     """
-    config = _config_text(model_overrides, endpoint, base_url)
+    config = _config_text(model_overrides, endpoint, base_url, options)
     name = _case_seed_name(case_id, harness_seed, config)
     identifier = uuid.uuid5(RUN_NAMESPACE, name)
     run_id = str(identifier)
@@ -268,18 +276,20 @@ def derive_identity(
     model_overrides: Any = None,
     endpoint: str | None = None,
     base_url: str | None = None,
+    options: Any = None,
     attempt: int = 0,
     revision: int = 0,
 ) -> Identity:
     """Derive the full :class:`Identity` for ``case_id`` and ``harness_seed``.
 
-    ``model_overrides``, ``endpoint`` and ``base_url`` are the result-affecting
-    configuration of the run: they enter the ``run_id`` name, so the same case
-    and seed under two model sets or two backends derive two distinct runs.  The
-    resolved per-role model map is not part of the identity: it is only recorded
-    in ``run.json`` and ``metrics.jsonl``.  ``attempt`` and ``revision`` only
-    enter the ``chat_id`` name: a retried or overwritten run keeps its
-    ``run_id`` but starts a fresh backend chat.
+    ``model_overrides``, ``endpoint``, ``base_url`` and ``options`` are the
+    result-affecting configuration of the run: they enter the ``run_id`` name,
+    so the same case and seed under two model sets, two backends or two entry
+    option sets derive two distinct runs.  The resolved per-role model map is
+    not part of the identity: it is only recorded in ``run.json`` and
+    ``metrics.jsonl``.  ``attempt`` and ``revision`` only enter the ``chat_id``
+    name: a retried or overwritten run keeps its ``run_id`` but starts a fresh
+    backend chat.
     """
     run_id = derive_run_id(
         case_id,
@@ -287,6 +297,7 @@ def derive_identity(
         model_overrides=model_overrides,
         endpoint=endpoint,
         base_url=base_url,
+        options=options,
     )
     user_id = derive_user_id(case_id, harness_seed)
     chat_id = derive_chat_id(run_id, user_id, attempt=attempt, revision=revision)

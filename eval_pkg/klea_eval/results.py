@@ -105,6 +105,7 @@ class RunMetadata:
     attempt: int = 0
     revision: int = 0
     expects_grade: bool = False
+    options: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Return the envelope as a plain, JSON-ready mapping."""
@@ -124,6 +125,7 @@ class RunMetadata:
             "attempt": self.attempt,
             "revision": self.revision,
             "expects_grade": self.expects_grade,
+            "options": dict(self.options),
         }
 
     @classmethod
@@ -160,7 +162,26 @@ class RunMetadata:
             expects_grade=_optional_flag(
                 data.get("expects_grade"), "expects_grade", source
             ),
+            options=_optional_object(data.get("options"), "options", source),
         )
+
+
+def _optional_object(value: Any, name: str, source: str) -> dict[str, Any]:
+    """Return ``value`` as a plain mapping, or ``{}`` when it is absent.
+
+    ``None`` means the envelope did not record the field and yields an empty
+    mapping; anything that is not a JSON object is rejected rather than
+    silently dropped, so a malformed value (e.g. a list or scalar
+    ``options``) is reported as a :class:`ResultsError` rather than
+    reinterpreted.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ResultsError(
+            f"{source} field '{name}' must be an object, got {type(value).__name__}"
+        )
+    return dict(value)
 
 
 @dataclass(frozen=True, slots=True)
