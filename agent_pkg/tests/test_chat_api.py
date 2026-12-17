@@ -536,3 +536,163 @@ class TestChat:
             "/query/cancel", json={"chat_id": "a:b", "user_id": "u"}
         )
         assert response.status_code == 422
+
+    async def test_query_maps_options_through_option_table(self, client, app):
+        """POST /query maps an ``options`` mode entry into graph extra state."""
+        await client.post(
+            "/query",
+            json={
+                "query": "hello",
+                "chat_id": "c-opt-mode",
+                "user_id": "u",
+                "options": {"mode": "scientific"},
+            },
+        )
+        app.state.graph.run_graph_invoke.assert_called_once_with(
+            "hello",
+            "user_u:chat_c-opt-mode",
+            extra_state={"mode": {"requested": "scientific"}},
+            context={"model_overrides": {}},
+        )
+
+    async def test_query_maps_access_level_option(self, client, app):
+        """An ``options`` access_level entry maps to the state access level."""
+        await client.post(
+            "/query",
+            json={
+                "query": "hello",
+                "chat_id": "c-opt-access",
+                "user_id": "u",
+                "options": {"access_level": "read_only"},
+            },
+        )
+        app.state.graph.run_graph_invoke.assert_called_once_with(
+            "hello",
+            "user_u:chat_c-opt-access",
+            extra_state={
+                "mode": {"requested": "general"},
+                "access_level": "read_only",
+            },
+            context={"model_overrides": {}},
+        )
+
+    async def test_query_options_override_sugar_fields(self, client, app):
+        """An ``options`` entry beats the equivalent mode/access_level field."""
+        await client.post(
+            "/query",
+            json={
+                "query": "hello",
+                "chat_id": "c-opt-override",
+                "user_id": "u",
+                "mode": "general",
+                "access_level": "read_only",
+                "options": {"mode": "scientific", "access_level": "full"},
+            },
+        )
+        app.state.graph.run_graph_invoke.assert_called_once_with(
+            "hello",
+            "user_u:chat_c-opt-override",
+            extra_state={
+                "mode": {"requested": "scientific"},
+                "access_level": "full",
+            },
+            context={"model_overrides": {}},
+        )
+
+    async def test_query_rejects_unknown_option(self, client):
+        """An unknown option is a 422 naming the offending key."""
+        response = await client.post(
+            "/query",
+            json={
+                "query": "hello",
+                "chat_id": "c-opt-bad-key",
+                "user_id": "u",
+                "options": {"temperature": 0.5},
+            },
+        )
+        assert response.status_code == 422
+        assert "temperature" in str(response.json())
+
+    async def test_query_rejects_bad_option_value(self, client):
+        """A value the option table rejects is a 422 naming the option."""
+        response = await client.post(
+            "/query",
+            json={
+                "query": "hello",
+                "chat_id": "c-opt-bad-value",
+                "user_id": "u",
+                "options": {"mode": "verbose"},
+            },
+        )
+        assert response.status_code == 422
+        assert "mode" in str(response.json())
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"resume": True},
+            {"interrupt_response": {"answers": ["a"]}, "interrupt_id": "i1"},
+            {"interrupt_cancel": True},
+        ],
+    )
+    async def test_query_rejects_options_with_action(self, client, extra):
+        """Options cannot be combined with resume or an interrupt action."""
+        response = await client.post(
+            "/query",
+            json={
+                "chat_id": "c-opt-action",
+                "user_id": "u",
+                "options": {"mode": "general"},
+                **extra,
+            },
+        )
+        assert response.status_code == 422
+
+    async def test_query_empty_options_counts_as_absent(self, client, app):
+        """An empty ``options`` mapping is accepted alongside a resume."""
+        response = await client.post(
+            "/query",
+            json={
+                "chat_id": "c-opt-empty",
+                "user_id": "u",
+                "resume": True,
+                "options": {},
+            },
+        )
+        assert response.status_code == 200
+        assert response.json() == {"result": "mock answer"}
+
+    async def test_query_stream_forwards_options(self, client):
+        """POST /query/stream maps an ``options`` mode entry into the run."""
+        async with client.stream(
+            "POST",
+            "/query/stream",
+            json={
+                "query": "hello",
+                "chat_id": "c-opt-stream",
+                "user_id": "u",
+                "options": {"mode": "scientific"},
+            },
+        ) as response:
+            lines = []
+            async for line in response.aiter_lines():
+                lines.append(line)
+
+        events = [json.loads(f[6:]) for f in lines if f.startswith("data: ")]
+        context_events = [e for e in events if e.get("type") == "context"]
+        assert context_events, "expected at least one context event"
+        assert context_events[0]["data"]["mode"] == "scientific"
+
+    async def test_query_stream_rejects_unknown_option(self, client):
+        """POST /query/stream rejects an unknown option with a 422."""
+        response = await client.post(
+            "/query/stream",
+            json={
+                "query": "hello",
+                "chat_id": "c-opt-stream-bad",
+                "user_id": "u",
+                "options": {"temperature": 0.5},
+            },
+        )
+        assert response.status_code == 422
+        assert "temperature" in str(response.json())

@@ -222,6 +222,7 @@ def run_suite(
     sleep: Callable[[float], None] | None = None,
     overwrite: bool = False,
     model_overrides: Mapping[str, str] | None = None,
+    options: Mapping[str, Any] | None = None,
     apply_models: Callable[..., dict[str, str]] | None = None,
     check_models: Callable[..., dict[str, Any]] | None = None,
     attempt: int = 0,
@@ -238,6 +239,11 @@ def run_suite(
     ``check_models`` is the read-only pre-flight that rejects an override role
     the backend does not expose before the first case runs; an unknown role is
     a configuration error of the whole suite, not a failure of one case.
+
+    ``options`` are the suite-wide entry options sent with every turn request
+    (ADR-0066).  A case's own ``run_config.options`` override them, so the
+    resolved set enters the derived run identity, the run metadata and the
+    HTTP runner's request body.
 
     Cases run in suite order, single-threaded (the bounded worker pool is a
     later phase).  A case that fails is recorded and skipped, never promoted to
@@ -264,7 +270,10 @@ def run_suite(
     if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 0:
         raise PipelineConfigError("attempt must be a non-negative integer")
 
-    executor = _resolve_executor(execute_turn, runner, base_url, endpoint, timeout)
+    checked_options = _checked_options(options)
+    executor = _resolve_executor(
+        execute_turn, runner, base_url, endpoint, timeout, options=checked_options
+    )
     overrides = _checked_model_overrides(model_overrides)
     applier = _resolve_applier(apply_models)
     checker = _resolve_checker(check_models)
@@ -286,7 +295,13 @@ def run_suite(
         )
 
     _check_override_roles(
-        checker, base_url, overrides, loaded_cases, harness_seed, endpoint
+        checker,
+        base_url,
+        overrides,
+        loaded_cases,
+        harness_seed,
+        endpoint,
+        options=checked_options,
     )
 
     outcomes: list[CaseRun] = []
@@ -307,6 +322,7 @@ def run_suite(
                 endpoint,
                 applier,
                 attempt,
+                checked_options,
             )
         )
 
@@ -337,6 +353,7 @@ def _run_one_case(
     endpoint: str | None,
     applier: Callable[..., dict[str, str]],
     attempt: int = 0,
+    options: Mapping[str, Any] | None = None,
 ) -> CaseRun:
     """Schedule, execute and store one case, isolating any failure of it.
 
@@ -350,7 +367,7 @@ def _run_one_case(
     per-run lock, so it cannot observe or discard a concurrent attempt's staging
     tree, but it never increments the revision.
     """
-    run_id = _run_id(case, harness_seed, overrides, endpoint, base_url)
+    run_id = _run_id(case, harness_seed, overrides, endpoint, base_url, options=options)
     with _overwrite_guard(run_id, root, overwrite):
         return _run_one_case_locked(
             case,
@@ -367,6 +384,7 @@ def _run_one_case(
             endpoint,
             applier,
             attempt,
+            options=options,
         )
 
 
@@ -385,9 +403,13 @@ def _run_one_case_locked(
     endpoint: str | None,
     applier: Callable[..., dict[str, str]],
     attempt: int = 0,
+    options: Mapping[str, Any] | None = None,
 ) -> CaseRun:
     """Run one case while the overwrite guard of :func:`_run_one_case` is held."""
-    run_id = _run_id(case, harness_seed, overrides, endpoint, base_url)
+    resolved_options = run_manager.merged_options(options, case)
+    run_id = _run_id(
+        case, harness_seed, overrides, endpoint, base_url, options=resolved_options
+    )
     # An archived run is still a published run, so it takes the same branch.
     complete = workspace.detect_state(run_id, root) in {
         workspace.RunState.COMPLETE,
@@ -437,6 +459,7 @@ def _run_one_case_locked(
             model_overrides=merged,
             endpoint=endpoint,
             base_url=base_url,
+            options=resolved_options or None,
             attempt=attempt,
             revision=revision,
         )
@@ -471,6 +494,7 @@ def _run_one_case_locked(
             model_overrides=overrides,
             endpoint=endpoint,
             base_url=base_url,
+            options=options,
             attempt=attempt,
             revision=revision,
             overwrite=overwrite,
@@ -664,6 +688,7 @@ def _run_metadata(
         chat_id=context.chat_id,
         attempt=context.attempt,
         revision=context.revision,
+        options=dict(context.options or {}),
     )
 
 
@@ -736,6 +761,43 @@ def _checked_model_overrides(model_overrides: Any) -> dict[str, str]:
     return checked
 
 
+def _checked_options(options: Any) -> dict[str, Any]:
+    """Validate the caller's suite-wide entry options into a plain mapping.
+
+    The options are sent with every turn request and enter the derived run
+    identity (ADR-0066).  A non-mapping, a non-string or empty key, or a value
+    that is not a JSON scalar (string, number or boolean) is a configuration
+    fault of the whole suite, so it aborts before any case runs.
+    """
+    if options is None:
+        return {}
+    if not isinstance(options, Mapping):
+        raise PipelineConfigError(
+            f"options must be a mapping, got {type(options).__name__}"
+        )
+
+    checked: dict[str, Any] = {}
+    for key, value in options.items():
+        if not isinstance(key, str) or not key.strip():
+            raise PipelineConfigError(
+                f"an entry option declares an empty or non-string key: {key!r}"
+            )
+        # ``bool`` is a subclass of ``int``; both are JSON scalars, while a
+        # list, object or null is not and is rejected naming the option.
+        if isinstance(value, bool):
+            checked[key] = value
+            continue
+        if not isinstance(value, (str, int, float)):
+            raise PipelineConfigError(
+                f"entry option '{key}' must be a JSON scalar value "
+                f"(string, number or boolean), got {type(value).__name__}"
+            )
+        checked[key] = value
+
+    logger.debug(f"{checked = }")
+    return checked
+
+
 def _resolve_applier(
     apply_models: Callable[..., dict[str, str]] | None,
 ) -> Callable[..., dict[str, str]]:
@@ -789,6 +851,7 @@ def _check_override_roles(
     loaded_cases: tuple[TestCase, ...],
     harness_seed: str | int | None,
     endpoint: str | None = None,
+    options: Mapping[str, Any] | None = None,
 ) -> None:
     """Reject an override role the backend does not expose, before any case runs.
 
@@ -832,6 +895,7 @@ def _check_override_roles(
         model_overrides=_merged_default_overrides(defaults, reference) or None,
         endpoint=endpoint,
         base_url=base_url,
+        options=run_manager.merged_options(options, reference) or None,
     )
 
     try:
@@ -1067,6 +1131,7 @@ def _resolve_executor(
     base_url: str | None,
     endpoint: str | None,
     timeout: float | None,
+    options: Mapping[str, Any] | None = None,
 ) -> TurnExecutor:
     """Return the synchronous turn executor the run manager calls."""
     if execute_turn is not None:
@@ -1093,6 +1158,7 @@ def _resolve_executor(
             base_url,
             endpoint=endpoint or DEFAULT_ENDPOINT,
             timeout=timeout if timeout is not None else DEFAULT_TIMEOUT_SECONDS,
+            options=options or None,
         )
 
     factory = getattr(http_runner, "as_turn_executor", None)
@@ -1170,6 +1236,7 @@ def _run_id(
     overrides: Mapping[str, str],
     endpoint: str | None = None,
     base_url: str | None = None,
+    options: Mapping[str, Any] | None = None,
 ) -> str:
     """Derive the deterministic run id the run manager will use for ``case``.
 
@@ -1177,20 +1244,23 @@ def _run_id(
     of the same case under a different model set or endpoint is not skipped as
     an already complete one.  The derivation mirrors
     :func:`klea_eval.run_manager.start_run`: the caller's ``overrides`` are
-    merged under the case's own model overrides (the case wins), and the merged
-    set plus ``endpoint`` and ``base_url`` enter the identity exactly as they do
-    there, so the pipeline never derives an id different from the one the run
-    manager stores.
+    merged under the case's own model overrides (the case wins), the case's
+    ``run_config.options`` are merged under the caller's ``options`` (the case
+    wins) and both merged sets plus ``endpoint`` and ``base_url`` enter the
+    identity exactly as they do there, so the pipeline never derives an id
+    different from the one the run manager stores.
     """
     seed = _normalized_seed(case, harness_seed)
 
     merged = _merged_default_overrides(overrides, case)
+    resolved_options = run_manager.merged_options(options, case)
     derived = identity.derive_identity(
         case.case_id,
         seed,
         model_overrides=merged,
         endpoint=endpoint,
         base_url=base_url,
+        options=resolved_options or None,
     )
     logger.debug(
         f"{case.case_id = }, {seed = }, {merged = }, {endpoint = }, {derived.run_id = }"

@@ -96,6 +96,32 @@ def _parse_model_overrides(entries: list[str]) -> dict[str, str]:
     return overrides
 
 
+def _parse_options(entries: list[str]) -> dict[str, str]:
+    """Parse repeatable ``--option KEY=VALUE`` entries into a mapping.
+
+    Each entry is split on its first ``=``, so a value may itself contain
+    ``=``.  A malformed entry (no ``=``, an empty key or an empty value) or a
+    repeated key is a run-configuration fault, so it exits like the missing
+    base URL: code 2, message on stderr (ADR-0066).
+    """
+    options: dict[str, str] = {}
+    for entry in entries:
+        key, separator, value = entry.partition("=")
+        key_text = key.strip()
+        value_text = value.strip()
+        if not separator or not key_text or not value_text:
+            typer.echo(f"error: --option expects KEY=VALUE, got '{entry}'", err=True)
+            raise typer.Exit(code=2)
+        if key_text in options:
+            typer.echo(
+                f"error: --option key '{key_text}' given more than once", err=True
+            )
+            raise typer.Exit(code=2)
+        options[key_text] = value_text
+
+    return options
+
+
 def _resolve_workspace_root(workspace: str | None) -> str:
     """Resolve a ``--workspace`` value to the shared workspace root.
 
@@ -176,6 +202,15 @@ def run(
             "-m chat=openai:gpt-4o."
         ),
     ),
+    option: list[str] = typer.Option(  # noqa: B008
+        [],
+        "--option",
+        metavar="KEY=VALUE",
+        help=(
+            "Entry option sent with every turn request (repeatable), e.g. "
+            "--option mode=scientific."
+        ),
+    ),
 ) -> None:
     """Run a JSONL evaluation suite end to end (ADR-0056)."""
     # Deferred imports: the pipeline pulls in the model client, the HTTP stack
@@ -197,6 +232,7 @@ def run(
         raise typer.Exit(code=2)
 
     overrides = _parse_model_overrides(model)
+    options = _parse_options(option)
     workspace_root = _resolve_workspace_root(workspace)
     logger.debug(f"{workspace_root = }")
 
@@ -211,6 +247,7 @@ def run(
             max_attempts=max_attempts,
             overwrite=overwrite,
             model_overrides=overrides or None,
+            options=options or None,
         )
     except (PipelineConfigError, CaseValidationError) as error:
         # ``str()`` renders the precise fault; configuration faults exit 2.

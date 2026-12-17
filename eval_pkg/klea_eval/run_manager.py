@@ -69,6 +69,7 @@ __all__ = [
     "TurnScorer",
     "append_metric",
     "append_transcript",
+    "merged_options",
     "run_case",
     "start_run",
 ]
@@ -128,6 +129,7 @@ class RunContext:
     fixtures: dict[str, Any] | None = None
     fixture_sources: dict[str, Any] | None = None
     model_overrides: dict[str, Any] | None = None
+    options: dict[str, Any] | None = None
     attempt: int = 0
     revision: int = 0
 
@@ -185,6 +187,28 @@ TurnExecutor = Callable[[RunContext, Turn], Mapping[str, Any] | None]
 TurnScorer = Callable[[RunContext, Turn, Mapping[str, Any]], Mapping[str, Any] | None]
 
 
+def merged_options(
+    run_level: Mapping[str, Any] | None,
+    case: TestCase,
+) -> dict[str, Any]:
+    """Merge run-level and case-level entry options, the case winning.
+
+    ``run_level`` is updated with the case's ``run_config.options`` mapping,
+    so a per-case value overrides the suite-wide one.  Both the derived run
+    identity and the recorded run metadata use this resolved mapping, so the
+    two can never disagree (ADR-0066).
+
+    :param run_level: The suite-wide options, or ``None``.
+    :param case: The case whose ``run_config.options`` are applied last.
+    :returns: The merged options mapping, ``{}`` when neither sets any.
+    """
+    merged: dict[str, Any] = dict(run_level or {})
+    case_options = (case.run_config or {}).get("options")
+    if isinstance(case_options, Mapping):
+        merged.update(case_options)
+    return merged
+
+
 def start_run(
     case: TestCase,
     fixture_base: str | Path,
@@ -194,6 +218,7 @@ def start_run(
     model_overrides: Mapping[str, str] | None = None,
     endpoint: str | None = None,
     base_url: str | None = None,
+    options: Mapping[str, Any] | None = None,
     attempt: int = 0,
     revision: int = 0,
     overwrite: bool = False,
@@ -206,10 +231,12 @@ def start_run(
     the current working directory is never guessed.  Every declared fixture is
     copied into ``<run dir>/workspace/fixtures/``; the originals are left untouched.
 
-    ``model_overrides``, ``endpoint`` and ``base_url`` are the result-affecting
-    configuration of the run and are forwarded to
-    :func:`klea_eval.identity.derive_identity` unchanged, so the stored run id
-    matches the backend the run actually executes against.
+    ``model_overrides``, ``endpoint``, ``base_url`` and ``options`` are the
+    result-affecting configuration of the run and are forwarded to
+    :func:`klea_eval.identity.derive_identity`, so the stored run id matches
+    the backend and entry options the run actually executes with.  ``options``
+    is resolved through :func:`merged_options` first, so the case's
+    ``run_config.options`` override the run-level ones (ADR-0066).
 
     ``attempt`` counts a retry of the same run and ``revision`` counts an
     overwrite of it.  Both only enter the ``chat_id``, so a retried or
@@ -225,12 +252,14 @@ def start_run(
     attempt_number = _checked_counter(attempt, "attempt")
     revision_number = _checked_counter(revision, "revision")
     overrides = _merge_model_overrides(model_overrides, _resolve_model_overrides(case))
+    resolved_options = merged_options(options, case)
     identity = derive_identity(
         case.case_id,
         seed,
         model_overrides=overrides,
         endpoint=endpoint,
         base_url=base_url,
+        options=resolved_options or None,
         attempt=attempt_number,
         revision=revision_number,
     )
@@ -254,6 +283,7 @@ def start_run(
         fixtures=copied,
         fixture_sources=sources,
         model_overrides=overrides,
+        options=resolved_options or None,
         attempt=attempt_number,
         revision=revision_number,
     )

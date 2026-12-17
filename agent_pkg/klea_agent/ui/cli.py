@@ -84,6 +84,35 @@ def _validate_server_url(value: str) -> str:
         raise typer.BadParameter(str(exc), param_hint="--server") from exc
 
 
+def _parse_options(entries: list[str]) -> dict[str, str]:
+    """Parse repeatable ``--option KEY=VALUE`` entries into a mapping.
+
+    Each entry is split on its first ``=``, so a value may itself contain
+    ``=``.  Keys are kept verbatim and every malformed entry is a CLI usage
+    error, so bad input fails before any server is spawned (ADR-0066).
+
+    :param entries: The raw ``--option`` values, in command-line order.
+    :returns: The options keyed by their verbatim key.
+    :raises typer.BadParameter: When an entry has no ``=``, an empty key or
+        value, or repeats a key.
+    """
+    options: dict[str, str] = {}
+    for entry in entries:
+        key, separator, value = entry.partition("=")
+        if not separator or not key.strip() or not value.strip():
+            raise typer.BadParameter(
+                f"--option expects KEY=VALUE, got '{entry}'",
+                param_hint="--option",
+            )
+        if key in options:
+            raise typer.BadParameter(
+                f"--option key '{key}' given more than once",
+                param_hint="--option",
+            )
+        options[key] = value
+    return options
+
+
 @agent_app.command()
 def headless(
     query: str = typer.Argument(..., help="Query to run through the agent."),
@@ -139,6 +168,12 @@ def headless(
         "--path-check-stance allow and --no-hitl. A contradicting flag is "
         "rejected.",
     ),
+    option: list[str] = typer.Option(  # noqa: B008
+        [],
+        "--option",
+        metavar="KEY=VALUE",
+        help="Entry option sent with the request (repeatable), e.g. mode=scientific.",
+    ),
     debug: bool = typer.Option(False, "--debug", help="Enable debug logging"),
 ):
     """Run one query non-interactively and print the final answer.
@@ -152,9 +187,10 @@ def headless(
     starts inherits them; an already-running or remote server keeps its own
     configuration.  ``--unattended`` is shorthand for the three safety values
     an unattended run needs (``--path-check off``, ``--path-check-stance
-    allow`` and ``--no-hitl``); a contradicting flag is rejected.  The answer
-    is printed on stdout; diagnostics, an error or an interrupt payload go to
-    stderr.
+    allow`` and ``--no-hitl``); a contradicting flag is rejected.  Repeatable
+    ``--option KEY=VALUE`` flags are sent as a top-level ``options`` mapping
+    on the request body (ADR-0066).  The answer is printed on stdout;
+    diagnostics, an error or an interrupt payload go to stderr.
     """
     # Lazy: the validators live in the MCP access layer; importing them here
     # keeps ``headless --help`` light (AGENTS.md CLI conventions).
@@ -202,6 +238,9 @@ def headless(
 
     setup_root_logger("klea-agent", stderr_level=resolve_log_level(debug))
 
+    options = _parse_options(option)
+    logger.debug("headless: entry options=%s", sorted(options))
+
     # Lazy: the SSE client, the identity seam, the shared spawn helper and the
     # async runner are heavy and only needed once the command actually runs,
     # not for ``headless --help``.
@@ -233,6 +272,7 @@ def headless(
             thread_id,
             server_url,
             user_id=resolved_user_id,
+            extra={"options": options} if options else None,
         ):
             event_type = event.get("type")
             if event_type == "ping":

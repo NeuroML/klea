@@ -16,6 +16,7 @@
 ### Added
 
 <<<<<<< HEAD
+<<<<<<< HEAD
 - Scientific mode: the claim-verification state groundwork now exists, with claim records per plan step and their reset at a task boundary.
 - Scientific mode: the first `Verifying claims` slice adds the typed `ClaimVerificationSchema` output, the sole-writer `VerifyingClaims._update_state`, and the per-origin `claim_record_error` validator, and is not yet wired into the graph.
 - Scientific mode: the `Retrieving evidence` and `Verifying claims` nodes are now wired into the agent graph behind a mode gate, so a scientific run retrieves evidence before execution and verifies each claim afterwards while the general path is unchanged.
@@ -25,6 +26,9 @@
 - Scientific mode: `Retrieving evidence` now keeps one merged record per plan step stating whether it needed documents, the catalogue domain its lookup was confined to, its re-retrieval count and the per-attempt lookups, and a plan step with no record is read as needing documents.
 - Scientific mode: a step whose document requirement is disputed by claim verification now sends evidence retrieval back for more material, or exempts it, bounded by the re-retrieval cap.
 - Scientific mode: each `Retrieving evidence` step decision now carries a short `reason`, recorded on the merged per-step evidence record, and the retriever prompt now counts a step whose answer is computed from the document collections as needing evidence.
+- The agent and RAG chat payloads accept an optional `options` mapping of entry options, validated against the options each app declares: the agent maps `mode` and `access_level`, and an unknown option or a bad value is rejected instead of being ignored, while the RAG chat declares no options and rejects any supplied key.
+- `klea headless` accepts repeatable `--option KEY=VALUE` flags and sends them with the request as its entry-options mapping.
+- `klea-eval run` accepts repeatable `--option KEY=VALUE` flags for suite-wide entry options, recorded in the derived run identity and the run metadata; a case can override them with its own `run_config.options`.
 - A `--shared` mode for the web client, for deployed instances: it hides the exit control and refuses `/exit`, pins tool access to read-only, fixes the project root (`/cwd` is refused), requires an explicit non-default `--storage-secret`, disables browser auto-open, and rejects `--reload` and `--user-id`.
 - A live per-model LLM smoke test (`llmsmoke` marker, `utils_pkg/tests/test_llm_smoke.py`) pings each model in `KLEA_SMOKE_MODELS` once, and a dev-branch `.github/workflows/model-smoke.yml` job runs it on push to `development` across nine OpenRouter models from distinct provider families and, in a second direct-OpenAI run, `openai:gpt-6-luna`, taking the keys from `secrets.OPENROUTER_API_KEY` and `secrets.OPENAI_API_KEY` respectively.
 - `klea-stores-create map-lint` now prints an advisory `Provenance coverage:` line naming how many source-file entries carry a `_provenance` block and how many fields are `unknown` or unlabelled; it never affects the exit status.
