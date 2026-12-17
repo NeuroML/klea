@@ -569,10 +569,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_called_once_with(
             "hello",
             "user_u:chat_c-opt-access",
-            extra_state={
-                "mode": {"requested": "general"},
-                "access_level": "read_only",
-            },
+            extra_state={"access_level": "read_only"},
             context={"model_overrides": {}},
         )
 

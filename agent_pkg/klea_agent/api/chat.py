@@ -218,7 +218,9 @@ def _extra_state(payload: ChatPayload) -> dict[str, Any]:
         invocation methods (optional ``mode.requested`` when the client
         explicitly requests a mode, optional ``access_level``).
     """
-    fields: dict[str, Any] = {"mode": payload.mode}
+    fields: dict[str, Any] = {}
+    if payload.mode is not None:
+        fields["mode"] = payload.mode
     if payload.access_level is not None:
         fields["access_level"] = payload.access_level
     extra = apply_options(fields, AGENT_OPTION_SPECS)
