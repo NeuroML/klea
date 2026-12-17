@@ -118,6 +118,8 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         curated, addressable record, not the conversation transcript (memory
         stays off for this node).
         """
+        artefact_count = len(state.artefacts) if state.artefacts else 0
+        artefact_keys = (state.artefacts or {}).keys()
         self.logger.debug(
             f"entry "
             f"{self._outcome(state) = }\n"
@@ -203,6 +205,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         update["continuation_evidence"] = state.build_continuation_evidence(
             answer, artefact_ids=artefact_ids
         )
+        has_continuation_evidence = update.get("continuation_evidence")
         self.logger.debug(
             f"processed "
             f"{len(answer) = }\n{artefact_ids = }\n"
