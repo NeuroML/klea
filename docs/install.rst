@@ -56,6 +56,9 @@ klea-utils extras
    * - ``nicegui``
      - ``nicegui``
      - NiceGUI web UI frontend
+   * - ``ocr``
+     - ``rapidocr``, ``onnxruntime``
+     - Local OCR so the ``read_file`` tool can read the text in image files
    * - ``search``
      - ``astral-dev-toolchain-ripgrep``
      - Pinned ripgrep binary for the read-only ``grep`` / ``find_files`` tools (falls back to an in-house walker without it)

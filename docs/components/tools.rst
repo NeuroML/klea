@@ -54,8 +54,9 @@ These only read; they are available at every access level.
      - Find files by name or path pattern across the project.
      - ``local``, ``files``
    * - ``read_file``
-     - Read a file as text (documents such as PDF are converted to Markdown);
-       large files are read a page at a time, or from the end with a negative
+     - Read a file as text (documents such as PDF are converted to Markdown,
+       and the text in images is read with OCR via the ``ocr`` extra); large
+       files are read a page at a time, or from the end with a negative
        ``offset``.
      - ``local``, ``files``
    * - ``grep``

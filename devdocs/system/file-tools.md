@@ -250,6 +250,7 @@ response.  The shared helpers are in
 | CRLF / lone CR | Normalised to LF for line numbering. |
 | Form feed / Unicode separators | Not line breaks (stay in the line). |
 | Raw `.csv` / `.tsv` | Note that fields may span lines (converted when anydoc is available). |
+| Raster image (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.bmp`, `.webp`) | Text read with local OCR (rapidocr, `ocr` extra), one detected line per line, then paged like a conversion.  Without the extra: an error naming `klea_utils[ocr]`.  No text found: an error.  SVG is XML and is read as text. |
 | File > `max_bytes` | Paged; not refused.  A page needing more than the scan cap is truncated with a note. |
 | Large file, page near the start | Readable; only the page's bytes are scanned. |
 | Large file, page far in | Truncated + `grep` hint (Phase 1); byte-offset seek is the Phase 2 follow-up. |
@@ -282,8 +283,8 @@ response.  The shared helpers are in
   available when the read reaches EOF (forward) or byte 0 (tail).  A huge
   negative offset can force the latter within `max_bytes`; otherwise the agent
   should tail, grep, or use `run_command`.
-* **Conversions are whole-document.**  HTML (BeautifulSoup) and anydoc convert
-  the whole file before paging, so those paths cannot stream; the converted
+* **Conversions are whole-document.**  HTML (BeautifulSoup), anydoc and image
+  OCR convert the whole file before paging, so those paths cannot stream; the converted
   text is cached so re-paging does not re-convert.  The cache holds at most
   16 converted documents and is additionally bounded by a total
   converted-bytes budget (default 128 MiB, overridable with the process
@@ -302,7 +303,7 @@ response.  The shared helpers are in
 * Primitives: `klea_utils/mcp/tool_impls/file_ops.py`,
   `klea_utils/mcp/tool_impls/grep_hunks.py` (shared hunk grouping and
   character budget), `klea_utils/mcp/tool_impls/permission.py`.
-* Tools: `klea_utils/mcp/tool_impls/{read_file,write_file,edit_file,list_files,find_files,grep,run_command}.py`,
+* Tools: `klea_utils/mcp/tool_impls/{read_file,ocr,write_file,edit_file,list_files,find_files,grep,run_command}.py`,
   wrappers in `klea_utils/mcp/server/bundled_tools.py`.
 * Permission model: `mcp-permissions.md`, ADR-0007, ADR-0037, ADR-0038,
   ADR-0039.
