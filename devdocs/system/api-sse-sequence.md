@@ -120,6 +120,17 @@ Notes:
 * `client_context` is optional.  The TUI sends it; the web UI omits it, so web
   chats use the backend's cwd/environment/interpreter for bundled tools
   (ADR-0055).  `/cwd` remains a per-chat path root for both frontends.
+* `options` is an optional top-level mapping on the chat request (ADR-0066).
+  It is validated payload-side against the app's option table by the shared
+  `klea_utils.api.options.apply_options` engine, so an unknown key or a value
+  the option rejects is a pydantic 422 with its `loc` at
+  `["body", "options"]` instead of a silently dropped key.  A valid option
+  maps onto the graph's `extra_state` through its table entry: on the agent
+  `mode` -> `mode.requested` and `access_level` -> `access_level`, and an
+  `options` entry overrides the equivalent `mode`/`access_level` field.  A
+  non-empty `options` mapping cannot be combined with `resume`,
+  `interrupt_response` or `interrupt_cancel` (422 from the model-level
+  validator); an empty `{}` counts as absent.
 
 ## RAG lifecycle (`klea_rag`)
 

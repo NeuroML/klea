@@ -13,6 +13,17 @@ A stream covers exactly one turn and terminates at `complete`/`error` (or
 is server-side (the checkpoint `thread_id`).  The request/lifecycle view is
 `system/api-sse-sequence.md`.
 
+The `/query/stream` request body may carry an optional top-level `options`
+mapping beside the query (ADR-0066): each option is validated payload-side
+against the app's option table by `klea_utils.api.options.apply_options`, and
+an unknown key or a bad value is a pydantic 422 with `loc` at
+`["body", "options"]` rather than a silently dropped key.  `options` cannot be
+combined with `resume`/`interrupt_response`/`interrupt_cancel` (422), and an
+empty `{}` counts as absent.  A valid option maps onto the graph's
+`extra_state` before the run starts (agent: `mode` -> `mode.requested`,
+`access_level` -> `access_level`; RAG declares no options so any key is
+rejected).  See `system/api-sse-sequence.md` for the full request contract.
+
 ## Channels
 
 LangGraph's `astream_events(version="v3")` exposes three channels the runner

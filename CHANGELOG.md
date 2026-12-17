@@ -15,6 +15,9 @@
 
 ### Added
 
+- The agent and RAG chat payloads accept an optional `options` mapping of entry options, validated against the options each app declares: the agent maps `mode` and `access_level`, and an unknown option or a bad value is rejected instead of being ignored, while the RAG chat declares no options and rejects any supplied key.
+- `klea headless` accepts repeatable `--option KEY=VALUE` flags and sends them with the request as its entry-options mapping.
+- `klea-eval run` accepts repeatable `--option KEY=VALUE` flags for suite-wide entry options, recorded in the derived run identity and the run metadata; a case can override them with its own `run_config.options`.
 - A `--shared` mode for the web client, for deployed instances: it hides the exit control and refuses `/exit`, pins tool access to read-only, fixes the project root (`/cwd` is refused), requires an explicit non-default `--storage-secret`, disables browser auto-open, and rejects `--reload` and `--user-id`.
 - A live per-model LLM smoke test (`llmsmoke` marker, `utils_pkg/tests/test_llm_smoke.py`) pings each model in `KLEA_SMOKE_MODELS` once, and a dev-branch `.github/workflows/model-smoke.yml` job runs it on push to `development` across nine OpenRouter models from distinct provider families and, in a second direct-OpenAI run, `openai:gpt-6-luna`, taking the keys from `secrets.OPENROUTER_API_KEY` and `secrets.OPENAI_API_KEY` respectively.
 - `klea-stores-create map-lint` now prints an advisory `Provenance coverage:` line naming how many source-file entries carry a `_provenance` block and how many fields are `unknown` or unlabelled; it never affects the exit status.
