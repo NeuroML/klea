@@ -22,9 +22,71 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Request, Response
 from klea_utils.api import chat_common, chat_core
+from klea_utils.api.options import OptionSpec, apply_options
 from klea_utils.client_context import ClientContext
 from klea_utils.mcp.access import AccessLevel
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+#: Operating modes the agent accepts (ADR-0030); the ``mode`` payload field is
+#: sugar over the same table (ADR-0066).
+_CHAT_MODES = ("general", "scientific")
+
+#: Tool access levels the agent accepts (ADR-0037); the ``access_level`` payload
+#: field is sugar over the same table (ADR-0066).
+_ACCESS_LEVELS = ("read_only", "full")
+
+
+def _option_text(raw: Any, allowed: tuple[str, ...]) -> str:
+    """Normalise one option value and check it against the allowed values.
+
+    :param raw: The raw request value: a string, or a member of a ``str`` enum
+        such as :class:`~klea_utils.mcp.access.AccessLevel`.
+    :param allowed: The accepted values, in error-message order.
+    :returns: The stripped value, a member of ``allowed``.
+    :raises ValueError: When the value is not a string or is not accepted.
+    """
+    value = getattr(raw, "value", raw)
+    if not isinstance(value, str):
+        raise ValueError(f"expected a string, got {type(raw).__name__}")  # noqa: TRY004 - fail-closed ValueError contract
+    text = value.strip()
+    if text not in allowed:
+        raise ValueError(f"expected one of {', '.join(allowed)}; got {raw!r}")
+    return text
+
+
+def _mode_option(raw: Any) -> str:
+    """Validate the ``mode`` option value.
+
+    :param raw: The raw option value from the request.
+    :returns: The validated operating mode.
+    :raises ValueError: When the value is not an accepted mode.
+    """
+    return _option_text(raw, _CHAT_MODES)
+
+
+def _access_level_option(raw: Any) -> str:
+    """Validate the ``access_level`` option value.
+
+    :param raw: The raw option value from the request.
+    :returns: The validated access level.
+    :raises ValueError: When the value is not an accepted access level.
+    """
+    return _option_text(raw, _ACCESS_LEVELS)
+
+
+#: The entry options the agent chat contract accepts, keyed by option name
+#: (ADR-0066).  The ``mode`` and ``access_level`` payload fields are sugar over
+#: this same table, so a field and its option can never drift apart.
+AGENT_OPTION_SPECS: dict[str, OptionSpec] = {
+    "mode": OptionSpec(
+        parse=_mode_option,
+        to_extra_state=lambda value: {"mode": {"requested": value}},
+    ),
+    "access_level": OptionSpec(
+        parse=_access_level_option,
+        to_extra_state=lambda value: {"access_level": value},
+    ),
+}
 
 
 class ChatPayload(BaseModel):
@@ -80,10 +142,31 @@ class ChatPayload(BaseModel):
         default=None,
         description="Client environment for the bundled tool server (loopback only)",
     )
+    # Optional app-defined entry options (ADR-0066): validated fail-closed
+    # against AGENT_OPTION_SPECS, so an unknown key or a bad value is a 422
+    # instead of a silently dropped key.  Empty means absent.
+    options: dict[str, Any] = Field(
+        default_factory=dict,
+        description="Entry options, validated against the agent's option table",
+    )
+
+    @field_validator("options")
+    @classmethod
+    def _validate_options(cls, value: dict[str, Any]) -> dict[str, Any]:
+        """Validate ``options`` against the agent's declared option table.
+
+        :param value: The request's ``options`` mapping.
+        :returns: The unchanged mapping (the extras are built in
+            :func:`_extra_state`).
+        :raises ValueError: On an unknown option, a non-string key or a value
+            the option rejects.
+        """
+        apply_options(value, AGENT_OPTION_SPECS)
+        return value
 
     @model_validator(mode="after")
     def _validate_action(self) -> "ChatPayload":
-        """Require exactly one action; only a plain query carries text."""
+        """Require exactly one action; only a plain query carries text/options."""
         text = self.query.strip()
         actions = [
             name
@@ -97,6 +180,11 @@ class ChatPayload(BaseModel):
         if len(actions) > 1:
             raise ValueError(
                 "provide only one of resume, interrupt_response, interrupt_cancel"
+            )
+        if actions and self.options:
+            raise ValueError(
+                "options cannot be combined with resume, interrupt_response, "
+                "interrupt_cancel"
             )
         if actions:
             if text:
@@ -115,13 +203,21 @@ class ChatPayload(BaseModel):
 def _extra_state(payload: ChatPayload) -> dict[str, Any]:
     """Build the graph's initial-state extras from the payload.
 
+    The ``mode`` and ``access_level`` fields are sugar over the agent's option
+    table, so both are mapped through
+    :func:`klea_utils.api.options.apply_options`; the payload's ``options``
+    mapping then overrides them, so an ``options`` entry beats the equivalent
+    field (ADR-0066).
+
     :param payload: The validated chat payload.
     :returns: Extra state fields passed to :class:`~klea_utils.graph.base.BaseLangGraph`
         invocation methods (``mode.requested``, optional ``access_level``).
     """
-    extra: dict[str, Any] = {"mode": {"requested": payload.mode}}
+    fields: dict[str, Any] = {"mode": payload.mode}
     if payload.access_level is not None:
-        extra["access_level"] = payload.access_level
+        fields["access_level"] = payload.access_level
+    extra = apply_options(fields, AGENT_OPTION_SPECS)
+    extra.update(apply_options(payload.options, AGENT_OPTION_SPECS))
     return extra
 
 
