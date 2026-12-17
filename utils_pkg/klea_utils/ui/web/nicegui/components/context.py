@@ -18,11 +18,29 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 DEFAULT_FOOTER = 'Powered by <a href="https://github.com/neuroml/klea">Klea</a>'
+
+#: Environment variable set by the CLI for a shared (deployed) web instance.
+SHARED_ENV_VAR = "KLEA_WEB_SHARED"
+
+
+def is_shared_mode() -> bool:
+    """Return whether this web process runs in shared-deployment mode.
+
+    Shared mode is an explicit opt-in: the CLI sets ``KLEA_WEB_SHARED=1``
+    when the web command is launched with ``--shared``.  The flag pins tool
+    access to read-only, fixes the project root, hides the exit control and
+    suppresses browser auto-open, so a visitor to a deployed instance cannot
+    terminate the container or widen access.
+
+    :returns: ``True`` only when ``KLEA_WEB_SHARED`` is ``"1"``.
+    """
+    return os.environ.get(SHARED_ENV_VAR, "").strip() == "1"
 
 
 def _noop() -> None:
@@ -221,7 +239,7 @@ class PageContext:
     #: shuts the NiceGUI server down.  Registered by the header component and
     #: used by the header's exit button and the ``/exit`` client command
     #: (ADR-0047).
-    exit_app: Callable[[], None] = field(default=_noop)
+    exit_app: Callable[[], None] | None = field(default=_noop)
 
     def chat_is_streaming(self, chat_id: str) -> bool:
         """Return whether *chat_id* has an active run on this page.

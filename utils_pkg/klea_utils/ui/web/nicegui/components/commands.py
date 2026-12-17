@@ -285,6 +285,11 @@ def _handle_exit(context: CommandContext, parsed: ParsedCommand) -> CommandResul
     this page's active runs first, so a reused/remote server is told to cancel
     them before the frontend goes away.
     """
+    from klea_utils.ui.web.nicegui.components.context import is_shared_mode
+
+    if is_shared_mode():
+        logger.info("command /exit: refused in shared mode")
+        return CommandResult.fail("Exiting is not supported here.")
     exit_app = context.service(_EXIT_SERVICE)
     if exit_app is None:
         logger.warning("command /exit: exit_app hook is not registered")
@@ -445,6 +450,19 @@ def handle_command(ctx: PageContext, text: str) -> bool:
         logger.warning(f"unknown command /{parsed.name}")
         _render(ctx, f"Unknown command: /{parsed.name}. Type /help for the list.")
         return True
+    from klea_utils.ui.web.nicegui.components.context import is_shared_mode
+
+    if is_shared_mode():
+        if command.name == "cwd":
+            logger.warning("command /cwd refused in shared mode")
+            _render(ctx, "The project root is fixed by the server in shared mode.")
+            return True
+        if command.name == "access":
+            args = [arg.strip() for arg in parsed.args]
+            if args and args != ["read_only"]:
+                logger.warning("command /access refused in shared mode: %s", args)
+                _render(ctx, "Tool access is pinned to read-only in shared mode.")
+                return True
     if command.side == "server":
         # Forward to the graph: the command node runs it (ADR-0047).
         logger.info(f"forwarding server command /{command.name} to the graph")

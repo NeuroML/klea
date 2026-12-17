@@ -190,6 +190,17 @@ class TestMakeClientApp(unittest.TestCase):
             self.assertTrue(run_web.call_args.kwargs["reload"])
             self.assertTrue(run_web.call_args.kwargs["debug"])
 
+    def test_web_shared_routing(self):
+        with mock.patch("klea_utils.ui.cli._run_web") as run_web:
+            result = self.runner.invoke(self.app, ["web", "--shared"])
+            self.assertEqual(result.exit_code, 0)
+            self.assertTrue(run_web.call_args.kwargs["shared"])
+
+        with mock.patch("klea_utils.ui.cli._run_web") as run_web:
+            result = self.runner.invoke(self.app, ["web"])
+            self.assertEqual(result.exit_code, 0)
+            self.assertFalse(run_web.call_args.kwargs["shared"])
+
     def test_unknown_subcommand_fails(self):
         self.assertEqual(self.runner.invoke(self.app, ["bogus"]).exit_code, 2)
 
@@ -422,6 +433,134 @@ class TestRunWeb(unittest.TestCase):
             )
         spawn.assert_not_called()
         subprocess_run.assert_not_called()
+
+    def test_shared_sets_env_and_forces_no_open(self):
+        spec = mock.Mock()
+        spec.origin = "/opt/klea/nicegui/app.py"
+        with (
+            mock.patch("klea_utils.ui.cli.importlib.util.find_spec", return_value=spec),
+            mock.patch(
+                "klea_utils.ui.cli.chdir", return_value=contextlib.nullcontext()
+            ),
+            mock.patch("klea_utils.ui.cli.subprocess.run") as subprocess_run,
+            mock.patch(
+                "klea_utils.ui.cli._maybe_spawn_server",
+                return_value=contextlib.nullcontext(),
+            ),
+            mock.patch.dict("os.environ", {"KLEA_USER_ID": "inherited"}, clear=False),
+        ):
+            _run_web(
+                server_url="http://127.0.0.1:8005",
+                title="KLEA RAG",
+                subtitle="S",
+                disclaimer="D",
+                footer_text="F",
+                nicegui_url="0.0.0.0:7860",
+                storage_secret="explicit-secret",
+                reload=False,
+                debug=False,
+                web_app_name="klea-rag-web",
+                app_module="klea_rag.api.main:app",
+                web_entry="klea_rag.ui.web.app",
+                shared=True,
+            )
+
+        subprocess_run.assert_called_once()
+        command = " ".join(subprocess_run.call_args.args[0])
+        assert "--no-open" in command
+        env = subprocess_run.call_args.kwargs["env"]
+        assert env["KLEA_WEB_SHARED"] == "1"
+        assert "KLEA_USER_ID" not in env
+
+    def test_non_shared_clears_shared_env(self):
+        spec = mock.Mock()
+        spec.origin = "/opt/klea/nicegui/app.py"
+        with (
+            mock.patch("klea_utils.ui.cli.importlib.util.find_spec", return_value=spec),
+            mock.patch(
+                "klea_utils.ui.cli.chdir", return_value=contextlib.nullcontext()
+            ),
+            mock.patch("klea_utils.ui.cli.subprocess.run") as subprocess_run,
+            mock.patch(
+                "klea_utils.ui.cli._maybe_spawn_server",
+                return_value=contextlib.nullcontext(),
+            ),
+            mock.patch.dict("os.environ", {"KLEA_WEB_SHARED": "1"}, clear=False),
+        ):
+            _run_web(
+                server_url="http://127.0.0.1:8005",
+                title="KLEA RAG",
+                subtitle="S",
+                disclaimer="D",
+                footer_text="F",
+                nicegui_url="0.0.0.0:7860",
+                storage_secret="SECRET",
+                reload=False,
+                debug=False,
+                web_app_name="klea-rag-web",
+                app_module="klea_rag.api.main:app",
+                web_entry="klea_rag.ui.web.app",
+            )
+
+        env = subprocess_run.call_args.kwargs["env"]
+        assert "KLEA_WEB_SHARED" not in env
+
+    def test_shared_requires_explicit_storage_secret(self):
+        for secret in ("", "   ", "klea-nicegui-secret-change-me"):
+            with (
+                mock.patch(
+                    "klea_utils.ui.cli._maybe_spawn_server",
+                    return_value=contextlib.nullcontext(),
+                ) as spawn,
+                mock.patch("klea_utils.ui.cli.subprocess.run") as subprocess_run,
+                self.assertRaises(typer.Exit),
+            ):
+                _run_web(
+                    server_url="http://127.0.0.1:8005",
+                    title="T",
+                    subtitle="",
+                    disclaimer="",
+                    footer_text="",
+                    nicegui_url="0.0.0.0:7860",
+                    storage_secret=secret,
+                    reload=False,
+                    debug=False,
+                    web_app_name="klea-rag-web",
+                    app_module="klea_rag.api.main:app",
+                    web_entry="klea_rag.ui.web.app",
+                    shared=True,
+                )
+            spawn.assert_not_called()
+            subprocess_run.assert_not_called()
+
+    def test_shared_rejects_reload_and_user_id(self):
+        for reload, user_id in ((True, ""), (False, "u1")):
+            with (
+                mock.patch(
+                    "klea_utils.ui.cli._maybe_spawn_server",
+                    return_value=contextlib.nullcontext(),
+                ) as spawn,
+                mock.patch("klea_utils.ui.cli.subprocess.run") as subprocess_run,
+                self.assertRaises(typer.Exit),
+            ):
+                _run_web(
+                    server_url="http://127.0.0.1:8005",
+                    title="T",
+                    subtitle="",
+                    disclaimer="",
+                    footer_text="",
+                    nicegui_url="0.0.0.0:7860",
+                    storage_secret="explicit-secret",
+                    debug=False,
+                    web_app_name="klea-rag-web",
+                    app_module="klea_rag.api.main:app",
+                    web_entry="klea_rag.ui.web.app",
+                    reload=reload,
+                    user_id=user_id,
+                    shared=True,
+                )
+            spawn.assert_not_called()
+            subprocess_run.assert_not_called()
 
 
 class TestRunTui(unittest.TestCase):

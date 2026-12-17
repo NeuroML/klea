@@ -19,7 +19,7 @@ import logging
 
 from klea_utils.ui.state import chats, resolve_chat_choice
 from klea_utils.ui.web.nicegui.components.choice import choice_buttons
-from klea_utils.ui.web.nicegui.components.context import PageContext
+from klea_utils.ui.web.nicegui.components.context import PageContext, is_shared_mode
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +49,16 @@ def attach_access_ui(ctx: PageContext) -> None:
 
     :param ctx: The shared page context.
     """
+    if is_shared_mode():
+        ctx.query_extra["access_level"] = "read_only"
+
+        def _pin_access_pref(chat: dict) -> None:
+            """Keep a shared chat pinned to read-only tool access."""
+            chat["access_pref"] = "read_only"
+
+        ctx.chat_created_hooks.append(_pin_access_pref)
+        ctx.context_hooks.append(_pin_access_pref)
+        return
     level_keys = list(ACCESS_LEVELS)
 
     def _set_access(level: str) -> None:

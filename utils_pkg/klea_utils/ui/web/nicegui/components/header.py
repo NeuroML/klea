@@ -16,7 +16,7 @@ from pathlib import Path
 from nicegui import app, background_tasks, ui
 
 from klea_utils.ui.exit_confirm import EXIT_CONFIRM_MESSAGE, EXIT_CONFIRM_TITLE
-from klea_utils.ui.web.nicegui.components.context import PageContext
+from klea_utils.ui.web.nicegui.components.context import PageContext, is_shared_mode
 from klea_utils.ui.web.nicegui.components.stream import stop_all_streams
 
 logger = logging.getLogger(__name__)
@@ -148,7 +148,10 @@ def attach_header(ctx: PageContext) -> None:
                 )
         dialog.open()
 
-    ctx.exit_app = _exit_app
+    if is_shared_mode():
+        ctx.exit_app = None
+    else:
+        ctx.exit_app = _exit_app
 
     # Register the configured header logo once and keep its served URL at hand
     # for the header row below (``None`` when no logo is configured).
@@ -185,6 +188,7 @@ def attach_header(ctx: PageContext) -> None:
         ui.button(icon="dark_mode", on_click=_toggle_dark, color=None).props(
             "flat round"
         )
-        ui.button(icon="power_settings_new", on_click=_confirm_exit, color=None).props(
-            "flat round"
-        ).tooltip("Exit")
+        if not is_shared_mode():
+            ui.button(
+                icon="power_settings_new", on_click=_confirm_exit, color=None
+            ).props("flat round").tooltip("Exit")
