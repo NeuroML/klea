@@ -120,6 +120,14 @@ These hold regardless of how the LangGraph is wired. They are the mode-level inv
   never derived from generated text.  Assurance/verification state (invariants 3-4) is
   deferred to the ADR-0029 verification phase; General vs Scientific mode is distinguishable
   by ``mode`` alone.
+* Implementation status: the ADR-0029 invariants are accepted requirements without
+  an implementation confirmation, and the scientific workflow is designed and
+  ratified by ADR-0065 (see ``devdocs/system/scientific-mode.md``; phased
+  implementation in ``devdocs/system/scientific-mode-plan.md``).  ``Mode.assurance``
+  defaults to the literal ``unverified`` and nothing sets ``verified``.  The
+  one-way downgrade rule (invariant 5) is settled by ADR-0065 and scheduled as
+  Phase 1 of ``devdocs/system/scientific-mode-plan.md``; until that phase lands
+  the ``/mode`` command still accepts both directions.
 * Lint/type/docs gates remain: `ruff check`, `ty`, and `docs: make html` render the ADR.
 
 ## Pros and Cons of the Options

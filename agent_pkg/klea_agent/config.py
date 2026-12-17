@@ -17,6 +17,7 @@ from typing import Any
 from klea_utils.mcp.access import AccessLevel, ToolAccessOverride
 from klea_utils.mcp.server.config import BundledToolsConfig
 from klea_utils.skills.models import DEFAULT_BODY_CHAR_LIMIT, DEFAULT_MAX_LOADED
+from klea_utils.stores.config import PerDomainConfig as BasePerDomainConfig
 from pydantic import BaseModel, Field
 
 
@@ -103,12 +104,28 @@ class GeneralConfig(BaseModel):
     )
 
 
+class PerDomainConfig(BasePerDomainConfig):
+    """Configuration for a single retrieval domain.
+
+    Reuses the shared per-domain store shape (``description``,
+    ``vector_stores``, ``bm25_stores`` and ``filter_fields``) so an agent
+    deployment declares its curated document collections exactly as a RAG
+    deployment does, and adds the domain's own MCP servers.
+    """
+
+    mcp_servers: dict[str, Any] = Field(default_factory=dict)
+
+
 class AppConfig(BaseModel):
     """Application configuration loaded from the JSON config file."""
 
     general: GeneralConfig = Field(default_factory=GeneralConfig)
     mcp_servers: dict[str, Any] = Field(default_factory=dict)
     providers: dict[str, dict[str, dict[str, Any]]] = Field(default_factory=dict)
+    #: Per-domain store configuration (ADR-0029 retrieval phase).  Empty by
+    #: default, so existing config files keep loading unchanged; the bundled
+    #: store tools still read ``general.stores_config``, which is untouched.
+    domains: dict[str, PerDomainConfig] = Field(default_factory=dict)
 
 
 def write_config_template(output_dir: str | Path) -> Path:

@@ -16,6 +16,17 @@
 
 ### Added
 
+<<<<<<< HEAD
+<<<<<<< HEAD
+- Scientific mode: the claim-verification state groundwork now exists, with claim records per plan step and their reset at a task boundary.
+- Scientific mode: the first `Verifying claims` slice adds the typed `ClaimVerificationSchema` output, the sole-writer `VerifyingClaims._update_state`, and the per-origin `claim_record_error` validator, and is not yet wired into the graph.
+- Scientific mode: the `Retrieving evidence` and `Verifying claims` nodes are now wired into the agent graph behind a mode gate, so a scientific run retrieves evidence before execution and verifies each claim afterwards while the general path is unchanged.
+- Scientific mode: an agent deployment can now declare per-domain document stores and an embedding model, so a curated catalogue backs scientific-mode evidence retrieval.
+- Scientific mode: a run whose evidence-requiring steps all verify is now labelled `verified`, while every other run stays `unverified`.
+- Scientific mode: evidence retrieval and claim verification now cover every step a parallel round dispatches, instead of only the round's first step.
+- Scientific mode: `Retrieving evidence` now keeps one merged record per plan step stating whether it needed documents, the catalogue domain its lookup was confined to, its re-retrieval count and the per-attempt lookups, and a plan step with no record is read as needing documents.
+- Scientific mode: a step whose document requirement is disputed by claim verification now sends evidence retrieval back for more material, or exempts it, bounded by the re-retrieval cap.
+- Scientific mode: each `Retrieving evidence` step decision now carries a short `reason`, recorded on the merged per-step evidence record, and the retriever prompt now counts a step whose answer is computed from the document collections as needing evidence.
 - The agent and RAG chat payloads accept an optional `options` mapping of entry options, validated against the options each app declares: the agent maps `mode` and `access_level`, and an unknown option or a bad value is rejected instead of being ignored, while the RAG chat declares no options and rejects any supplied key.
 - `klea headless` accepts repeatable `--option KEY=VALUE` flags and sends them with the request as its entry-options mapping.
 - `klea-eval run` accepts repeatable `--option KEY=VALUE` flags for suite-wide entry options, recorded in the derived run identity and the run metadata; a case can override them with its own `run_config.options`.
@@ -71,6 +82,8 @@
 
 ### Changed
 
+- Scientific mode: the claim record's store locator is now `StoreClaimSource`, whose `file_name` is compulsory and whose `headings` are best-effort, and provenance is carried by `origin` plus the new `cited_step` and `user_attribution` fields.
+- Scientific mode: a step the verifier left unjudged now raises the cannot-ground ask once it has spent its evidence re-retrieval cap, instead of passing silently.
 - The terminal and web status panes now group token usage by provider, model and reasoning effort the same way, so a model's variants are listed consistently in both clients.
 - The reasoning effort chosen in the model dialog is now kept and restored when a chat is resumed, in both the web and terminal clients.
 - Eval case files now reject an undefined `validation_rule` and the reserved `binary` output format, and may declare `expected_content` as the text a produced file is compared against.
@@ -353,6 +366,7 @@
 
 ### Added
 
+- Scientific mode: a step whose evidence lookup spends the 2-re-retrieval cap without a supporting source now raises the cannot-ground ask in code -- the step is blocked with its question and the plan becomes `needs_input`, so the run pauses at the input HITL -- instead of ending silently; a claim that merely stays `unverified` below the cap still proceeds to the answer with no ask.
 - Session command `/mcp` (and `/mcp list`) lists the MCP servers configured for the backend and the tools each exposed at setup (issue 226; enable/disable and runtime add/remove come later).
 - `/mcp disable <server>` and `/mcp enable <server>` switch a configured MCP server off or on for the current chat: its tools are hidden from planning and refused if called, and `/mcp list` marks it disabled (issue 226).
 - The agent's user-facing answer nodes (`RouteDecision` for inline chat, `AnswerFromResults` for task answers) report the effective model that produced the reply, so questions like "which model are you running" are answerable.

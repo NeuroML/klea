@@ -380,12 +380,22 @@ totals, never the per-call list.
 
 A concise, user-facing progress note derived from an internal node result: the
 Planner's newly fixed goal (with its success criteria when set), an evaluator
-verdict/reason (`Evaluating`), or a reasoning conclusion (`Reasoning`).  It is
+verdict/reason (`Evaluating`), a reasoning conclusion (`Reasoning`), the
+retrieving-evidence round summary (`Retrieving evidence`), or the
+claim-verification summary (`Verifying claims`).  It is
 append-only transcript history, not a status snapshot: the status pane keeps
 the current plan/state, while notices explain what happened in order.
 Evaluator notices use user-facing step labels (`DONE`, `SKIPPED`, `INCOMPLETE`,
 `NEEDS REVISION`) and an effective overall label (`PLAN COMPLETE`,
-`CANNOT COMPLETE`), never the schema verdict literals.  `chat_core` persists
+`CANNOT COMPLETE`), never the schema verdict literals.  Evidence notices use
+per-step lines such as `retrieved <file> from <domain>`, `no evidence found
+(attempt n/2)` and `blocked after n attempts`; a step with no decision is
+reported as `no evidence decision returned` and an exempt step as
+`evidence not required`.  Claim notices use `verified`, `unverified` with the
+first reason, plus `Overall: cannot ground - needs input` when the
+deterministic cannot-ground ask fires.  Both are emitted through the inherited
+`_emit_notice` and persisted as `role="notice"` rows like the existing
+notices.  `chat_core` persists
 each notice as a `role="notice"` transcript row; it is **not** added to graph
 `messages` or `messages_internal` (the underlying evaluator/reasoning data is
 already there).  Long content is truncated by the emitting node to keep the chat

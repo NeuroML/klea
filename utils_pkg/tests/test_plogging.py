@@ -37,6 +37,9 @@ class TestSetupRootLogger(unittest.TestCase):
         self._saved_handlers = list(root.handlers)
         self._saved_level = root.level
         self._saved_log_level_env = os.environ.get(KLEA_LOG_LEVEL_ENV)
+        # Clear the ambient value (saved for tearDown) so each test starts
+        # from a clean level resolution.
+        os.environ.pop(KLEA_LOG_LEVEL_ENV, None)
         for handler in list(root.handlers):
             root.removeHandler(handler)
         root.setLevel(logging.WARNING)

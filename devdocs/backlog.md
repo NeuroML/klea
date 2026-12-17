@@ -25,6 +25,17 @@ Last updated: 2026-12-08.
 
 ## Agent general path
 
+- Node prompt drift pass: audit every node prompt against what its node
+  actually reads and writes -- the newer scientific nodes included -- so each
+  asks the model for exactly what the node consumes.
+- Per-node model-role rework (separate deferred task): add a shared
+  verifier/evaluator role for `Verifying claims` and `OperationalEvaluator`, a
+  shared planner/reasoning role, and narrow `chat`, applied across all nodes in
+  one pass.
+- Operational evaluator docstring fix:
+  `agent_pkg/klea_agent/nodes/operational_evaluator.py:65-66` says scientific
+  mode uses a separate verifier "instead of this node"; change it to "in
+  addition to", because the evaluator still runs on scientific runs.
 - Evaluator batching / cadence: the Evaluator runs after every homogeneous
   runnable batch, so linear `depends_on` chains evaluate one step at a time
   because the evaluator is what resolves the frontier.  Deferred until the
@@ -145,11 +156,24 @@ Last updated: 2026-12-08.
 
 ## Scientific mode / correctness / evaluation
 
-- Scientific-mode correctness layer (ADR-0029): grounding, evidence,
-  provenance and independent verification are not enforced; `assurance` is
-  always `unverified` (ADR-0030/0036).
-- Independent inline-answer verifier for `chat`-route answers (ADR-0029
-  phase).
+Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-6 are done, Phases 7-9 open: 7 frontend, 8 eval harness, 9 chat verifier).
+
+- Sequential per-step lookups (ADR-0065, Phase 6 of
+  `system/scientific-mode-plan.md`): accepted deferred limitation.  The
+  `Retrieving evidence` round decision is one model call, but the lookups it
+  then performs run one after another inside that single node invocation:
+  `manager.retrieve` is synchronous, and `BaseLLMNode.execute` applies the
+  result through a synchronous `_update_state`.  A round is capped at
+  `MAX_BATCH_STEPS` (8) local store queries, so this is not a bottleneck.
+  Follow-up: first confirm the vector and BM25 stores support async retrieval,
+  then add an async `manager.retrieve` and/or parallelise a round's lookups.
+  The `search_stores` MCP tool is currently an async wrapper around the same
+  synchronous implementation, so it would benefit from the same work.
+
+- Phase 7 frontend rendering by requirement classification: open, tracked as
+  Phase 7 of `system/scientific-mode-plan.md`.  Bucket the assurance and
+  summary rendering by `required`, `not_required` and no-record, so an exempted
+  step renders distinctly from an evidence-gap `unverified`.
 
 ## Evaluation harness (`eval_pkg`)
 
@@ -494,10 +518,13 @@ remaining ordered phases and deferred items.
 ## Frontends / TUI
 
 - Client-context envelope follow-up (ADR-0055): the TUI sends its cwd/env/
-  interpreter as one `client_context` request field.  Fold the web's
-  `mode`/`access_level` request fields into the same client-facing envelope so
-  there is one per-run shape.  Keep `model_overrides` server-resolved and
-  persisted; do not move model selection into the per-query client context.
+  interpreter as one `client_context` request field.  Keep `mode` out of that
+  envelope: the checkpointed `Mode`, mutated only by the `/mode` graph command,
+  is the single authority, while `client_context` is only the loopback runtime
+  carrier for cwd/env/interpreter and is never placed in graph state.  The
+  remaining per-run request fields (such as `access_level`) can still be folded
+  into the same client-facing shape.  Keep `model_overrides` server-resolved
+  and persisted; do not move model selection into the per-query client context.
   Deferred to avoid API churn in the initial isolation work.
 - Pre-dispatch `running tools` notice: emit a notice through `_emit_notice`
   before dispatch and group repeated tool names (for example `4x grep`) in
@@ -569,7 +596,9 @@ remaining ordered phases and deferred items.
   (A) Docling-convert the file to Markdown in the session workspace and let
   the agent read it on demand via `read_file`/`grep` -- works now, no prompt
   bloat, token-friendly; (B) chunk/embed into a store and retrieve -- needs
-  the ADR-0029 retrieval phase (not built; the agent has no retrieval node);
+  the retrieval phase, now built for scientific mode as the mode-gated
+  `Retrieving evidence` node though the general path still has no retrieval
+  capability of its own);
   (C) put the text in the always-rendered `Discovery` context -- simplest but
   bloats every Planner/answer prompt, which is why the "save tokens"
   rationale argues *against* it.  Open questions: pick an option; keep the

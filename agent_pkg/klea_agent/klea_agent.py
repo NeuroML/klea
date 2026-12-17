@@ -30,6 +30,7 @@ from klea_utils.nodes.tools_picker import MAX_BATCH_STEPS
 from klea_utils.paths import STORAGE_ROOT_ENV
 from klea_utils.skills.errors import SkillValidationError
 from klea_utils.skills.models import DEFAULT_BODY_CHAR_LIMIT, DEFAULT_MAX_LOADED
+from klea_utils.stores.config import RetrieverConfig
 from klea_utils.tools import tool_call_errors
 from langgraph.graph import END, START, StateGraph
 from mcp.types import TextContent
@@ -63,6 +64,7 @@ from .config import AppConfig
 from .schemas import (
     AbandonedPlanEvidence,
     ArtefactSchema,
+    ClaimVerification,
     CodeSchema,
     ContinuationEvidence,
     ContinuationStepEvidence,
@@ -79,8 +81,11 @@ from .schemas import (
     ReasoningSchema,
     RouteSchema,
     StepEvaluation,
+    StepEvidence,
+    StepEvidenceRecord,
     StepOutput,
     StepSchema,
+    StoreClaimSource,
     format_call_signature,
 )
 
@@ -153,6 +158,15 @@ class KleaAgent(BaseLangGraph):
                 required=False,
                 modifiable=False,
             ),
+            # Embeddings for querying curated vector stores (ADR-0029).  The
+            # role is optional and read like every other role from the
+            # generated `KLEA_AGENT_EMBEDDING_MODEL` env field; its empty
+            # default leaves it unconfigured, so startup keeps working while
+            # no vector store is wired in.
+            "embedding": LLMModel(
+                instance=model,
+                required=False,
+            ),
         }
 
     @override
@@ -166,6 +180,10 @@ class KleaAgent(BaseLangGraph):
         """
         base = super().get_allowed_msgpack_modules()
         return base + [
+            StoreClaimSource,
+            ClaimVerification,
+            StepEvidence,
+            StepEvidenceRecord,
             CodeSchema,
             StepSchema,
             StepOutput,
@@ -194,9 +212,10 @@ class KleaAgent(BaseLangGraph):
         into a single ``MCPConfig``, and sets up a single domain that includes
         both so tool descriptions are built correctly.  This mirrors the
         per-domain merging in ``rag_pkg/klea_rag/rag.py:_configure_resources``
-        but with the agent's single ``code`` domain.  Retrieval
-        (``RetrieverConfig``/``default_k``/``k_max``) remains deferred
-        until the ADR-0029 retrieval phase.
+        but with the agent's single ``code`` domain.  Retrieval is built from
+        ``AppConfig.domains``: every configured domain contributes its vector
+        and BM25 stores, description and filter fields to ``retriever_config``,
+        which stays ``None`` when no domain is configured.
         """
         all_servers: dict[str, Any] = dict(self.app_config.mcp_servers)
         if bundled := self._bundled_server_config():
@@ -206,6 +225,22 @@ class KleaAgent(BaseLangGraph):
 
         self.mcp_config = MCPConfig(mcpServers=all_servers)
         self.domain_mcp_configs = {"code": MCPConfig(mcpServers=all_servers)}
+
+        domain_stores = {
+            name: inf.model_dump(
+                include={
+                    "vector_stores",
+                    "bm25_stores",
+                    "description",
+                    "filter_fields",
+                }
+            )
+            for name, inf in self.app_config.domains.items()
+        }
+        self.logger.debug(f"{domain_stores = }")
+        self.retriever_config = (
+            RetrieverConfig(domains=domain_stores) if domain_stores else None
+        )
 
     @override
     async def _get_mcp_tools(self) -> None:
@@ -621,6 +656,114 @@ class KleaAgent(BaseLangGraph):
             return "retry_picker"
         return "replan"
 
+    def _scientific_mode(self, state) -> bool:
+        """Return True when the resolved mode is scientific."""
+        self.logger.debug(
+            f"{getattr(getattr(state, 'mode', None), 'resolved', 'general') = }"
+        )
+        return (
+            getattr(getattr(state, "mode", None), "resolved", "general") == "scientific"
+        )
+
+    def _plan_needs_input(self, state) -> bool:
+        """Return True when the plan is blocked awaiting a user-supplied fact.
+
+        ``Verifying claims`` and ``Retrieving evidence`` raise the
+        deterministic cannot-ground ask by writing ``plan.status =
+        "needs_input"`` (ADR-0065).  The status must survive to the input HITL
+        instead of being read as a finished plan.
+        """
+        plan = getattr(state, "plan", None)
+        status = str(getattr(plan, "status", "") or "")
+        return status == "needs_input"
+
+    async def _planner_execution_router(self, state) -> str:
+        target = await self._planner_router(state)
+        if target in ("tool", "reasoning") and self._scientific_mode(state):
+            self.logger.debug(f"{target = }")
+            return self._retrieving_evidence_node.label
+        return target
+
+    async def _review_execution_router(self, state) -> str:
+        target = await self._review_router(state)
+        if target in ("tool", "reasoning") and self._scientific_mode(state):
+            self.logger.debug(f"{target = }")
+            return self._retrieving_evidence_node.label
+        return target
+
+    async def _evaluation_execution_router(self, state) -> str:
+        target = await self._evaluation_router(state)
+        if target in ("tool", "reasoning") and self._scientific_mode(state):
+            self.logger.debug(f"{target = }")
+            return self._retrieving_evidence_node.label
+        if target != "needs_input" and self._plan_needs_input(state):
+            return "needs_input"
+        return target
+
+    def _evidence_router(self, state) -> str:
+        kind = self._step_kind(state)
+        if kind == "reasoning":
+            return "reasoning"
+        return "tool"
+
+    def _claims_router(self, state) -> str:
+        """Route after ``Verifying claims`` (ADR-0065).
+
+        The verifier may reclassify a plan step's document requirement in
+        either direction and flags a disputed step on a stored claim record's
+        ``requirement_dispute`` field.  While such a step still has a
+        re-retrieval left, control returns to ``Retrieving evidence`` so it can
+        consume the flag and reclassify; otherwise, and whenever the
+        deterministic cannot-ground ask has already blocked the plan
+        (``needs_input``), control falls through to ``Evaluating`` unchanged.
+
+        :param state: Current graph state.
+        :returns: The ``Retrieving evidence`` label for a disputed under-cap
+            round, or the ``Evaluating`` label otherwise.
+        """
+        if self._plan_needs_input(state):
+            return self._op_evaluator_node.label
+        # Imported here to match ``_cannot_ground_ask`` and avoid a cycle.
+        from klea_agent.nodes.retrieving_evidence import MAX_RETRIEVALS
+
+        plan = getattr(state, "plan", None)
+        if plan is None or not hasattr(plan, "next_batch"):
+            return self._op_evaluator_node.label
+        records_by_step = getattr(state, "claim_verification", None) or {}
+        step_records = getattr(state, "step_evidence", None) or {}
+        for step in plan.next_batch(MAX_BATCH_STEPS):
+            step_number = int(getattr(step, "step_number", 0) or 0)
+            disputed = any(
+                str(getattr(record, "requirement_dispute", "") or "")
+                for record in (records_by_step.get(step_number) or [])
+            )
+            if not disputed:
+                continue
+            attempts = int(getattr(step_records.get(step_number), "attempts", 0) or 0)
+            if attempts < MAX_RETRIEVALS:
+                self.logger.debug(
+                    "Routing: disputed requirement for step %d -> %s",
+                    step_number,
+                    self._retrieving_evidence_node.label,
+                )
+                return self._retrieving_evidence_node.label
+        return self._op_evaluator_node.label
+
+    async def _triage_router(self, state) -> str:
+        """Wrap the triage node's router and gate the evaluate outcome."""
+        target = await self._triage_router_node.execute(state)
+        if target == "evaluate" and self._scientific_mode(state):
+            self.logger.debug(f"{target = }")
+            return self._verifying_claims_node.label
+        return target
+
+    def _reasoning_router(self, state) -> str:
+        """Send reasoning output through the claim gate when scientific."""
+        if self._scientific_mode(state):
+            self.logger.debug("reasoning claim gate active")
+            return self._verifying_claims_node.label
+        return "evaluate"
+
     async def _mode_router_node(self, state: KleaAgentState) -> str:
         """Route mode decision: proceed normally or inform (ADR-0030).
 
@@ -818,12 +961,17 @@ class KleaAgent(BaseLangGraph):
         )
 
         # Operating mode (ADR-0030): decide at task entry, before any work.
-        # Scientific mode requires an approved curated knowledge source; the
-        # agent has none configured yet (``retriever_config``/``stores`` are
-        # deferred until the ADR-0029 retrieval phase), so a scientific
-        # request routes to the informing node instead of silently downgrading
-        # to an unverified answer.
-        source_available = self.retriever_config is not None and self.stores is not None
+        self.logger.debug("resolving scientific-mode source availability")
+        # Scientific mode needs a configured catalogue plus at least one usable
+        # retrieval backend: the vector stores (``stores``) or the BM25 stores.
+        # BM25 needs no embedding model, so a BM25-only deployment still
+        # qualifies; ``getattr`` keeps a build without that attribute working
+        # (it then falls back to the vector-store check alone).  With neither
+        # backend a scientific request routes to the informing node instead of
+        # silently downgrading to an unverified answer.
+        source_available = self.retriever_config is not None and (
+            self.stores is not None or getattr(self, "bm25_stores", None) is not None
+        )
         self._mode_decision_node = ModeDecision(
             logger=self.logger,
             label="Determining mode",
@@ -919,6 +1067,37 @@ class KleaAgent(BaseLangGraph):
         )
         self.workflow.add_node(
             self._reset_state_node.label, self._reset_state_node.execute
+        )
+
+        self.logger.debug("wiring scientific-mode nodes (ADR-0065)")
+        # Scientific-mode nodes (ADR-0065): ``Retrieving evidence`` decides,
+        # per routed step, whether evidence is required, the catalogue domain
+        # and the query, and performs the lookup; ``Verifying claims`` writes
+        # the per-claim verdicts after execution.  Both are registered once;
+        # the mode gate that routes to them lives on the edges.
+        from klea_agent.nodes.retrieving_evidence import RetrievingEvidence
+        from klea_agent.nodes.verifying_claims import VerifyingClaims
+
+        self._retrieving_evidence_node = RetrievingEvidence(
+            logger=self.logger,
+            label="Retrieving evidence",
+            llm_models=self.llm_models,
+            retriever_config=self.retriever_config,
+            # ``getattr`` keeps a build without retrieval managers compiling.
+            stores=getattr(self, "stores", None),
+            bm25_stores=getattr(self, "bm25_stores", None),
+        )
+        self.workflow.add_node(
+            self._retrieving_evidence_node.label,
+            self._retrieving_evidence_node.execute,
+        )
+        self._verifying_claims_node = VerifyingClaims(
+            logger=self.logger,
+            label="Verifying claims",
+            llm_models=self.llm_models,
+        )
+        self.workflow.add_node(
+            self._verifying_claims_node.label, self._verifying_claims_node.execute
         )
 
         # Task path brain (ADR-0035): writes the immutable goal and the plan.
@@ -1142,8 +1321,9 @@ class KleaAgent(BaseLangGraph):
         # conversational turn, not a task).
         self.workflow.add_conditional_edges(
             self._planner_node.label,
-            self._planner_router,
+            self._planner_execution_router,
             {
+                self._retrieving_evidence_node.label: self._retrieving_evidence_node.label,
                 "failure": self._answer_from_results_node.label,
                 "review": self._review_progress_node.label,
                 "needs_input": self._await_input_node.label,
@@ -1164,11 +1344,21 @@ class KleaAgent(BaseLangGraph):
         # HITL (ADR-0046).  Review: an approval dispatches straight into the
         # execution loop (no Planner call), a revision returns to the Planner
         # with the feedback, and a cancel is terminal.  Input: the supplied
+        self.workflow.add_conditional_edges(
+            self._retrieving_evidence_node.label,
+            self._evidence_router,
+            {
+                "tool": self._tool_call_binder_node.label,
+                "reasoning": self._reasoning_node.label,
+            },
+        )
+
         # fact returns to the Planner so it can finalise the plan.
         self.workflow.add_conditional_edges(
             self._await_review_node.label,
-            self._review_router,
+            self._review_execution_router,
             {
+                self._retrieving_evidence_node.label: self._retrieving_evidence_node.label,
                 "planner": self._planner_node.label,
                 "tool": self._tool_call_binder_node.label,
                 "reasoning": self._reasoning_node.label,
@@ -1203,25 +1393,42 @@ class KleaAgent(BaseLangGraph):
         )
         self.workflow.add_conditional_edges(
             self._tools_caller_node.label,
-            self._triage_router_node.execute,
+            self._triage_router,
             {
                 "retry": self._tool_call_binder_node.label,
                 "evaluate": self._op_evaluator_node.label,
+                self._verifying_claims_node.label: self._verifying_claims_node.label,
                 "replan": self._planner_node.label,
             },
         )
         # A reasoning step produces its conclusion and is judged like any other
         # step (no picker/caller).
-        self.workflow.add_edge(
-            self._reasoning_node.label, self._op_evaluator_node.label
+        self.workflow.add_conditional_edges(
+            self._reasoning_node.label,
+            self._reasoning_router,
+            {
+                "evaluate": self._op_evaluator_node.label,
+                self._verifying_claims_node.label: self._verifying_claims_node.label,
+            },
+        )
+
+        self.workflow.add_conditional_edges(
+            self._verifying_claims_node.label,
+            self._claims_router,
+            {
+                self._retrieving_evidence_node.label: self._retrieving_evidence_node.label,
+                self._op_evaluator_node.label: self._op_evaluator_node.label,
+            },
         )
         self.workflow.add_conditional_edges(
             self._op_evaluator_node.label,
-            self._evaluation_router,
+            self._evaluation_execution_router,
             {
+                self._retrieving_evidence_node.label: self._retrieving_evidence_node.label,
                 "tool": self._tool_call_binder_node.label,
                 "reasoning": self._reasoning_node.label,
                 "review": self._review_progress_node.label,
+                "needs_input": self._await_input_node.label,
                 "need_replan": self._planner_node.label,
                 "plan_done": self._answer_from_results_node.label,
                 "abort": self._answer_from_results_node.label,

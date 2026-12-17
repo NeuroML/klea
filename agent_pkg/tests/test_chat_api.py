@@ -83,7 +83,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_awaited_once_with(
             "hello",
             "user_test-user:chat_test-chat",
-            extra_state={"mode": {"requested": "general"}},
+            extra_state={},
             context={"model_overrides": {}},
         )
         self.logger.info("Verified run_graph_invoke was called with correct args")
@@ -155,6 +155,22 @@ class TestChat:
         assert events[-1] == {"type": "complete", "message_for_user": "mock answer"}
         self.logger.info("Streaming events match expected structure")
 
+    def test_extra_state_omits_mode_when_not_requested(self):
+        """Omitting mode leaves the checkpointed Mode intact."""
+        from klea_agent.api.chat import ChatPayload, _extra_state
+
+        payload = ChatPayload(query="q", chat_id="c")
+        assert payload.mode is None
+        assert _extra_state(payload) == {}
+
+    def test_extra_state_forwards_explicit_mode(self):
+        """An explicit mode request is forwarded unchanged."""
+        from klea_agent.api.chat import ChatPayload, _extra_state
+
+        for mode in ("general", "scientific"):
+            payload = ChatPayload(query="q", chat_id="c", mode=mode)
+            assert _extra_state(payload) == {"mode": {"requested": mode}}
+
     async def test_query_passes_requested_mode(self, client, app):
         """POST /query forwards the payload mode as graph initial state."""
         await client.post(
@@ -191,7 +207,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_called_once_with(
             "hello",
             "user_u:chat_c-ctx",
-            extra_state={"mode": {"requested": "general"}},
+            extra_state={},
             context={
                 "model_overrides": {},
                 "client_context": {
@@ -238,10 +254,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_called_once_with(
             "hello",
             "user_u:chat_c-access",
-            extra_state={
-                "mode": {"requested": "general"},
-                "access_level": "read_only",
-            },
+            extra_state={"access_level": "read_only"},
             context={"model_overrides": {}},
         )
 
@@ -276,7 +289,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_called_once_with(
             "hello",
             "user_test-user:chat_ov-chat",
-            extra_state={"mode": {"requested": "general"}},
+            extra_state={},
             context={
                 "model_overrides": {
                     "chat": {"model": "ollama:qwen3", "temperature": 0.5}
@@ -407,7 +420,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_awaited_once_with(
             None,
             "user_u:chat_r1",
-            extra_state={"mode": {"requested": "general"}},
+            extra_state={},
             context={"model_overrides": {}},
         )
 
@@ -556,10 +569,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_called_once_with(
             "hello",
             "user_u:chat_c-opt-access",
-            extra_state={
-                "mode": {"requested": "general"},
-                "access_level": "read_only",
-            },
+            extra_state={"access_level": "read_only"},
             context={"model_overrides": {}},
         )
 

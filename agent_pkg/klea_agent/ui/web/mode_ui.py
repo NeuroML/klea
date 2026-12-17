@@ -53,14 +53,14 @@ def attach_mode_ui(ctx: PageContext) -> None:
     def _set_mode(mode: str) -> None:
         """Persist the user's request and refresh the pane."""
         if mode not in mode_keys:
-            logger.warning("Ignoring unknown mode request: %s", mode)
+            logger.warning(f"Ignoring unknown mode request: {mode = }")
             return
         ctx.query_extra["mode"] = mode
         current_chat = chats.get(f"{ctx.user_id}:{ctx.chat_id}")
         if current_chat:
             current_chat["mode_pref"] = mode
         ctx.refresh_status_pane()
-        logger.debug("user=%s requested mode=%s", ctx.user_id, mode)
+        logger.debug(f"{ctx.user_id = } {mode = }")
 
     def _render() -> None:
         """Render the selector row, tracking this chat's effective mode.
@@ -117,7 +117,7 @@ def attach_mode_ui(ctx: PageContext) -> None:
         pending = ctx.query_extra.get("mode")
         if pending in MODES and not chat.get("mode_pref"):
             chat["mode_pref"] = pending
-            logger.debug("adopted pending mode=%s for new chat", pending)
+            logger.debug(f"adopted pending mode for new chat: {pending = }")
 
     def _sync_from_context(chat: dict) -> None:
         """Reconcile this chat's preference with the checkpointed mode.
@@ -130,7 +130,7 @@ def attach_mode_ui(ctx: PageContext) -> None:
         requested = (chat.get("context") or {}).get("requested")
         if requested in MODES:
             chat["mode_pref"] = requested
-            logger.debug("synced mode_pref=%s from context", requested)
+            logger.debug(f"synced mode_pref from context: {requested = }")
 
     ctx.status_extras.append(_render)
     ctx.chat_created_hooks.append(_adopt_pending)

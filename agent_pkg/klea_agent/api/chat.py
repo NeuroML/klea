@@ -124,11 +124,15 @@ class ChatPayload(BaseModel):
         description="Cancel the pending HITL interrupt (no query)",
     )
     # Operating-mode request passed into the graph's initial state
-    # (ADR-0030); the resolved mode comes back as a ``context``
-    # event on the stream.
-    mode: Literal["general", "scientific"] = Field(
-        default="general",
-        description="Requested operating mode (scientific requires a curated source)",
+    # (ADR-0030); optional: omitting it keeps the session's checkpointed
+    # ``Mode``.  The resolved mode comes back as a ``context`` event on the
+    # stream.
+    mode: Literal["general", "scientific"] | None = Field(
+        default=None,
+        description=(
+            "Requested operating mode; omit to keep the session's checkpointed "
+            "mode (scientific requires a curated source)"
+        ),
     )
     # Optional per-request tool access level (ADR-0037); ``None`` leaves the
     # app config ``general.access_level`` in charge.
@@ -211,9 +215,12 @@ def _extra_state(payload: ChatPayload) -> dict[str, Any]:
 
     :param payload: The validated chat payload.
     :returns: Extra state fields passed to :class:`~klea_utils.graph.base.BaseLangGraph`
-        invocation methods (``mode.requested``, optional ``access_level``).
+        invocation methods (optional ``mode.requested`` when the client
+        explicitly requests a mode, optional ``access_level``).
     """
-    fields: dict[str, Any] = {"mode": payload.mode}
+    fields: dict[str, Any] = {}
+    if payload.mode is not None:
+        fields["mode"] = payload.mode
     if payload.access_level is not None:
         fields["access_level"] = payload.access_level
     extra = apply_options(fields, AGENT_OPTION_SPECS)

@@ -202,8 +202,9 @@ Notes:
 ## Agent lifecycle (`klea_agent`)
 
 The agent's `ChatPayload` adds `resume`, `interrupt_response`, `interrupt_id`,
-`interrupt_cancel`, `mode`, `access_level`, and the optional
-`client_context` (cwd/env/interpreter for the bundled tool server;
+`interrupt_cancel`, `access_level`, optional `mode` (sent only when the client
+explicitly requests one; omitting it keeps the checkpointed `Mode`), and the
+optional `client_context` (cwd/env/interpreter for the bundled tool server;
 ADR-0055).  It overrides `context_snapshot` (`klea_agent.py`), so the graph
 emits a `context` event carrying mode, requested mode, assurance, note, and
 effective access level (ADR-0032).  It has HITL nodes (`Awaiting review`, `Awaiting input`) whose
@@ -224,8 +225,8 @@ sequenceDiagram
     participant LLM as LLM provider
     participant MCP as MCP servers
 
-    UI->>API: POST /query/stream {query, mode, access_level, client_context?}
-    API->>Core: stream_response(extra_state={mode, access_level}, client_context)
+    UI->>API: POST /query/stream {query, access_level?, client_context?, mode?}
+    API->>Core: stream_response(extra_state={mode?, access_level?}, client_context)
     Core-->>UI: 200 text/event-stream
     Core->>Graph: astream_events
     Graph-->>Core: Initializing
@@ -284,6 +285,9 @@ sequenceDiagram
 
 Notes:
 
+* **Mode request**: `mode` is an optional request carried in `extra_state`
+  only when the client explicitly sends one; omitting it leaves the
+  checkpointed `Mode` intact (it is not a request for general).
 * **Answering an interrupt**: the follow-up `POST /query/stream` carries
   `interrupt_response` (and `interrupt_id`); `chat_core` validates it against
   the thread's paused state and resumes with `Command(resume=...)`.  A plain
@@ -324,7 +328,7 @@ Notes:
 | Aspect | `klea_rag` | `klea_agent` |
 |--------|------------|--------------|
 | Chat payload | `query`, `chat_id`, `user_id`, optional `client_context` | adds `resume`, `interrupt_response`, `interrupt_id`, `interrupt_cancel`, `mode`, `access_level`, optional `client_context` |
-| Initial state extras | none | `mode.requested`, optional `access_level` |
+| Initial state extras | none | optional `mode.requested` (only when explicitly requested), optional `access_level` |
 | `context` event | none (base `context_snapshot` returns `None`) | emits mode / assurance / note / access_level |
 | HITL `interrupt` / resume | none | `Awaiting input`, `Awaiting review`, `permission` (path approval) |
 | Failed-run resume | n/a | `resume: true` |

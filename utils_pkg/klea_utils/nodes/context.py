@@ -81,6 +81,9 @@ class LLMNodeContext(NodeContext, Generic[TOutput]):
     llm_calls: int = 0
     #: Per-invocation usage, in call order (validation retries included).
     usage_attempts: list[TokenUsage] = field(default_factory=list)
+    #: Inspection payload built in ``_update_state`` and read by
+    #: ``_get_inspect`` (a ``NodeStreamData``; ``Any`` avoids a circular import).
+    inspect_payload: Any | None = None
 
 
 @dataclass

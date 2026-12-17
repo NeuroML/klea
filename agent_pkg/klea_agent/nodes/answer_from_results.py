@@ -142,6 +142,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
             "artefacts": state.artefacts_text(),
             "observations": state.observations_text(),
         }
+        artefact_keys = sorted((state.artefacts or {}).keys())
         self.logger.debug(
             f"evidence "
             f"{artefact_keys = }\n"
@@ -205,7 +206,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         update["continuation_evidence"] = state.build_continuation_evidence(
             answer, artefact_ids=artefact_ids
         )
-        has_continuation_evidence = update.get("continuation_evidence")
+        has_continuation_evidence = update.get("continuation_evidence") is not None
         self.logger.debug(
             f"processed "
             f"{len(answer) = }\n{artefact_ids = }\n"

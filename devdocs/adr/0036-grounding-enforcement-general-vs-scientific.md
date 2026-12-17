@@ -1,5 +1,5 @@
 ---
-status: "proposed"
+status: "accepted"
 date: 2026-09-10
 decision-makers: Ankur Sinha
 consulted: "literature review (devdocs/system/agent-topology-literature-review.md)"
@@ -57,13 +57,32 @@ Chosen option: **C. General mode MAY ground; Scientific mode MUST ground.**
 * **Scientific mode** must ground correctness-critical work in an approved
   curated source, with evidence inspection, plan approval for consequential
   execution, independent verification against success criteria, and a closed
-  provenance chain (ADR-0029 inv. 1-11).  Its evaluator is **epistemic**
-  (groundedness, coverage, confidence; ADR-0009).  Only results satisfying the
-  invariants are labelled **verified**.
+  provenance chain (ADR-0029 inv. 1-11).  Its verification runs as two nodes: a
+  ``Verifying claims`` node (evidence and claim verification: one
+  ``ClaimVerification`` record per claim with its optional ``StoreClaimSource`` locator, a
+  ``quote``, a ``verdict`` and a ``reason``, so ``EvaluationSchema`` gains no
+  coverage or confidence field; ADR-0009)
+  followed by the existing ``Evaluating`` (``OperationalEvaluator``), routed on
+  ``state.mode.resolved``.  Only results satisfying the invariants are labelled
+  **verified**.  Neither node sets ``verified``: the implemented assurance
+  literal stays ``unverified``
+  (``devdocs/system/scientific-mode.md``).
 
 The distinction is one of **enforcement**, not capability.  The scientific path
-is the general base plus an additive correctness layer; the general path
-contains no mandatory retrieval/evidence/gating/verification/provenance stages.
+is assumed to be the general base plus an additive correctness layer; the
+general path contains no mandatory
+retrieval/evidence/gating/verification/provenance stages.  The scientific layer
+adds stages to that same single graph rather than a parallel one: traversal is
+gated on ``state.mode.resolved``, and the scientific stages are reached through
+mode-gated routers.  ADR-0065 lines 176-182 confirm that the compiled
+scientific graph contains exactly one ``Retrieving evidence`` node and one
+``Verifying claims`` node.
+
+Scientific retrieval begins with a compulsory pre-planning corpus-coverage
+check: it reads only the user-authored per-domain description
+(``PerDomainConfig.description``) and the ``render_catalogue`` descriptors,
+which is O(domains) and bounded with a visible truncation flag.  It performs
+no metadata-map read and no full store-summary load at runtime.
 
 Assurance status is structured state and must be surfaced (ADR-0030 inv. 4,
 ADR-0032).  Because general mode may retrieve from the same curated stores, the
@@ -84,13 +103,15 @@ This ADR refines, and does not weaken, ADR-0029 and ADR-0030.
 * Good, because capability (retrieval) is implemented once and shared.
 * Bad, because similar-looking answers can come from either mode, so the
   frontend must carry the assurance label clearly.
-* Bad, because the evaluator must have two distinct contracts (operational vs
-  epistemic), increasing the testing surface.
+* Bad, because two evaluator contracts (operational vs epistemic) must be
+  maintained, increasing the testing surface.
 
 ### Confirmation
 
 * The general graph contains no mandatory
-  retrieval/evidence/verification/provenance stage; the scientific graph does.
+  retrieval/evidence/verification/provenance stage; the scientific graph
+  contains them, specified by ADR-0065 and being implemented (the
+  ``VerifyingClaims`` node exists, unwired).
 * ``KleaAgentState.mode`` and the graph-level ``context`` event carry the
   resolved mode and note (ADR-0030/0032), and the frontend renders the
   unverified/verified assurance distinction.
@@ -123,8 +144,38 @@ This ADR refines, and does not weaken, ADR-0029 and ADR-0030.
 
 * Refines: ADR-0029 (correctness invariants), ADR-0030 (operating modes and
   assurance).
+* Status: **accepted** 2026-12-07.  The scientific mechanism was ratified by
+  ADR-0065 (accepted 2026-12-03), which settles sections 9.1-9.3 of
+  ``devdocs/system/scientific-mode.md``; the implementation order is tracked in
+  ``devdocs/system/scientific-mode-plan.md``.
 * Related: ADR-0035 (general topology), ADR-0032 (context events), ADR-0013
   (inspection), ADR-0008/0011/0022/0024 (RAG pipeline used as a general-mode
   tool).
 * Code loci to align: ``klea_agent/schemas.py`` (``Mode``),
   ``KleaAgent.context_snapshot``, frontend mode/assurance display.
+* Ratified and corrected constraints: ADR-0065 ratifies this ADR and the
+  scientific-mode design, and corrects the earlier details.  ``requires_claim``
+  is dropped, because routing guarantees that every executable step passes
+  ``Retrieving evidence`` and no plan-side evidence marker exists (ADR-0065
+  lines 90-91); the claim semantics it used to carry now live in the verifier
+  prompts under ``devdocs/system/prompt-conventions.md`` Rule 6.  The two
+  scientific-mode node labels stay (``Retrieving evidence``, ``Verifying
+  claims``), and a fail-closed ``unplannable`` path keeps assurance
+  ``unverified``.
+
+## Amendment 2026-12-07
+
+Ratified against ADR-0065 (accepted 2026-12-03).  The decision above is
+unchanged: General mode MAY ground, Scientific mode MUST ground, and the
+boundary is enforcement, not capability.  This amendment only corrects
+statements that had gone stale.  The status changes from proposed to accepted
+because ADR-0065 ratifies sections 9.1-9.3 of
+``devdocs/system/scientific-mode.md``, which was the stated condition for
+ratification.  The scientific layer is one compiled graph reached through
+mode-gated routers, with exactly one ``Retrieving evidence`` node and one
+``Verifying claims`` node (ADR-0065 lines 176-182), replacing the earlier
+two-node description.  ``requires_claim`` is dropped (ADR-0065 lines 90-91).
+Neither node sets ``verified``, so the assurance literal stays ``unverified``,
+as recorded above.  Implementation order is tracked in
+``devdocs/system/scientific-mode-plan.md``.  ADR-0035 keeps its own status;
+that is out of scope for this amendment.

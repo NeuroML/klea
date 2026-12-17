@@ -14,6 +14,7 @@ from typing import Literal
 import pytest
 from klea_agent.nodes.reset_state import ResetState
 from klea_agent.schemas import (
+    ClaimVerification,
     ContinuationEvidence,
     EvaluationSchema,
     GoalSchema,
@@ -21,7 +22,10 @@ from klea_agent.schemas import (
     PlanRevision,
     PlanSchema,
     RouteSchema,
+    StepEvidence,
+    StepEvidenceRecord,
     StepSchema,
+    StoreClaimSource,
 )
 
 
@@ -53,6 +57,28 @@ def _state(
         human_input={1: ["answer"]},
         replan_reason="reason",
         review_progress="progress",
+        claim_verification={
+            1: [
+                ClaimVerification(
+                    step_number=1,
+                    claim="old claim",
+                    source=StoreClaimSource(
+                        domain="code",
+                        file_name="old.py",
+                        headings=["Old"],
+                    ),
+                    quote="old quote",
+                    verdict="verified",
+                )
+            ]
+        },
+        step_evidence={
+            1: StepEvidenceRecord(
+                required=True,
+                attempts=1,
+                evidence=[StepEvidence(query="q", domain="code", failed=True)],
+            )
+        },
         continuation_evidence=(
             ContinuationEvidence(goal="old goal") if evidence else None
         ),
@@ -67,6 +93,8 @@ async def test_task_route_clears_plan_and_evidence(monkeypatch):
     assert update["plan_history"] == []
     assert update["goal"] == GoalSchema()
     assert update["step_outputs"] == {}
+    assert update["claim_verification"] == {}
+    assert update["step_evidence"] == {}
     assert update["tool_retry_counts"] == {}
     assert update["step_attempt_counts"] == {}
     assert update["picker_attempts"] == 0
@@ -78,6 +106,8 @@ async def test_task_route_clears_plan_and_evidence(monkeypatch):
     assert update["review_progress"] == ""
     assert update["evaluation"] == EvaluationSchema()
     assert update["continuation_evidence"] is None
+    assert update["claim_verification"] == {}
+    assert update["step_evidence"] == {}
 
 
 @pytest.mark.asyncio
@@ -89,6 +119,8 @@ async def test_continue_route_preserves_evidence_but_replaces_task_state(monkeyp
     assert update["plan_history"] == []
     assert update["goal"] == GoalSchema()
     assert update["step_outputs"] == {}
+    assert update["claim_verification"] == {}
+    assert update["step_evidence"] == {}
     assert update["replan_reason"] == ""
     assert update["failure_reason"] == ""
     assert update["human_feedback"] == ""

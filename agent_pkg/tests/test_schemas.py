@@ -846,6 +846,127 @@ class TestPlanValidation:
 class TestCheckpointMsgpack:
     """Nested state models round-trip through the checkpoint serializer."""
 
+    def test_step_evidence_record_roundtrip(self):
+        """A step_evidence record round-trips through validation, with defaults."""
+        from klea_agent.schemas import StepEvidence, StepEvidenceRecord
+
+        record = StepEvidenceRecord(
+            required=False,
+            reason="compute-from-store step",
+            domain="docs",
+            attempts=1,
+            evidence=[StepEvidence(query="q", domain="docs", file_name="a.md")],
+        )
+        restored = KleaAgentState.model_validate({"step_evidence": {1: record}})
+        restored_record = restored.step_evidence[1]
+        assert restored_record.required is False
+        assert restored_record.reason == "compute-from-store step"
+        assert restored_record.domain == "docs"
+        assert restored_record.attempts == 1
+        assert restored_record.evidence[0].file_name == "a.md"
+
+        defaults = StepEvidenceRecord()
+        assert defaults.required is True
+        assert defaults.reason == ""
+        assert defaults.domain == ""
+        assert defaults.attempts == 0
+        assert defaults.evidence == []
+
+    def test_claim_verification_roundtrip(self):
+        """Claim records round-trip and stay typed (ADR-0065 Confirmation)."""
+        from klea_agent.schemas import ClaimVerification, StoreClaimSource
+
+        allowed = KleaAgent.__new__(KleaAgent).get_allowed_msgpack_modules()
+        serde = JsonPlusSerializer(allowed_msgpack_modules=allowed)
+        verification = ClaimVerification(
+            step_number=1,
+            claim="Gap junctions pass current",
+            source=StoreClaimSource(
+                domain="code",
+                file_name="gap_junction.py",
+                headings=["Gap junctions"],
+            ),
+            quote="gap junctions pass current",
+            verdict="verified",
+        )
+        payload = {"claim_verification": {1: [verification]}}
+
+        restored = serde.loads_typed(serde.dumps_typed(payload))
+        restored_verification = restored["claim_verification"][1][0]
+
+        assert restored_verification == verification
+        assert isinstance(restored_verification, ClaimVerification)
+        assert isinstance(restored_verification.source, StoreClaimSource)
+
+    def test_claim_verification_defaults(self):
+        """A fresh claim record defaults to a store origin with no source."""
+        from klea_agent.schemas import ClaimVerification
+
+        verification = ClaimVerification()
+
+        assert verification.source is None
+        assert verification.origin == "store"
+        assert verification.cited_step == 0
+        assert verification.user_attribution == ""
+        assert verification.verdict == ""
+
+    def test_claim_verification_optional_source_roundtrip(self):
+        """A record without a source stays typed and source-less after msgpack."""
+        from klea_agent.schemas import ClaimVerification
+
+        allowed = KleaAgent.__new__(KleaAgent).get_allowed_msgpack_modules()
+        serde = JsonPlusSerializer(allowed_msgpack_modules=allowed)
+        verification = ClaimVerification(
+            step_number=1,
+            claim="Action taken",
+            origin="store",
+            source=None,
+            verdict="unverified",
+        )
+        payload = {"claim_verification": {1: [verification]}}
+
+        restored = serde.loads_typed(serde.dumps_typed(payload))
+        restored_verification = restored["claim_verification"][1][0]
+
+        assert restored_verification == verification
+        assert isinstance(restored_verification, ClaimVerification)
+        assert restored_verification.source is None
+
+    def test_claim_verification_provenance_fields_roundtrip(self):
+        """The prior_work and user_supplied provenance fields survive msgpack."""
+        from klea_agent.schemas import ClaimVerification
+
+        allowed = KleaAgent.__new__(KleaAgent).get_allowed_msgpack_modules()
+        serde = JsonPlusSerializer(allowed_msgpack_modules=allowed)
+        prior_work = ClaimVerification(
+            step_number=1,
+            claim="Earlier step measured the current",
+            origin="prior_work",
+            cited_step=1,
+            source=None,
+            verdict="verified",
+        )
+        user_supplied = ClaimVerification(
+            step_number=2,
+            claim="The user requires gap junctions",
+            origin="user_supplied",
+            user_attribution="user turn 3",
+            source=None,
+            verdict="unverified",
+        )
+        payload = {"claim_verification": {1: [prior_work], 2: [user_supplied]}}
+
+        restored = serde.loads_typed(serde.dumps_typed(payload))
+        restored_prior_work = restored["claim_verification"][1][0]
+        restored_user_supplied = restored["claim_verification"][2][0]
+
+        assert isinstance(restored_prior_work, ClaimVerification)
+        assert restored_prior_work.origin == "prior_work"
+        assert restored_prior_work.cited_step == 1
+        assert isinstance(restored_user_supplied, ClaimVerification)
+        assert restored_user_supplied.origin == "user_supplied"
+        assert restored_user_supplied.user_attribution == "user turn 3"
+
     def test_nested_models_roundtrip(self):
         allowed = KleaAgent.__new__(KleaAgent).get_allowed_msgpack_modules()
         serde = JsonPlusSerializer(allowed_msgpack_modules=allowed)

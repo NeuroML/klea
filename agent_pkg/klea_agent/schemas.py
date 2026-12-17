@@ -8,6 +8,12 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
+# LLM output schemas are structure-only: field names, types, enums and defaults
+# only -- no class docstring and no ``Field(description=...)``.  The semantics
+# live in each node's ``*_system.md`` prompt, and developer notes (provenance,
+# ADR references, rationale) stay in ``#`` comments above the class or field.
+# See devdocs/system/prompt-conventions.md, Rule 6.
+
 import logging
 from datetime import UTC, datetime
 from graphlib import CycleError, TopologicalSorter
@@ -840,6 +846,13 @@ class Mode(BaseModel):
         default="",
         description="Explanation when a requested mode cannot run",
     )
+    #: True once general mode is locked in for the session (ADR-0030
+    #: invariant 5): after a task admitted under general mode, or an explicit
+    #: downgrade, a later scientific upgrade is refused within the session.
+    general_locked: bool = Field(
+        default=False,
+        description="True once general mode is locked in for the session",
+    )
 
 
 class RouteSchema(BaseModel):
@@ -1118,6 +1131,123 @@ class StepOutput(BaseModel):
         return self._compact(detailed=True)
 
 
+class StepEvidence(BaseModel):
+    """One retrieval outcome recorded against a plan step.
+
+    Holds exactly what the ``Retrieving evidence`` node observes when it looks
+    up a step's supporting material: the ``query`` it ran, the catalogue
+    ``domain`` the lookup was confined to, the admissible locator fields of the
+    hit (``file_name`` and ``headings``), and whether the attempt ``failed``.
+    ``rank`` and ``score`` are deliberately excluded because they are per-query
+    and unstable, so they are not provenance (mirroring
+    :class:`StoreClaimSource`).
+
+    This record carries no verdict: the sole verdict writer is the planned
+    ``Verifying claims`` node (ADR-0065).
+    """
+
+    #: The query the ``Retrieving evidence`` node searched for.
+    query: str = ""
+    #: The configured stores-catalogue domain the lookup was confined to.
+    domain: str = ""
+    #: The file name of the hit inside that domain, when one was found.
+    file_name: str = ""
+    #: The headings locating the passage inside the file, outermost first.
+    headings: list[str] = []
+    #: True when the attempt was recorded as an evidence failure (no
+    #: candidate, lookup error, ...) and never as a pass.
+    failed: bool = False
+
+
+class StepEvidenceRecord(BaseModel):
+    """One plan step's merged evidence record (ADR-0065).
+
+    Replaces the previously separate ``evidence``, ``evidence_domain`` and
+    ``evidence_attempts`` maps with one entry per plan step: whether the step
+    needs documents (``required``), why that requirement was decided
+    (``reason``, left empty until the retrieval requirement reason is wired),
+    the catalogue ``domain`` its lookup was confined to, the bounded
+    re-retrieval count (``attempts``) and the nested per-attempt
+    ``evidence`` list.
+
+    ``required`` is the only authoritative signal: ``True`` means the step
+    needs documents, so the retriever must either record a candidate or a
+    failed attempt; ``False`` means the step is exempt, so it runs no lookup
+    and advances no attempt counter but still keeps a record, which lets a
+    reader tell an exemption from an absent record.  A plan step with no
+    record at all is read as ``required`` (fail-closed).
+
+    The record carries no verdict: the sole verdict writer is the ``Verifying
+    claims`` node (ADR-0065).
+    """
+
+    #: True when the step needs supporting documents; ``False`` exempts it.
+    required: bool = True
+    #: Why the requirement was decided.  Left empty for now.
+    reason: str = ""
+    #: The configured stores-catalogue domain the lookup was confined to.
+    domain: str = ""
+    #: The bounded re-retrieval count, advanced on every failed lookup.
+    attempts: int = 0
+    #: One entry per lookup attempt, oldest first.
+    evidence: list[StepEvidence] = []
+
+
+# Holds exactly the locators ``search_stores`` exposes on a hit: the
+# ``domain``, the ``file_name`` within it and the ``headings`` that locate the
+# passage.  ``rank`` and ``score`` are deliberately excluded because they are
+# per-query and unstable, so they are not provenance (the same exclusion as
+# ``StepEvidence``).
+class StoreClaimSource(BaseModel):
+    #: The configured stores-catalogue domain the hit came from.
+    domain: str = ""
+    #: The file name of the hit inside that domain.
+    file_name: str = ""
+    #: The headings locating the passage inside the file, outermost first.
+    headings: list[str] = []
+
+
+# Identity is positional: a claim's integer identity is its position in
+# ``claim_verification[step_number]``, and ``step_number`` is the
+# back-reference, mirroring :attr:`KleaAgentState.step_outputs`.  There is no
+# ``claim_id`` field and no step-side claim list.  The sole writer of a verdict
+# is the ``Verifying claims`` node (ADR-0065).
+class ClaimVerification(BaseModel):
+    step_number: int = 0
+    #: One atomic, self-contained assertion, so it can be checked against a
+    #: single passage.
+    claim: str = ""
+    #: The earlier plan step this claim cites, as a 1-based plan-step number.
+    #: Set when ``origin == "prior_work"``; 0 means it cites no step.
+    cited_step: int = 0
+    #: Free-text attribution for a ``user_supplied`` claim: the user turn or
+    #: document that supplied it.  Empty means no attribution.
+    user_attribution: str = ""
+    #: Admissible store locator, carried only for ``origin == "store"``.
+    #: None when the claim was not located in a store (a non-store claim, or
+    #: a store lookup that found nothing).
+    source: StoreClaimSource | None = None
+    #: The verbatim supporting excerpt; empty when the claim is not verified.
+    quote: str = ""
+    #: ``""`` means not yet checked, mirroring ``Mode.assurance`` and
+    #: ``StepEvaluation.verdict``.
+    verdict: Literal["", "verified", "unverified"] = ""
+    #: Why the source does not support the claim; required when the verdict is
+    #: not ``verified``.
+    reason: str = ""
+    #: A routing flag, not a per-claim explanation (that stays ``reason``):
+    #: non-empty when the ``Verifying claims`` node disputes the plan step's
+    #: recorded document requirement, carrying why the requirement should be
+    #: the opposite of what ``step_evidence`` recorded.  Read per step and
+    #: cleared on consume by ``Retrieving evidence``.
+    requirement_dispute: str = ""
+    #: The provenance class of the claim.  ``store`` is a normal admissible
+    #: source; ``user_supplied`` is admitted as attributed but not verified;
+    #: ``prior_work`` is verified operationally by the Evaluator, never
+    #: epistemically here.
+    origin: Literal["store", "user_supplied", "prior_work"] = "store"
+
+
 class KleaAgentState(BaseGraphSchema):
     """The state of the graph
 
@@ -1153,6 +1283,27 @@ class KleaAgentState(BaseGraphSchema):
     #: not cleared with the active plan; a new task reset clears it.
     continuation_evidence: ContinuationEvidence | None = None
     step_outputs: dict[int, list[StepOutput]] = Field(default_factory=dict)
+    #: Per-claim verification verdicts, keyed by plan step number (ADR-0065).
+    #: Same shape as ``step_outputs``; plan-scoped, so it joins the task reset,
+    #: and the sole writer is the planned ``Verifying claims`` node (nothing
+    #: writes it today).
+    #: Per-claim verdicts keyed by plan step number (ADR-0065).  Each record
+    #: carries its provenance (``origin``, ``cited_step``, ``user_attribution``)
+    #: and an optional ``StoreClaimSource`` locator present only for
+    #: ``origin='store'``; same shape as ``step_outputs``.  Plan-scoped, so it
+    #: joins the task reset.  The sole writer is the planned ``Verifying
+    #: claims`` node; nothing writes it today.
+    claim_verification: dict[int, list[ClaimVerification]] = Field(default_factory=dict)
+    #: Per-step retrieval evidence, keyed by plan step number (ADR-0065).  One
+    #: merged :class:`StepEvidenceRecord` per step carries whether the step
+    #: needs documents (``required``), why, the catalogue ``domain``, the
+    #: bounded re-retrieval ``attempts`` count and the nested per-attempt
+    #: evidence list.  The sole writer is the ``Retrieving evidence`` node.
+    #: Plan-scoped, so it joins the task reset.  It carries no verdict
+    #: (``Verifying claims`` owns verdicts) and no groundedness, coverage or
+    #: confidence figure.  A step with no record is read as ``required``
+    #: (fail-closed).
+    step_evidence: dict[int, StepEvidenceRecord] = Field(default_factory=dict)
     # per-step re-pick counter for the ADaPT tool-error escalation policy
     tool_retry_counts: dict[int, int] = Field(default_factory=dict)
     # per-step non-advancing evaluation counter (semantic loop budget)
