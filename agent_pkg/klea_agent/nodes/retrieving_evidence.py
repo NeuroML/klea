@@ -583,21 +583,15 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
     def _get_output_schema(self, state: Any, ctx: Any) -> type[BaseModel]:
         """Return the per-run decision schema for the constrained call.
 
-        The base node resolves the schema for each call through this hook, so
-        the catalogue domain type is rebuilt from the configured domains and
-        can never degrade to a free-text domain.
+        The schema is configuration: it is built once in ``__init__`` from the
+        configured catalogue domains, so this hook only reads it and never
+        mutates instance state (ADR-0045).
 
         :param state: The graph state; unused, the schema is per-instance.
         :param ctx: Per-run node context; unused, the schema is per-instance.
         :returns: The instance's constrained evidence-decision model.
         """
-        model = getattr(self, "_decision_model", None)
-        if model is None:
-            model = _build_decision_model(
-                _catalogue_domains(getattr(self, "retriever_config", None))
-            )
-            self._decision_model = model
-        return model
+        return self._decision_model
 
     def _default_lookup(self, *, query: str, domain: str) -> list[dict[str, Any]]:
         """Run the deterministic RRF-fused lookup against the backends.
