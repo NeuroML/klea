@@ -42,6 +42,7 @@ from .models_catalog import (
     get_provider_api_key_env,
     get_provider_endpoint,
     probe_endpoint_model_limits,
+    resolve_model_capabilities,
 )
 from .plogging import mask_sensitive
 
@@ -1800,43 +1801,46 @@ def _catalog_reasoning_option(caps: Any, option_type: str) -> dict[str, Any] | N
     return None
 
 
-def apply_model_capabilities(overrides: dict[str, Any]) -> None:
+def apply_model_capabilities(
+    overrides: dict[str, Any], *, rules_provider: str | None = None
+) -> None:
     """Gate sampling parameters and inject reasoning settings (in place).
 
     Called once at the end of :meth:`LLMModel.build_config`, after the
     five-layer merge, so node-level temperatures are filtered too.  Models
-    that are missing from the models.dev catalogue (local ollama, an
-    uncatalogued model id, or an offline catalogue) are left completely
-    untouched, so existing behaviour is unchanged.
+    without a known exception and missing from the models.dev catalogue
+    (local ollama, an uncatalogued model id, or an offline catalogue) are
+    left untouched.
 
-    * ``temperature`` is removed only when the catalogue says the model
-      does not accept it.
+    * ``temperature`` is removed for known model exceptions or when the
+      catalogue says the model does not accept it.
     * ``reasoning_effort``, ``thinking_budget_tokens`` and
       ``enable_thinking`` are validated against the model's advertised
       ``reasoning_options`` and translated into the provider's wire
-      parameter.  These intermediate keys are always popped, so they never
-      reach a provider constructor as unknown kwargs.
+      parameter. These intermediate keys are popped when catalogue data is
+      available; otherwise the existing unknown-model behavior is preserved.
 
     :param overrides: The merged ``config["configurable"]`` dict.
+    :param rules_provider: Original provider ID for local rule lookup.
     """
     provider = overrides.get("model_provider") or "openai"
     model = overrides.get("model")
     if not isinstance(model, str) or not model:
         return
 
-    caps = get_catalog_model_capabilities(provider, model)
-    if caps is None:
-        # Uncatalogued provider/model or an unavailable catalogue: change
-        # nothing at all.
+    catalogue = get_catalog_model_capabilities(provider, model)
+    caps = resolve_model_capabilities(rules_provider or provider, model, catalogue)
+    if (
+        caps is not None
+        and caps.temperature is False
+        and overrides.pop("temperature", None) is not None
+    ):
+        logger.debug("%s/%s: omitting unsupported temperature", provider, model)
+    if catalogue is None:
+        # Preserve unknown-model behavior after applying known local rules.
         return
+    assert caps is not None
     logger.debug(f"apply_model_capabilities:\n{caps = }")
-
-    if caps.temperature is False and overrides.pop("temperature", None) is not None:
-        logger.debug(
-            "apply_model_capabilities: %s/%s rejects temperature; removed it",
-            provider,
-            model,
-        )
 
     effort = overrides.pop("reasoning_effort", None)
     budget = overrides.pop("thinking_budget_tokens", None)
@@ -2237,8 +2241,8 @@ class LLMModel(BaseModel):
         # ``temperature`` where the model rejects it and translate any
         # requested reasoning settings into the provider's wire parameter.
         # Runs on the fully merged dict, so node-level temperatures are
-        # covered too.  Uncatalogued models are left untouched.
-        apply_model_capabilities(overrides)
+        # covered too. Local rules apply even without catalogue data.
+        apply_model_capabilities(overrides, rules_provider=parsed.provider)
 
         # Disable model streaming.  ``astream_events`` (the graph runner)
         # forces chat models to stream, and LangChain's streamed

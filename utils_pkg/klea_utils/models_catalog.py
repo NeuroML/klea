@@ -32,6 +32,7 @@ import logging
 import os
 import time
 from functools import lru_cache
+from importlib.resources import files
 from pathlib import Path
 from typing import NamedTuple
 
@@ -133,6 +134,23 @@ class ModelCapabilities(NamedTuple):
     attachment: bool | None = None
     interleaved: dict | None = None
     status: str | None = None
+
+
+@lru_cache(maxsize=1)
+def _model_parameter_rules() -> dict:
+    """Load packaged provider/model parameter rules once per process."""
+    resource = files("klea_utils").joinpath("model_parameter_rules.json")
+    return json.loads(resource.read_text(encoding="utf-8"))
+
+
+def resolve_model_capabilities(
+    provider: str, model_name: str, catalogue: ModelCapabilities | None
+) -> ModelCapabilities | None:
+    """Apply local model rules to catalogue capabilities without modifying either."""
+    rules = _model_parameter_rules().get(provider, {}).get(model_name, {})
+    if rules.get("temperature") is not False:
+        return catalogue
+    return (catalogue or ModelCapabilities())._replace(temperature=False)
 
 
 def _catalog_provider_key(provider: str) -> str | None:

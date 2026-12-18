@@ -36,6 +36,7 @@ from klea_utils.models_catalog import (
     get_catalog_model_capabilities,
     list_catalog_models,
     list_catalog_providers,
+    resolve_model_capabilities,
 )
 from klea_utils.plogging import mask_sensitive
 
@@ -185,11 +186,9 @@ def _resolve_active(
 
 
 def _model_capabilities(provider: str, models: list[str]) -> dict[str, dict[str, Any]]:
-    """Return the catalogue capabilities for each of *provider*'s models.
+    """Return resolved capabilities for each of *provider*'s models.
 
-    Model ids the catalogue does not know about (including ``ollama`` and
-    ``huggingface`` models) are omitted, so an uncatalogued provider yields
-    an empty mapping rather than an error.
+    Models without catalogue data or a local rule are omitted.
 
     :param provider: Klea provider id, e.g. ``"openai"``.
     :param models: The provider's model ids, as listed by the catalogue.
@@ -197,7 +196,9 @@ def _model_capabilities(provider: str, models: list[str]) -> dict[str, dict[str,
     """
     capabilities: dict[str, dict[str, Any]] = {}
     for model in models:
-        model_capabilities = get_catalog_model_capabilities(provider, model)
+        model_capabilities = resolve_model_capabilities(
+            provider, model, get_catalog_model_capabilities(provider, model)
+        )
         if model_capabilities is None:
             continue
         capabilities[model] = model_capabilities._asdict()
