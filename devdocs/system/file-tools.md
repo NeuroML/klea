@@ -251,6 +251,7 @@ response.  The shared helpers are in
 | Form feed / Unicode separators | Not line breaks (stay in the line). |
 | Raw `.csv` / `.tsv` | Note that fields may span lines (converted when anydoc is available). |
 | Raster image (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.bmp`, `.webp`) | Text read with local OCR (rapidocr, `ocr` extra), one detected line per line, then paged like a conversion.  Without the extra: an error naming `klea_utils[ocr]`.  No text found: an error.  SVG is XML and is read as text. |
+| Images inside DOCX/EPUB/ODT/PPTX/... | With the `ocr` extra, each raster image (anydoc `to_document` assets) is read with OCR and its text inserted after the block it follows, between `[Image text]` and `[End of image text]` lines (`doc_images.py`).  Repeated images are read once; images with a side under 32 px and vector images are skipped, and OCR results with fewer than 4 letters or digits (decorations) are dropped; at most 50 are read per document, then a note.  Without the extra, or if OCR fails: the Markdown is unchanged.  PDF is not covered yet. |
 | File > `max_bytes` | Paged; not refused.  A page needing more than the scan cap is truncated with a note. |
 | Large file, page near the start | Readable; only the page's bytes are scanned. |
 | Large file, page far in | Truncated + `grep` hint (Phase 1); byte-offset seek is the Phase 2 follow-up. |
@@ -303,7 +304,7 @@ response.  The shared helpers are in
 * Primitives: `klea_utils/mcp/tool_impls/file_ops.py`,
   `klea_utils/mcp/tool_impls/grep_hunks.py` (shared hunk grouping and
   character budget), `klea_utils/mcp/tool_impls/permission.py`.
-* Tools: `klea_utils/mcp/tool_impls/{read_file,ocr,write_file,edit_file,list_files,find_files,grep,run_command}.py`,
+* Tools: `klea_utils/mcp/tool_impls/{read_file,ocr,doc_images,write_file,edit_file,list_files,find_files,grep,run_command}.py`,
   wrappers in `klea_utils/mcp/server/bundled_tools.py`.
 * Permission model: `mcp-permissions.md`, ADR-0007, ADR-0037, ADR-0038,
   ADR-0039.
