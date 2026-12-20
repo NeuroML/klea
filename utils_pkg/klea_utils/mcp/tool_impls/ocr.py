@@ -8,6 +8,7 @@ Copyright 2026 Ankur Sinha
 Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
+import importlib.util
 import logging
 import threading
 from collections.abc import Sequence
@@ -25,12 +26,13 @@ IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".
 #: to at least 736 px, so a wide image is enlarged several times over.
 #: Capping the *longer* side at 2000 px (rapidocr's own input cap) gave the
 #: same text on our test images, about 30% faster.  A lower cap (1536) lost
-#: small text in large images.  rapidocr's own INFO logs (model paths on every
-#: start) are silenced; warnings still show.
+#: small text in large images.  rapidocr's own logs are limited to errors: it
+#: logs the model paths on every start and warns on every image without text,
+#: which image_to_text already reports.
 _ENGINE_PARAMS = {
     "Det.limit_type": "max",
     "Det.limit_side_len": 2000,
-    "Global.log_level": "warning",
+    "Global.log_level": "error",
 }
 
 _MISSING_EXTRA = "Reading text from images needs the OCR extra: install klea_utils[ocr]"
@@ -41,6 +43,14 @@ _MISSING_EXTRA = "Reading text from images needs the OCR extra: install klea_uti
 _ENGINE: Any = None
 #: Guards creating the engine and calling it (see image_to_text).
 _ENGINE_LOCK = threading.Lock()
+
+
+def ocr_available() -> bool:
+    """Return whether the OCR extra looks installed, without importing it.
+
+    :returns: ``True`` when rapidocr can be found.
+    """
+    return importlib.util.find_spec("rapidocr") is not None
 
 
 def is_image(suffix: str) -> bool:
