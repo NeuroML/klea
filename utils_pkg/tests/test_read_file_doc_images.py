@@ -1,8 +1,15 @@
-"""Tests for reading the text in images embedded in documents.
+#!/usr/bin/env python3
+"""
+Tests for reading the text in images embedded in documents.
 
 Documents are small ODT files written with zipfile, so no office library is
 needed.  Most tests stub the OCR engine; one runs it for real and skips when
 the ``ocr`` extra is not installed.
+
+File: tests/test_read_file_doc_images.py
+
+Copyright 2026 Ankur Sinha
+Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
 from __future__ import annotations
