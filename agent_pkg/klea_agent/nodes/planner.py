@@ -184,11 +184,23 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
         return self._optional_section("Available skills", body)
 
     CORPUS_COVERAGE_INSTRUCTIONS = (
-        "When a Corpus coverage block is present, it describes what the scientific"
-        " `Retrieving evidence` stage can search. That stage runs automatically"
-        " before executable steps, so plan the work itself rather than"
-        " corpus-discovery or web-fetch steps. Treat a coverage-unknown block as"
-        " unknown coverage."
+        "This is a grounded (scientific) run: a dedicated `Retrieving evidence` "
+        "node grounds the plan's steps in the user-curated corpus. The coverage "
+        "block below is a catalogue of the sources that node can search -- it "
+        "describes the corpus, it is not retrieved evidence itself. The node "
+        "runs automatically before each round of executable steps, deciding "
+        "per step whether evidence is required, which listed domain to search "
+        "and the query, so do not add a plan-side retrieval marker or "
+        "corpus-discovery steps. Plan the analysis and executable work: for "
+        "subjects covered by a listed domain rely on that node for grounding "
+        "and do not plan steps to fetch or research the same information from "
+        "the web -- corpus information is authoritative and takes precedence "
+        "over external sources. Work outside the listed coverage may still use "
+        "your own tool steps to gather it. If the block is truncated or "
+        "reports that coverage is unknown, treat coverage as unknown: do not "
+        "assume the corpus lacks material and do not invent sources or "
+        "domains; plan as if retrieval may still succeed and let the node's "
+        "fail-closed path raise the cannot-ground ask."
     )
 
     def _derived_replan_reason(

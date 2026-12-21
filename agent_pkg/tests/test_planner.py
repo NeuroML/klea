@@ -646,6 +646,9 @@ class TestPlannerState(unittest.TestCase):
         block = variables["corpus_coverage_block"]
         self.assertIn("## Corpus coverage", block)
         self.assertIn(self._planner().CORPUS_COVERAGE_INSTRUCTIONS, block)
+        self.assertIn("`Retrieving evidence` node grounds", block)
+        self.assertIn("not retrieved evidence itself", block)
+        self.assertIn("coverage is unknown", block)
         self.assertIn("### papers", block)
         self.assertIn("Description: Peer-reviewed papers", block)
 
@@ -660,6 +663,7 @@ class TestPlannerState(unittest.TestCase):
         self.assertNotIn("Corpus coverage", block)
         self.assertNotIn("Retrieving evidence", block)
         self.assertNotIn("corpus-discovery", block)
+        self.assertNotIn("grounded", block)
 
     def test_update_state_clears_replan_reason(self):
         update = self._planner()._update_state(

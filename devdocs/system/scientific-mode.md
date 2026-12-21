@@ -634,8 +634,11 @@ Status: implemented (2026-12-21).
   as a `## Corpus coverage` prompt section beside `{discovery}`:
   `Planner._get_prompt_variables` builds the whole block in `planner.py` with
   `_optional_section("Corpus coverage", ...)` -- the heading, the
-  `CORPUS_COVERAGE_INSTRUCTIONS` text (the retrieval stage runs automatically
-  before executable steps; treat a coverage-unknown block as unknown coverage)
+  `CORPUS_COVERAGE_INSTRUCTIONS` text (the block presents the run as
+  grounded, names the `Retrieving evidence` node as grounding the planned
+  steps in the user-curated corpus, states that corpus information is
+  authoritative and takes precedence over external sources, and says a
+  truncated or coverage-unknown block is treated as unknown coverage)
   and `state.corpus_coverage` -- and `Planner_user.md` carries only the bare
   `{corpus_coverage_block}` placeholder after observations.  The heading,
   instructions and payload are omitted together when the field is empty, so no
