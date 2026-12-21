@@ -1,7 +1,14 @@
-"""Tests for reading image files with OCR in ``read_file``.
+#!/usr/bin/env python3
+"""
+Tests for reading image files with OCR in ``read_file``.
 
 Tests that run the real OCR engine skip when the ``ocr`` extra is not
 installed; the rest stub the engine or test the pure helpers.
+
+File: tests/test_read_file_ocr.py
+
+Copyright 2026 Ankur Sinha
+Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
 from __future__ import annotations

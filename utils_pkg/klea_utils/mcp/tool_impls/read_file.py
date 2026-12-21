@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from klea_utils.mcp.errors import DocumentConversionError
+from klea_utils.mcp.tool_impls.doc_images import add_image_text
 from klea_utils.mcp.tool_impls.file_ops import split_bom, split_lines
 from klea_utils.mcp.tool_impls.list_files import missing_target_note, nearby_entries
 from klea_utils.mcp.tool_impls.ocr import image_to_text, is_image
@@ -1312,6 +1313,9 @@ def _converted_text(path: Path) -> str:
 def _to_markdown(data: bytes, suffix: str) -> str:
     """Convert *data* to Markdown with the anydoc library.
 
+    The text in embedded images (DOCX, EPUB, ...) is read with OCR and added
+    after the block each image follows, when the ``ocr`` extra is installed.
+
     :param data: Raw file content.
     :param suffix: File extension, used to name signature-less formats
         (e.g. CSV) that content detection cannot identify.
@@ -1331,10 +1335,13 @@ def _to_markdown(data: bytes, suffix: str) -> str:
         fmt = anydoc.format_from_extension(suffix)
     try:
         if fmt:
-            return anydoc.to_markdown_bytes(data, fmt)
-        return anydoc.to_markdown_bytes(data)
+            markdown = anydoc.to_markdown_bytes(data, fmt)
+        else:
+            markdown = anydoc.to_markdown_bytes(data)
     except anydoc.ConvertError as exc:
         logger.warning(f"anydoc could not convert file: {exc}")
         raise DocumentConversionError(
             f"Could not convert file to text: {type(exc).__name__}: {exc}"
         ) from exc
+    # anydoc drops embedded images; add the text in them back.
+    return add_image_text(markdown, data, fmt)

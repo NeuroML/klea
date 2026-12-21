@@ -587,7 +587,8 @@ async def read_file(
 
     Use this tool to inspect source files, logs, or documents as plain text.
     Document formats (PDF, office files) are converted to Markdown first, and
-    the text in images (PNG, JPEG, TIFF, ...) is read with OCR.
+    the text in images (PNG, JPEG, TIFF, ...) is read with OCR, including
+    images inside office documents and EPUB.
 
     Use when:
 
