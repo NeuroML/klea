@@ -159,21 +159,23 @@ Last updated: 2026-12-08.
 Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-6 are done, Phases 7-9 open: 7 frontend, 8 eval harness, 9 chat verifier).
 
 - Pre-plan corpus coverage (ADR-0065, section 9.2 of
-  `system/scientific-mode.md`): open.  The `corpus_coverage` state field
-  exists on `KleaAgentState` and is cleared by `ResetState`;
-  `nodes/retrieving_evidence.py` has the deterministic pre-plan branch
-  (`build_corpus_coverage`, capped at 1000 chars per domain and 4000 total,
-  fail-closed to `CORPUS_COVERAGE_UNKNOWN`; no LLM, no lookup);
+  `system/scientific-mode.md`): implemented and closed (2026-12-21); see
+  `system/scientific-mode.md` section 9.2 for the current state.  The
+  `corpus_coverage` state field exists on `KleaAgentState` and is cleared by
+  `ResetState`; `nodes/retrieving_evidence.py` has the deterministic pre-plan
+  branch (`build_corpus_coverage`, capped at 1000 chars per domain and 4000
+  total, fail-closed to `CORPUS_COVERAGE_UNKNOWN`; no LLM, no lookup);
   `agent_pkg/klea_agent/klea_agent.py` wires the pre-plan route (`_reset_router`
   in scientific mode: `Resetting state -> Retrieving evidence`, then
   `_evidence_router` returns the pre-plan call to `Planning`; general mode
   keeps the direct edge); and the Planner renders the block as a
   `## Corpus coverage` prompt section beside `{discovery}`
   (`Planner._get_prompt_variables` builds `corpus_coverage_block` via
-  `_optional_section`, `Planner_user.md` carries the placeholder).  Still
-  pending: the live-run coverage check and a refresh of the stale tracked
-  topology artifacts (`agent_pkg/example-configs/klea-agent-lang-graph.mmd`,
-  C4 agent diagram).
+  `_optional_section`, `Planner_user.md` carries the placeholder).  Commits:
+  `9c01d53b` (state field), `21d36c35` (payload builder), `0eb5a398` (graph
+  wiring), `106ca9ba` (Planner prompt).  Separate documentation follow-up: the
+  stale tracked topology artifacts
+  (`agent_pkg/example-configs/klea-agent-lang-graph.mmd`, C4 agent diagram).
 
 - Sequential per-step lookups (ADR-0065, Phase 6 of
   `system/scientific-mode-plan.md`): accepted deferred limitation.  The

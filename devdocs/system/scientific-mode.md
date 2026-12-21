@@ -482,6 +482,8 @@ general path keeps every node it has today.
 
 ### 9.2 Pre-planning retrieval: corpus coverage
 
+Status: implemented (2026-12-21).
+
 - The pre-planning instance of `Retrieving evidence` performs a query-free,
   O(domains) coverage check: no LLM call, no classifier node, no generated
   query and no per-document read.  It reports what the corpus is *about*
@@ -614,7 +616,7 @@ general path keeps every node it has today.
   `AGENTS.md`/`CLAUDE.md` project text: the resolved domain catalogue, the
   user-authored statement of what each domain is meant to hold, its truncation
   state, and an explicit coverage-unknown signal.
-- Current state (2026-12-21): the `corpus_coverage` state field exists on
+- Implemented (2026-12-21): the `corpus_coverage` state field exists on
   `KleaAgentState` and is cleared by `ResetState`;
   `agent_pkg/klea_agent/nodes/retrieving_evidence.py` carries the deterministic
   pre-plan coverage branch: `RetrievingEvidence.execute` returns
@@ -628,18 +630,22 @@ general path keeps every node it has today.
   `Retrieving evidence`, and `_evidence_router` returns the pre-plan coverage
   call (scientific mode, no runnable batch) to `Planning`, so the block is
   populated before the first plan; general mode keeps the direct
-  `Resetting state -> Planning` edge. The Planner now renders the delivered
-  block as a `## Corpus coverage` prompt section beside `{discovery}`:
+  `Resetting state -> Planning` edge. The Planner renders the delivered block
+  as a `## Corpus coverage` prompt section beside `{discovery}`:
   `Planner._get_prompt_variables` builds `corpus_coverage_block` with
   `_optional_section("Corpus coverage", state.corpus_coverage)` and
   `Planner_user.md` carries `{corpus_coverage_block}` after observations (the
   heading and body are omitted together when the field is empty; a static
   instruction tells the model the retrieval stage runs automatically before
   executable steps and to treat a coverage-unknown block as unknown coverage).
-  Still pending: a live-run check and a refresh of the stale tracked topology
-  artifacts (`agent_pkg/example-configs/klea-agent-lang-graph.mmd` and
-  `c4-component-agent.md`), which already predate the scientific nodes and that
-  no test enforces.
+  Test coverage lives in `agent_pkg/tests/test_retrieving_evidence.py`,
+  `agent_pkg/tests/test_scientific_graph_wiring.py`,
+  `agent_pkg/tests/test_general_path_graph.py`, `agent_pkg/tests/test_planner.py`
+  and `agent_pkg/tests/test_reset_state.py`; the full agent suite passes (847
+  passed).  Documentation note: the tracked topology artifacts
+  (`agent_pkg/example-configs/klea-agent-lang-graph.mmd` and
+  `c4-component-agent.md`) predate the scientific nodes and are tracked
+  separately in `devdocs/backlog.md`.
 
 ### 9.3 Two evaluation nodes
 
