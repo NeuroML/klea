@@ -32,12 +32,17 @@ def _message_label(message: Mapping[str, Any]) -> str:
     """Return the display label for a transcript message.
 
     Tool messages are prefixed with ``Tool:`` and their ``header`` (for
-    example ``Tool: run_command``); the remaining roles map to a fixed label.
+    example ``Tool: run_command``); notice messages use ``Notice:`` and
+    their producing node's ``header``; the remaining roles map to a fixed
+    label.
     """
     role = str(message.get("role") or "")
     if role == "tool":
         header = str(message.get("header") or "").strip()
         return f"Tool: {header}" if header else "Tool"
+    if role == "notice":
+        header = str(message.get("header") or "").strip()
+        return f"Notice: {header}" if header else "Notice"
     return _ROLE_LABELS.get(role, role.capitalize() or "Message")
 
 

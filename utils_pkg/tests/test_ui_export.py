@@ -44,6 +44,25 @@ def test_transcript_markdown_collapses_title_whitespace():
     assert transcript_markdown([], title="  ").startswith("# Klea session\n")
 
 
+def test_transcript_markdown_labels_notices_with_the_producing_node():
+    """A notice heading names its producing node.
+
+    Missing or blank headers fall back to plain ``Notice``.
+    """
+    messages = [
+        {
+            "text": "Step 1 done",
+            "stamp": "10:00:03",
+            "role": "notice",
+            "header": "Evaluating",
+        },
+        {"text": "plain", "stamp": "10:00:04", "role": "notice", "header": "  "},
+    ]
+    md = transcript_markdown(messages)
+    assert "## Notice: Evaluating (10:00:03)" in md
+    assert "## Notice (10:00:04)" in md
+
+
 def test_export_filename_sanitises():
     assert export_filename("My Session / 2026") == "My-Session-2026.md"
     assert export_filename("") == "klea-session.md"
