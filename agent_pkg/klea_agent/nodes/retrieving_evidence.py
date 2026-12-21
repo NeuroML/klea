@@ -10,9 +10,12 @@ and the query.  It then performs a deterministic, RRF-fused lookup per
 evidence-requiring step and records the outcome as per-step evidence.
 
 The node is registered once in ``agent_pkg/klea_agent/klea_agent.py``
-(``self._retrieving_evidence_node``) and reached only through the
-scientific-mode gates on the planner, review and evaluation edges; it runs
-before the execution entry, so the round's steps are still ``pending``.  It
+(``self._retrieving_evidence_node``) and reached both as a deterministic
+pre-plan coverage call right after ``Resetting state`` (no LLM, no lookup: it
+returns the bounded ``corpus_coverage`` block built from the stores catalogue)
+and through the scientific-mode gates on the planner, review and evaluation
+edges; on the gate entries it runs before the execution entry, so the round's
+steps are still ``pending``.  It
 writes one merged per-step
 evidence record (the ``required`` flag, the catalogue ``domain``, the bounded
 ``attempts`` count and the nested per-attempt evidence list), and -- once the
@@ -35,8 +38,9 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from enum import Enum
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, override
 
+from klea_utils.mcp.tool_impls.stores import render_catalogue
 from klea_utils.nodes.base import BaseLLMNode
 from klea_utils.nodes.tools_picker import MAX_BATCH_STEPS
 from klea_utils.stores.config import RetrieverConfig
@@ -52,12 +56,35 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["MAX_RETRIEVALS", "RetrievingEvidence"]
+__all__ = [
+    "CORPUS_COVERAGE_DOMAIN_MAX_CHARS",
+    "CORPUS_COVERAGE_TOTAL_MAX_CHARS",
+    "CORPUS_COVERAGE_UNKNOWN",
+    "MAX_RETRIEVALS",
+    "RetrievingEvidence",
+    "build_corpus_coverage",
+]
 
 #: Maximum re-retrievals allowed per plan step before a step is recorded as an
 #: evidence failure.  The node advances the record's ``attempts`` on every
 #: failed lookup and never records a pass once this cap is reached (ADR-0065).
 MAX_RETRIEVALS = 2
+
+#: Maximum characters rendered for one catalogue domain in the pre-plan corpus
+#: coverage block.
+CORPUS_COVERAGE_DOMAIN_MAX_CHARS = 1000
+
+#: Maximum characters rendered for the whole pre-plan corpus coverage block
+#: (before the short truncation notes).
+CORPUS_COVERAGE_TOTAL_MAX_CHARS = 4000
+
+#: Fail-closed corpus coverage text used when no readable stores catalogue is
+#: configured.
+CORPUS_COVERAGE_UNKNOWN = (
+    "Corpus coverage unknown: no readable stores catalogue is configured. "
+    "Treat corpus contents as unknown and do not assume any collection is "
+    "available."
+)
 
 #: Type of the deterministic lookup callable injected at construction.  It
 #: receives the query and the catalogue domain and returns a list of
@@ -161,6 +188,21 @@ def _selected_steps(state: Any) -> list[Any]:
     return list(plan.next_batch(MAX_BATCH_STEPS))
 
 
+def _is_preplan_call(state: Any) -> bool:
+    """Return True when this invocation runs before a plan is dispatched.
+
+    ``Retrieving evidence`` serves two entries: the deterministic pre-plan
+    coverage call right after ``Resetting state`` (no runnable step) and the
+    scientific-mode gate entries, which always carry a runnable batch.  The
+    predicate reuses :func:`_selected_steps` so a batch of selected steps
+    always takes the unchanged in-round decision path.
+
+    :param state: The graph state.
+    :returns: True when there is no selected batch to decide.
+    """
+    return not _selected_steps(state)
+
+
 def _render_step(state: Any, step_number: int) -> str:
     """Render the routed step for the decision prompt.
 
@@ -200,6 +242,97 @@ def _render_domains(retriever_config: RetrieverConfig | None) -> str:
             line = f"{line}: {description}"
         lines.append(line)
     return "\n".join(lines)
+
+
+def _coverage_domain_block(entry: dict[str, Any]) -> str:
+    """Render one catalogue domain entry for the corpus coverage block.
+
+    :param entry: One :func:`render_catalogue` entry.
+    :returns: The rendered domain block, capped at
+        :data:`CORPUS_COVERAGE_DOMAIN_MAX_CHARS` characters and flagged when
+        it was truncated.
+    """
+    name = str(_field(entry, "domain", "") or "")
+    description = str(_field(entry, "description", "") or "").strip() or "(none)"
+    vector_names = [str(item) for item in (_field(entry, "vector_stores", []) or [])]
+    bm25_names = [str(item) for item in (_field(entry, "bm25_stores", []) or [])]
+    filters: list[str] = []
+    for field in _field(entry, "filter_fields", []) or []:
+        field_name = str(_field(field, "name", "") or "")
+        value_type = str(_field(field, "value_type", "") or "")
+        if field_name:
+            filters.append(f"{field_name} ({value_type})")
+        elif value_type:
+            filters.append(value_type)
+    block = "\n".join(
+        [
+            f"### {name}".strip(),
+            f"Description: {description}",
+            "Vector stores: " + (", ".join(vector_names) or "(none)"),
+            "BM25 stores: " + (", ".join(bm25_names) or "(none)"),
+            "Filter fields: " + (", ".join(filters) or "(none)"),
+        ]
+    )
+    if len(block) <= CORPUS_COVERAGE_DOMAIN_MAX_CHARS:
+        return block
+    return (
+        f"{block[:CORPUS_COVERAGE_DOMAIN_MAX_CHARS].rstrip()}\n"
+        "[truncated: domain entry capped at "
+        f"{CORPUS_COVERAGE_DOMAIN_MAX_CHARS} characters]"
+    )
+
+
+def build_corpus_coverage(retriever_config: RetrieverConfig | None) -> str:
+    """Render a bounded, deterministic summary of the configured corpus.
+
+    Built only from the stores catalogue (``RetrieverConfig.domains``) via
+    :func:`klea_utils.mcp.tool_impls.stores.render_catalogue`, so it costs a
+    handful of string operations: no manifest, metadata map or store backend
+    is read.  The result is the Planner's pre-plan statement of what the
+    configured collections hold, and it fails closed to
+    :data:`CORPUS_COVERAGE_UNKNOWN` when no readable catalogue is configured.
+
+    :param retriever_config: The retriever configuration, if any.
+    :returns: The rendered coverage block, or the fail-closed unknown text.
+    """
+    try:
+        if retriever_config is None or not retriever_config.domains:
+            logger.warning("no stores catalogue configured for corpus coverage")
+            return CORPUS_COVERAGE_UNKNOWN
+        entries = render_catalogue(retriever_config)
+        blocks = [_coverage_domain_block(entry) for entry in entries]
+    except Exception:
+        logger.warning(
+            "corpus coverage could not be rendered; failing closed",
+            exc_info=True,
+        )
+        return CORPUS_COVERAGE_UNKNOWN
+    if not blocks:
+        logger.warning("stores catalogue rendered no domain for corpus coverage")
+        return CORPUS_COVERAGE_UNKNOWN
+
+    kept: list[str] = []
+    used = 0
+    omitted = 0
+    for block in blocks:
+        separator = 2 if kept else 0
+        if used + separator + len(block) > CORPUS_COVERAGE_TOTAL_MAX_CHARS:
+            omitted += 1
+            continue
+        kept.append(block)
+        used += separator + len(block)
+    if not kept:
+        logger.warning("no catalogue domain fit the corpus coverage budget")
+        return CORPUS_COVERAGE_UNKNOWN
+
+    rendered = "\n\n".join(kept)
+    if omitted:
+        rendered = (
+            f"{rendered}\n"
+            f"[truncated: {omitted} domain(s) omitted "
+            f"({CORPUS_COVERAGE_TOTAL_MAX_CHARS} character budget)]"
+        )
+    return rendered
 
 
 def _headings_of(doc: Any) -> list[str]:
@@ -531,13 +664,16 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
     RRF-fusing a vector and a BM25 backend with
     :func:`klea_utils.stores.utils.rrf_merge` when both are configured.
 
-    The node is registered once in ``agent_pkg/klea_agent/klea_agent.py`` and
-    reached only through the scientific-mode gates on the planner, review and
-    evaluation edges; it runs before the execution entry, so the round's steps
-    are still ``pending``.  It writes the merged per-step record (the
-    ``required`` flag, the domain, the attempt count and the nested attempt
-    list), plus the deterministic cannot-ground ``needs_input`` ask once the
-    re-retrieval cap is spent, and never a per-claim verification outcome.
+    The node is registered once in ``agent_pkg/klea_agent/klea_agent.py``.  It
+    serves two entries: a deterministic pre-plan call right after ``Resetting
+    state`` (no LLM, no lookup) returning the bounded ``corpus_coverage`` block
+    built from the stores catalogue, and the scientific-mode gate entries on
+    the planner, review and evaluation edges, where it runs before the
+    execution entry, so the round's steps are still ``pending``.  On a gate
+    entry it writes the merged per-step record (the ``required`` flag, the
+    domain, the attempt count and the nested attempt list), plus the
+    deterministic cannot-ground ``needs_input`` ask once the re-retrieval cap
+    is spent, and never a per-claim verification outcome.
     """
 
     prompt_prefix = "RetrievingEvidence"
@@ -1034,3 +1170,26 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
             if notice_lines:
                 self._emit_notice("\n".join(notice_lines))
         return update
+
+    @override
+    async def execute(  # ty: ignore[override-of-final-method]
+        self, state: Any
+    ) -> dict[str, Any]:
+        """Return the pre-plan corpus coverage, or run the round's decision.
+
+        Before any plan step is dispatched (the post-``Resetting state`` call,
+        where :func:`_selected_steps` is empty) the node makes no LLM call and
+        no lookup: it returns the deterministic ``corpus_coverage`` block the
+        Planner reads for the run.  Every other invocation is a
+        scientific-mode gate entry with a runnable batch and takes the
+        unchanged in-round decision and lookup path.
+
+        :param state: The graph state.
+        :returns: ``{"corpus_coverage": <block>}`` for the pre-plan call, or
+            the round's evidence update.
+        """
+        if _is_preplan_call(state):
+            coverage = build_corpus_coverage(self.retriever_config)
+            self.logger.debug(f"pre-plan corpus coverage: {len(coverage) = }")
+            return {"corpus_coverage": coverage}
+        return await super().execute(state)

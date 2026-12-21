@@ -159,9 +159,13 @@ Last updated: 2026-12-08.
 Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-6 are done, Phases 7-9 open: 7 frontend, 8 eval harness, 9 chat verifier).
 
 - Pre-plan corpus coverage (ADR-0065, section 9.2 of
-  `system/scientific-mode.md`): open.  The `corpus_coverage` state field now
-  exists on `KleaAgentState` and is cleared by `ResetState`; the pre-plan
-  `Resetting state -> Retrieving evidence -> Planning` edge is still pending.
+  `system/scientific-mode.md`): open.  The `corpus_coverage` state field
+  exists on `KleaAgentState` and is cleared by `ResetState`, and
+  `nodes/retrieving_evidence.py` now has the deterministic pre-plan branch
+  (`build_corpus_coverage`, capped at 1000 chars per domain and 4000 total,
+  fail-closed to `CORPUS_COVERAGE_UNKNOWN`; no LLM, no lookup); the pre-plan
+  `Resetting state -> Retrieving evidence -> Planning` edge, the Planner prompt
+  wiring and the live-run coverage check are still pending.
 
 - Sequential per-step lookups (ADR-0065, Phase 6 of
   `system/scientific-mode-plan.md`): accepted deferred limitation.  The

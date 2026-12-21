@@ -19,7 +19,14 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from klea_agent.nodes.retrieving_evidence import MAX_RETRIEVALS, RetrievingEvidence
+from klea_agent.nodes.retrieving_evidence import (
+    CORPUS_COVERAGE_DOMAIN_MAX_CHARS,
+    CORPUS_COVERAGE_TOTAL_MAX_CHARS,
+    CORPUS_COVERAGE_UNKNOWN,
+    MAX_RETRIEVALS,
+    RetrievingEvidence,
+    build_corpus_coverage,
+)
 from klea_agent.nodes.verifying_claims import CANNOT_GROUND_QUESTION
 from klea_agent.schemas import (
     KleaAgentState,
@@ -288,6 +295,84 @@ def _decision(node: RetrievingEvidence, *steps: dict[str, Any]) -> Any:
     """Build a round decision (one item per listed step) for the node's schema."""
     schema: Any = node._get_output_schema(_state(), None)
     return schema(decisions=list(steps))
+
+
+# ---------------------------------------------------------------------------
+# Pre-plan corpus coverage (the deterministic, LLM-free branch)
+# ---------------------------------------------------------------------------
+
+
+def test_corpus_coverage_lists_every_catalogue_domain() -> None:
+    """The pre-plan block describes every configured domain and its stores."""
+    coverage = build_corpus_coverage(_catalogue())
+
+    assert "### papers" in coverage
+    assert "Description: Peer-reviewed papers" in coverage
+    assert "### docs" in coverage
+    assert "Description: Project documentation" in coverage
+    assert "Vector stores: (none)" in coverage
+    assert "BM25 stores: (none)" in coverage
+    assert "Filter fields: (none)" in coverage
+    assert coverage.index("### papers") < coverage.index("### docs")
+
+
+def test_corpus_coverage_caps_one_domain_entry() -> None:
+    """A single oversized domain entry is cut at the per-domain cap."""
+    long_description = "x" * (CORPUS_COVERAGE_DOMAIN_MAX_CHARS + 500)
+    config = RetrieverConfig(domains={"papers": {"description": long_description}})
+
+    coverage = build_corpus_coverage(config)
+
+    note = (
+        "[truncated: domain entry capped at "
+        f"{CORPUS_COVERAGE_DOMAIN_MAX_CHARS} characters]"
+    )
+    assert note in coverage
+    first_block = coverage.split("\n[truncated", 1)[0]
+    assert len(first_block) <= CORPUS_COVERAGE_DOMAIN_MAX_CHARS
+
+
+def test_corpus_coverage_caps_the_total_budget() -> None:
+    """Domains that exceed the total budget are omitted and counted."""
+    description = "y" * 800
+    domains = {f"domain-{index}": {"description": description} for index in range(6)}
+    config = RetrieverConfig(domains=domains)
+
+    coverage = build_corpus_coverage(config)
+
+    assert coverage.count("### ") < 6
+    assert "2 domain(s) omitted" in coverage
+    assert f"({CORPUS_COVERAGE_TOTAL_MAX_CHARS} character budget)]" in coverage
+    assert "### domain-0" in coverage
+    assert "### domain-5" not in coverage
+
+
+@pytest.mark.parametrize("config", [None, RetrieverConfig(domains={})])
+def test_corpus_coverage_fails_closed_without_a_catalogue(config) -> None:
+    """A missing or empty catalogue yields the fail-closed unknown text."""
+    assert build_corpus_coverage(config) == CORPUS_COVERAGE_UNKNOWN
+
+
+def test_corpus_coverage_fails_closed_when_rendering_raises(monkeypatch) -> None:
+    """A rendering error yields the fail-closed unknown text."""
+
+    def _boom(config):
+        raise RuntimeError("catalogue exploded")
+
+    monkeypatch.setattr("klea_agent.nodes.retrieving_evidence.render_catalogue", _boom)
+
+    assert build_corpus_coverage(_catalogue()) == CORPUS_COVERAGE_UNKNOWN
+
+
+def test_preplan_call_returns_only_the_corpus_coverage() -> None:
+    """The pre-plan branch makes no LLM or lookup call."""
+    lookup = _RecordingLookup()
+    node = _agent_node(lookup=lookup)
+
+    update = asyncio.run(node.execute(KleaAgentState()))
+
+    assert update == {"corpus_coverage": build_corpus_coverage(_catalogue())}
+    assert lookup.calls == []
 
 
 # ---------------------------------------------------------------------------
