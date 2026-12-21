@@ -4,6 +4,10 @@
 
 ## Unreleased  ---  `klea_utils` / `klea_rag`
 
+### Fixed
+
+- Chats running in another session are now marked active and cannot be deleted until the run stops, in both the TUI and the web UI.
+
 ### Breaking changes
 
 - The graph state's cumulative `usage_metrics` token totals are replaced by `token_usage_ledger`, which reports the thread total (`total()`) and a per-model breakdown (`total_by_model()`); the context endpoint still returns the flat `usage` total, and a thread checkpointed before the change reports no token totals.
