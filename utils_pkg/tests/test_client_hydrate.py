@@ -136,6 +136,84 @@ async def test_no_pending_interrupt_leaves_idle(monkeypatch):
     assert chat["turn_status"] == {"kind": "idle"}
 
 
+def _install_transcript_server(
+    monkeypatch: pytest.MonkeyPatch, messages: list[dict]
+) -> None:
+    """Route client HTTP calls to a server with *messages* and no ask."""
+    real = httpx.AsyncClient
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/chat/u":
+            return httpx.Response(
+                200,
+                json=[{"chat_id": "c1", "title": "C1", "created_at": 0}],
+            )
+        if path == "/chat/u/c1/messages":
+            return httpx.Response(200, json=messages)
+        if path == "/chat/u/c1/events":
+            return httpx.Response(200, json=[])
+        if path == "/chat/u/c1/context":
+            return httpx.Response(
+                200, json={"context": None, "pending_interrupt": None}
+            )
+        return httpx.Response(404)
+
+    def _factory(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(_handler)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(client.httpx, "AsyncClient", _factory)
+
+
+async def test_unanswered_turn_is_restored_resumable(monkeypatch):
+    """An unanswered final user turn hydrates as a resumable error."""
+    _install_transcript_server(
+        monkeypatch,
+        [
+            {
+                "role": "user",
+                "content": "hello",
+                "metadata": None,
+                "created_at": 0,
+            }
+        ],
+    )
+    await client.hydrate_chats("http://backend", "u")
+
+    chat = chats["u:c1"]
+    assert "interrupt" not in chat
+    assert chat["turn_status"]["kind"] == "error"
+    assert chat["turn_status"]["resumable"] is True
+    assert chat["turn_status"]["message"]
+
+
+async def test_completed_turn_is_not_restored_resumable(monkeypatch):
+    """A completed transcript stays idle rather than resumable."""
+    _install_transcript_server(
+        monkeypatch,
+        [
+            {
+                "role": "user",
+                "content": "hello",
+                "metadata": None,
+                "created_at": 0,
+            },
+            {
+                "role": "assistant",
+                "content": "hi",
+                "metadata": None,
+                "created_at": 0,
+            },
+        ],
+    )
+    await client.hydrate_chats("http://backend", "u")
+
+    chat = chats["u:c1"]
+    assert chat["turn_status"] == {"kind": "idle"}
+    assert not chat["turn_status"].get("resumable")
+
+
 async def test_events_are_replayed_into_the_panes(_mock_client):
     """Stored events rebuild the inspector/status panes on hydration."""
     await client.hydrate_chats("http://backend", "u")

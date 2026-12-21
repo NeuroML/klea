@@ -298,6 +298,9 @@ widgets refresh on the app loop.  Stop cancels the worker and best-effort
 still be running (`apply_stopped_tool_round`, the same rows the server
 stores).  A failure `resume` re-runs with `resume=True`; a HITL
 answer/cancel re-runs with `interrupt_response` / `interrupt_cancel` (I6).
+Retry availability is restored on load/resume from the hydrated chat's run
+state (a pending interrupt, a resumable error status, or a persisted
+unanswered user turn), not only from in-process error events.
 Switching sessions is refused while a run is streaming.  A plain message
 submitted from the composer during a run is likewise refused: the submit is
 caught before the field is cleared, so the composed text stays in place and a

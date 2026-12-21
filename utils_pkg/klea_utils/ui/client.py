@@ -20,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from klea_utils.ui.state import MessageData, chats, ensure_chat
+from klea_utils.ui.state import ChatData, MessageData, chats, ensure_chat
 from klea_utils.ui.stream_events import replay_chat_events
 
 logger = logging.getLogger(__name__)
@@ -200,6 +200,43 @@ def server_message_to_data(message: Mapping[str, Any]) -> MessageData:
     }
 
 
+def _restore_turn_status(chat: ChatData) -> None:
+    """Restore a resumable error status for an unanswered user turn.
+
+    Mirrors the TUI hydration rule: a transcript ending in an unanswered user
+    turn, with no pending interrupt, is marked resumable so the frontend
+    offers Retry after a reload.
+
+    :param chat: The hydrated chat data dict.
+    """
+    if chat.get("interrupt"):
+        return
+    status = chat.get("turn_status") or {}
+    if status.get("kind") == "awaiting_input":
+        return
+    messages = chat.get("messages") or []
+    last_user = -1
+    for index, message in enumerate(messages):
+        if message.get("role") == "user":
+            last_user = index
+    if last_user < 0:
+        return
+    for message in messages[last_user + 1 :]:
+        meta = message.get("meta") or {}
+        if meta.get("interrupt_id"):
+            return
+        if message.get("role") in ("assistant", "agent"):
+            kind = str(meta.get("kind") or "")
+            if not kind.startswith("tool") and not meta.get("tool_name"):
+                return
+    chat["turn_status"] = {
+        "kind": "error",
+        "message": "The previous run did not finish.",
+        "resumable": True,
+    }
+    logger.debug("restored resumable turn status: %s", chat.get("turn_status"))
+
+
 async def hydrate_chat_history(server_url: str, user_id: str, chat_id: str) -> bool:
     """Fetch one chat's stored messages and UI events into the local state.
 
@@ -232,6 +269,7 @@ async def hydrate_chat_history(server_url: str, user_id: str, chat_id: str) -> b
         return False
     chat["messages"] = [server_message_to_data(msg) for msg in messages]
     replay_chat_events(chat, events)
+    _restore_turn_status(chat)
     logger.debug(
         "loaded history for chat %s: %d message(s), %d event(s)",
         chat_id,
@@ -379,6 +417,9 @@ async def hydrate_chats(
                                 current_chat["interrupt"] = pending
                                 current_chat["turn_status"] = {"kind": "awaiting_input"}
                                 logger.debug("hydrated pending interrupt for %s", key)
+                    current_chat = chats.get(key)
+                    if current_chat:
+                        _restore_turn_status(current_chat)
     except Exception as e:  # noqa: BLE001
         logger.warning("Failed to hydrate chats from server: %s", e)
 

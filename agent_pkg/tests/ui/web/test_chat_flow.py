@@ -102,6 +102,90 @@ async def test_resumable_error_renders_retry(fake_backend, agent_user):
     await agent_user.should_see("Retry", retries=50)
 
 
+#: A stored user row ending an unfinished turn (no answer after it).
+_HYDRATED_USER_ROW = {
+    "role": "user",
+    "content": "Hello",
+    "metadata": None,
+    "created_at": 0,
+}
+
+#: A stored assistant row closing a completed turn.
+_HYDRATED_ASSISTANT_ROW = {
+    "role": "assistant",
+    "content": "Hi there",
+    "metadata": None,
+    "created_at": 0,
+}
+
+
+def _hydrated_root(chat_id: str):
+    """Return a page root that opens *chat_id* on load.
+
+    ``--resume``-style startup: the page opens the given chat straight
+    away, so its hydrated transcript and turn status render at initial
+    load.
+    """
+
+    def root() -> None:
+        from klea_agent.ui.web.page import setup_layout
+
+        setup_layout(
+            chat_id=chat_id,
+            server_url="http://backend",
+            user_id="u",
+            title="Klea Test",
+        )
+
+    return root
+
+
+async def test_hydrated_unanswered_turn_offers_working_retry(fake_backend):
+    """A reloaded chat whose last turn never finished offers a Retry.
+
+    The server checkpoint is still resumable, so hydration restores a
+    resumable turn status and the page wires a Retry callback for it;
+    clicking Retry resumes the run (``resume=True`` on the stream POST).
+    """
+    pytest.importorskip("nicegui")
+    from nicegui.testing.user_simulation import user_simulation
+
+    fake_backend.chats = [
+        {"chat_id": "c1", "title": "C1", "created_at": 0, "preview": "Hello"}
+    ]
+    fake_backend.messages = {"c1": [_HYDRATED_USER_ROW]}
+    fake_backend.stream_events = [{"type": "complete", "message_for_user": "recovered"}]
+
+    async with user_simulation(root=_hydrated_root("c1")) as user:
+        await user.open("/")
+        await user.should_not_see("Backend is starting")
+        await user.should_see("Retry", retries=50)
+
+        user.find("Retry").click()
+        await user.should_see("recovered", retries=50)
+
+    bodies = fake_backend.stream_bodies()
+    assert bodies, "Retry must post a /query/stream request"
+    assert bodies[-1].get("resume") is True
+
+
+async def test_hydrated_completed_turn_offers_no_retry(fake_backend):
+    """A reloaded chat with a completed turn stays idle (no Retry)."""
+    pytest.importorskip("nicegui")
+    from nicegui.testing.user_simulation import user_simulation
+
+    fake_backend.chats = [
+        {"chat_id": "c1", "title": "C1", "created_at": 0, "preview": "Hello"}
+    ]
+    fake_backend.messages = {"c1": [_HYDRATED_USER_ROW, _HYDRATED_ASSISTANT_ROW]}
+
+    async with user_simulation(root=_hydrated_root("c1")) as user:
+        await user.open("/")
+        await user.should_not_see("Backend is starting")
+        await user.should_see("Hi there", retries=50)
+        await user.should_not_see("Retry")
+
+
 async def test_interrupt_renders_form_and_answer_is_sent(fake_backend, agent_user):
     """A paused run renders the ask; answering sends ``interrupt_response``."""
     fake_backend.stream_events = [
