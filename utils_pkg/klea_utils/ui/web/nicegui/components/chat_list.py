@@ -26,7 +26,10 @@ from nicegui import background_tasks, ui
 from klea_utils.ui.client import (
     create_chat_on_server,
     delete_chat_on_server,
+    heartbeat_chat_presence,
     hydrate_chat_history,
+    register_chat_presence,
+    release_chat_presence,
     rename_chat_on_server,
 )
 from klea_utils.ui.state import (
@@ -73,6 +76,35 @@ def attach_chat_list(ctx: PageContext) -> None:
         ``toggle_icon`` are filled in here.
     """
 
+    async def _heartbeat_presence() -> None:
+        """Refresh this client's open-chat presence on the server."""
+        if not ctx.chat_id or not ctx.client_id or ctx.presence_chat_id != ctx.chat_id:
+            return
+        await heartbeat_chat_presence(
+            ctx.server_url, ctx.user_id, ctx.chat_id, ctx.client_id
+        )
+
+    async def _release_presence() -> None:
+        """Release this client's presence on disconnect (best effort)."""
+        if not ctx.client_id:
+            return
+        try:
+            await release_chat_presence(ctx.server_url, ctx.user_id, ctx.client_id)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("presence release on disconnect failed: %s", e)
+
+    ctx.presence_timer = ui.timer(10.0, _heartbeat_presence, immediate=False)
+    try:
+        on_disconnect = getattr(ui.context.client, "on_disconnect", None)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("no presence disconnect hook: %s", e)
+        on_disconnect = None
+    if callable(on_disconnect):
+        try:
+            on_disconnect(_release_presence)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("could not register presence disconnect release: %s", e)
+
     def _switch_chat(chat_id: str) -> None:
         """Switch the active chat without a page reload.
 
@@ -81,6 +113,11 @@ def attach_chat_list(ctx: PageContext) -> None:
         """
         safe_set_user("chat_id", chat_id)
         ctx.chat_id = chat_id
+        # Register this client's open chat for the server's presence guard.
+        background_tasks.create(
+            register_chat_presence(ctx.server_url, ctx.user_id, chat_id, ctx.client_id)
+        )
+        ctx.presence_chat_id = chat_id
         logger.debug("chat_id=%s user_id=%s", chat_id, ctx.user_id)
         chat = chats.get(f"{ctx.user_id}:{chat_id}")
         if chat is not None and chat.get("history_pending"):
@@ -126,12 +163,18 @@ def attach_chat_list(ctx: PageContext) -> None:
 
         async def _delete_on_server() -> None:
             """Await the server delete and only mutate local state on success."""
-            deleted = await delete_chat_on_server(ctx.server_url, ctx.user_id, chat_id)
+            deleted = await delete_chat_on_server(
+                ctx.server_url, ctx.user_id, chat_id, client_id=ctx.client_id
+            )
             if not deleted:
-                ui.notify(
-                    "This chat has an active run. Stop it before deleting.",
-                    type="warning",
+                chat = chats.get(f"{ctx.user_id}:{chat_id}") or {}
+                message = (
+                    "This chat is open in another session. "
+                    "Close it there before deleting."
+                    if chat.get("open_elsewhere")
+                    else "This chat has an active run. Stop it before deleting."
                 )
+                ui.notify(message, type="warning")
                 return
             # Stop an in-flight run for this chat before deleting it, so the
             # graph run is cancelled both locally and server-side.
@@ -277,6 +320,7 @@ def attach_chat_list(ctx: PageContext) -> None:
                 # A run owned by another session (tab/TUI) is reported by the
                 # server's chat list; local streaming takes precedence.
                 active_elsewhere = bool(sdata.get("active")) and not streaming
+                open_elsewhere = bool(sdata.get("open_elsewhere")) and not streaming
                 awaiting = sdata["turn_status"]["kind"] == "awaiting_input"
                 indicator = chat_indicator(
                     streaming=streaming,
@@ -284,6 +328,7 @@ def attach_chat_list(ctx: PageContext) -> None:
                     pinned=sdata["pinned"],
                     active=is_current,
                     active_elsewhere=active_elsewhere,
+                    open_elsewhere=open_elsewhere,
                 )
                 # The avatar cell is the only section Quasar keeps when the
                 # drawer is in mini mode, so the run/awaiting/active state is
@@ -312,6 +357,8 @@ def attach_chat_list(ctx: PageContext) -> None:
                     tooltip += " - awaiting your input"
                 elif active_elsewhere:
                     tooltip += " - active in another session"
+                elif open_elsewhere:
+                    tooltip += " - open in another session"
                 preview = _chat_preview(sdata)
                 with ui.tooltip():
                     if preview:

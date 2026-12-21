@@ -482,6 +482,64 @@ async def test_interrupt_opens_panel_and_resumes(fake_backend, make_app):
     assert any("Continue" in text for text in texts)
 
 
+async def test_tui_registers_and_releases_presence(fake_backend, make_app, monkeypatch):
+    """Startup registers presence; heartbeat and exit reuse the client id."""
+    app = make_app(user_id="u1", chat_id="c1")
+    async with app.run_test() as pilot:
+        await _settle(pilot, app)
+        client_id = app._client_id
+        assert client_id
+        assert {"chat_id": "c1", "client_id": client_id} in (
+            fake_backend.presence_registered
+        )
+        await app._heartbeat_presence()
+        assert fake_backend.presence_heartbeats[-1] == {
+            "chat_id": "c1",
+            "client_id": client_id,
+        }
+        # Avoid actually stopping the app while still exercising the release.
+        monkeypatch.setattr(app, "exit", lambda: None)
+        await app._exit_after_stop()
+        assert fake_backend.presence_released[-1] == {"client_id": client_id}
+
+
+async def test_tui_load_chat_registers_presence_for_new_chat(fake_backend, make_app):
+    """Switching chats registers presence for the new chat, same client id."""
+    app = make_app(user_id="u1", chat_id="c1")
+    async with app.run_test() as pilot:
+        await _settle(pilot, app)
+        client_id = app._client_id
+        before = len(fake_backend.presence_registered)
+        await app.load_chat("c2")
+        assert fake_backend.presence_registered[before:] == [
+            {"chat_id": "c2", "client_id": client_id}
+        ]
+
+
+async def test_tui_delete_refused_when_chat_open_elsewhere(
+    fake_backend, make_app, monkeypatch
+):
+    """Deleting a chat open elsewhere warns and leaves local state intact."""
+    app = make_app(user_id="u1", chat_id="c1")
+    notes: list[str] = []
+
+    async def _refuse(server_url, user_id, chat_id, *, client_id=""):
+        return False
+
+    monkeypatch.setattr("klea_utils.ui.client.delete_chat_on_server", _refuse)
+    async with app.run_test() as pilot:
+        await _settle(pilot, app)
+        monkeypatch.setattr(
+            app, "notify", lambda message, **kwargs: notes.append(str(message))
+        )
+        chats["u1:c1"]["open_elsewhere"] = True
+        app._delete_chat("c1")
+        await _settle(pilot, app)
+        assert "u1:c1" in chats
+        assert app.ctx.chat_id == "c1"
+        assert any("open in another session" in note for note in notes)
+
+
 async def test_review_interrupt_panel_shows_footer_bar_and_plan_entries(
     fake_backend, make_app
 ):

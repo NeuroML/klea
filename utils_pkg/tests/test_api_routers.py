@@ -9,6 +9,7 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
 import logging
+from types import SimpleNamespace
 from typing import ClassVar
 from unittest import mock
 
@@ -22,6 +23,7 @@ from httpx import ASGITransport
 # httpx.AsyncClient is needed over TestClient so
 # streaming responses can be consumed via
 # ``client.stream()`` + ``aiter_lines()``.
+from klea_utils.api.chat_common import thread_id_for
 from klea_utils.api.credentials import (
     create_credentials_router,
     credential_status,
@@ -29,6 +31,7 @@ from klea_utils.api.credentials import (
 )
 from klea_utils.api.health import create_health_router
 from klea_utils.api.models import create_models_router
+from klea_utils.api.sessions import ChatPresenceRegistry, create_sessions_router
 from klea_utils.api.sessions_db import SessionStore
 from klea_utils.llm import LLMModel
 from klea_utils.models_catalog import ModelCapabilities
@@ -82,6 +85,271 @@ class TestHealth:
         self.logger.info(f"Status: {response.status_code}, body: {response.text!r}")
         assert response.status_code == 503
         assert response.text == "Service not ready"
+
+
+class _FakeCheckpointer:
+    """A minimal checkpointer recording thread deletions."""
+
+    def __init__(self) -> None:
+        self.deleted: list[str] = []
+
+    async def adelete_thread(self, thread_id: str) -> None:
+        """Record one thread deletion."""
+        self.deleted.append(thread_id)
+
+
+@pytest.fixture
+def fake_clock(monkeypatch):
+    """Replace ``time.monotonic`` in the sessions module with a settable clock."""
+    clock = {"now": 1000.0}
+
+    class _Time:
+        @staticmethod
+        def monotonic() -> float:
+            return clock["now"]
+
+    monkeypatch.setattr("klea_utils.api.sessions.time", _Time)
+    return clock
+
+
+async def _create_chat(client, user_id: str = "u1", chat_id: str = "c1") -> None:
+    """Create one chat through the router."""
+    response = await client.post(f"/chat/{user_id}", json={"chat_id": chat_id})
+    assert response.status_code == 200
+
+
+class TestChatPresenceRegistry:
+    """Unit tests for :class:`ChatPresenceRegistry`."""
+
+    def test_touch_marks_thread_open_for_other_clients(self, fake_clock):
+        registry = ChatPresenceRegistry(ttl=30.0)
+        assert registry.is_open_elsewhere("u:c") is False
+
+        registry.touch("u:c", "client-a")
+
+        assert registry.is_open_elsewhere("u:c", "client-b") is True
+        assert registry.is_open_elsewhere("u:c", "client-a") is False
+        assert registry.is_open_elsewhere("u:c") is True
+
+    def test_touch_moves_client_off_its_previous_thread(self, fake_clock):
+        registry = ChatPresenceRegistry(ttl=30.0)
+        registry.touch("u:a", "client-a")
+
+        registry.touch("u:b", "client-a")
+
+        assert registry.is_open_elsewhere("u:a", "client-b") is False
+        assert registry.is_open_elsewhere("u:b", "client-b") is True
+
+    def test_release_and_release_client(self, fake_clock):
+        registry = ChatPresenceRegistry(ttl=30.0)
+        registry.touch("u:c", "client-a")
+        registry.touch("u:c", "client-b")
+
+        registry.release("u:c", "client-a")
+        assert registry.is_open_elsewhere("u:c", "client-b") is False
+        assert registry.is_open_elsewhere("u:c", "client-a") is True
+
+        registry.release_client("client-b")
+        assert registry.is_open_elsewhere("u:c", "client-a") is False
+        assert registry.is_open_elsewhere("u:c") is False
+
+    def test_clear_thread_and_clear_threads(self, fake_clock):
+        registry = ChatPresenceRegistry(ttl=30.0)
+        registry.touch("u:a", "client-a")
+        registry.touch("u:b", "client-b")
+
+        registry.clear_thread("u:a")
+        assert registry.is_open_elsewhere("u:a") is False
+        assert registry.is_open_elsewhere("u:b") is True
+
+        registry.clear_threads(["u:b", "missing-thread"])
+        assert registry.is_open_elsewhere("u:b") is False
+
+    def test_empty_client_id_is_ignored(self, fake_clock):
+        registry = ChatPresenceRegistry(ttl=30.0)
+        registry.touch("u:c", "")
+        assert registry.is_open_elsewhere("u:c") is False
+
+        registry.touch("u:c", "client-a")
+        registry.release("u:c", "")
+        registry.release_client("")
+        assert registry.is_open_elsewhere("u:c", "client-b") is True
+
+    def test_ttl_expiry(self, fake_clock):
+        registry = ChatPresenceRegistry(ttl=30.0)
+        registry.touch("u:c", "client-a")
+
+        fake_clock["now"] += 29.0
+        assert registry.is_open_elsewhere("u:c", "client-b") is True
+
+        fake_clock["now"] += 2.0
+        assert registry.is_open_elsewhere("u:c", "client-b") is False
+        assert registry.is_open_elsewhere("u:c") is False
+
+    def test_touch_refreshes_the_ttl(self, fake_clock):
+        registry = ChatPresenceRegistry(ttl=30.0)
+        registry.touch("u:c", "client-a")
+
+        fake_clock["now"] += 20.0
+        registry.touch("u:c", "client-a")
+        fake_clock["now"] += 20.0
+        assert registry.is_open_elsewhere("u:c", "client-b") is True
+
+        fake_clock["now"] += 11.0
+        assert registry.is_open_elsewhere("u:c", "client-b") is False
+
+
+class TestPresenceEndpoints:
+    """Presence registration/listing/release over the chat routes."""
+
+    async def test_register_presence_and_list_flags(self, sessions_client):
+        await _create_chat(sessions_client, "u1", "c1")
+        response = await sessions_client.put(
+            "/chat/u1/presence",
+            json={"chat_id": "c1"},
+            headers={"X-Klea-Client-Id": "client-a"},
+        )
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+
+        owner_rows = (
+            await sessions_client.get(
+                "/chat/u1", headers={"X-Klea-Client-Id": "client-a"}
+            )
+        ).json()
+        owner_row = next(row for row in owner_rows if row["chat_id"] == "c1")
+        assert owner_row["open_elsewhere"] is False
+
+        other_rows = (
+            await sessions_client.get(
+                "/chat/u1", headers={"X-Klea-Client-Id": "client-b"}
+            )
+        ).json()
+        other_row = next(row for row in other_rows if row["chat_id"] == "c1")
+        assert other_row["open_elsewhere"] is True
+
+        # An anonymous caller treats any holder as elsewhere.
+        anonymous_rows = (await sessions_client.get("/chat/u1")).json()
+        anonymous_row = next(row for row in anonymous_rows if row["chat_id"] == "c1")
+        assert anonymous_row["open_elsewhere"] is True
+
+    async def test_release_presence_clears_open_elsewhere(self, sessions_client):
+        await _create_chat(sessions_client, "u1", "c1")
+        await sessions_client.put(
+            "/chat/u1/presence",
+            json={"chat_id": "c1"},
+            headers={"X-Klea-Client-Id": "client-a"},
+        )
+
+        response = await sessions_client.delete(
+            "/chat/u1/presence", headers={"X-Klea-Client-Id": "client-a"}
+        )
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok"}
+
+        rows = (
+            await sessions_client.get(
+                "/chat/u1", headers={"X-Klea-Client-Id": "client-b"}
+            )
+        ).json()
+        row = next(row for row in rows if row["chat_id"] == "c1")
+        assert row["open_elsewhere"] is False
+
+    async def test_delete_refused_while_open_in_another_session(
+        self, sessions_app, sessions_client
+    ):
+        store: SessionStore = sessions_app.state.chat_sessions
+        store.create_chat("u1", "c1", "Chat")
+        checkpointer = _FakeCheckpointer()
+        sessions_app.state.graph = SimpleNamespace(checkpointer=checkpointer)
+        await sessions_client.put(
+            "/chat/u1/presence",
+            json={"chat_id": "c1"},
+            headers={"X-Klea-Client-Id": "client-a"},
+        )
+
+        response = await sessions_client.delete(
+            "/chat/u1/c1", headers={"X-Klea-Client-Id": "client-b"}
+        )
+        assert response.status_code == 409
+        assert "open in another session" in response.json()["detail"]
+
+        # An anonymous caller is also refused.
+        anonymous = await sessions_client.delete("/chat/u1/c1")
+        assert anonymous.status_code == 409
+
+        assert store.get_chat("u1", "c1") is not None
+        assert checkpointer.deleted == []
+
+    async def test_delete_allowed_for_the_owning_client(
+        self, sessions_app, sessions_client
+    ):
+        store: SessionStore = sessions_app.state.chat_sessions
+        store.create_chat("u1", "c1", "Chat")
+        sessions_app.state.graph = SimpleNamespace(checkpointer=None)
+        await sessions_client.put(
+            "/chat/u1/presence",
+            json={"chat_id": "c1"},
+            headers={"X-Klea-Client-Id": "client-a"},
+        )
+
+        response = await sessions_client.delete(
+            "/chat/u1/c1", headers={"X-Klea-Client-Id": "client-a"}
+        )
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "chat_id": "c1"}
+        assert await store.aget_chat("u1", "c1") is None
+
+    async def test_delete_active_run_refusal_unchanged(
+        self, sessions_app, sessions_client, monkeypatch
+    ):
+        store: SessionStore = sessions_app.state.chat_sessions
+        store.create_chat("u1", "c1", "Chat")
+
+        class _ActiveRegistry:
+            def is_active(self, thread_id: str) -> bool:
+                return thread_id == thread_id_for("u1", "c1")
+
+        monkeypatch.setattr(
+            "klea_utils.api.sessions._active_runs",
+            lambda request: _ActiveRegistry(),
+        )
+        response = await sessions_client.delete("/chat/u1/c1")
+        assert response.status_code == 409
+        assert (
+            response.json()["detail"]
+            == "Chat has an active run; stop it before deleting."
+        )
+        assert store.get_chat("u1", "c1") is not None
+
+    async def test_delete_user_clears_presence(self, sessions_app, sessions_client):
+        store: SessionStore = sessions_app.state.chat_sessions
+        store.create_chat("u1", "c1", "Chat")
+        sessions_app.state.graph = SimpleNamespace(checkpointer=None)
+        await sessions_client.put(
+            "/chat/u1/presence",
+            json={"chat_id": "c1"},
+            headers={"X-Klea-Client-Id": "client-a"},
+        )
+
+        response = await sessions_client.delete("/chat/u1")
+        assert response.status_code == 200
+        assert response.json() == {
+            "status": "ok",
+            "user_id": "u1",
+            "removed": 1,
+        }
+
+        # Recreate the same chat id: the deleted thread's presence is gone.
+        store.create_chat("u1", "c1", "Again")
+        rows = (
+            await sessions_client.get(
+                "/chat/u1", headers={"X-Klea-Client-Id": "client-b"}
+            )
+        ).json()
+        row = next(row for row in rows if row["chat_id"] == "c1")
+        assert row["open_elsewhere"] is False
+        assert row["active"] is False
 
 
 @pytest.fixture
@@ -680,7 +948,6 @@ class _FakeGraph:
 @pytest.fixture
 def sessions_app(tmp_path):
     """A FastAPI app exposing the sessions router over a real SessionStore."""
-    from klea_utils.api.sessions import create_sessions_router
 
     _app = FastAPI()
     _app.state.chat_sessions = SessionStore(str(tmp_path / "sessions.db"))

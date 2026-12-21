@@ -23,6 +23,17 @@ from nicegui import ui
 from nicegui.testing.user_interaction import UserInteraction
 
 
+def _json_body(request) -> dict:
+    """Parse a recorded request JSON body, returning {} when invalid."""
+    import json
+
+    try:
+        body = json.loads(request.content or b"{}")
+    except Exception:  # noqa: BLE001
+        return {}
+    return body if isinstance(body, dict) else {}
+
+
 def _buttons_with(user, predicate) -> list:
     return [button for button in user.find(ui.button).elements if predicate(button)]
 
@@ -63,6 +74,255 @@ async def test_page_renders_chrome(utils_user):
     await utils_user.should_see("Klea Test")
     await utils_user.should_see("Start a conversation")
     await utils_user.should_see("inspect")
+
+
+def _capture_page_context(monkeypatch, *, chat_id: str = ""):
+    """Capture the PageContext built by the page fixture and pin its chat."""
+    from klea_utils.ui.web.nicegui.components import context as context_module
+
+    captured: list = []
+    original = context_module.PageContext
+
+    class _CapturedPageContext(original):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            if chat_id:
+                self.chat_id = chat_id
+            if not getattr(self, "client_id", ""):
+                from klea_utils.ui.client import new_client_id
+
+                self.client_id = new_client_id()
+            captured.append(self)
+
+    monkeypatch.setattr(context_module, "PageContext", _CapturedPageContext)
+    return captured
+
+
+def _presence_put_requests(fake_backend, chat_id: str) -> list:
+    """Return recorded presence PUT requests for *chat_id*."""
+    requests = []
+    for request in fake_backend.requests:
+        if request.method != "PUT" or request.url.path != "/chat/u/presence":
+            continue
+        body = _json_body(request)
+        if body.get("chat_id") == chat_id:
+            requests.append(request)
+    return requests
+
+
+def _descendant_elements(element) -> list:
+    """Return all descendants of *element* (NiceGUI version tolerant)."""
+    walker = getattr(element, "descendants", None)
+    if callable(walker):
+        return list(walker())
+    slot = getattr(element, "default_slot", None)
+    found = []
+    for child in list(getattr(slot, "children", []) or []):
+        found.append(child)
+        found.extend(_descendant_elements(child))
+    return found
+
+
+def _node_texts(element) -> list[str]:
+    """Return non-empty element texts for *element* and its descendants."""
+    texts = []
+    for node in [element, *_descendant_elements(element)]:
+        text = getattr(node, "text", None)
+        if text:
+            texts.append(str(text))
+    return texts
+
+
+def _chat_item(user, title: str):
+    """Return the chat-list ``ui.item`` row whose label is *title*."""
+    from nicegui import ui
+
+    for item in user.find(ui.item).elements:
+        if any(title in text for text in _node_texts(item)):
+            return item
+    raise AssertionError(f"chat item for {title!r} not found")
+
+
+async def test_chat_list_marks_open_elsewhere_with_devices_indicator(
+    fake_backend, utils_user
+):
+    """A chat open elsewhere shows the devices icon and its tooltip note."""
+    from datetime import datetime
+
+    created = 1700000000.0
+    fake_backend.chats = [
+        {
+            "chat_id": "shared1",
+            "title": "Shared Chat",
+            "created_at": created,
+            "preview": "hello",
+            "active": False,
+            "open_elsewhere": True,
+        }
+    ]
+
+    await utils_user.open("/")
+    await utils_user.should_see("Shared Chat", retries=50)
+
+    stamp = datetime.fromtimestamp(created).astimezone().strftime("%a %d %b %Y at %X")
+    expected_tooltip = f"Created: {stamp} - open in another session"
+    labels = [
+        str(getattr(label, "text", "") or "")
+        for label in utils_user.find(ui.label).elements
+    ]
+    assert expected_tooltip in labels
+
+    devices_icons = [
+        icon
+        for icon in utils_user.find(ui.icon).elements
+        if getattr(icon, "name", "") == "devices"
+        or "devices" in str(getattr(icon, "_props", ""))
+    ]
+    assert devices_icons
+    assert any("text-warning" in _class_names(icon) for icon in devices_icons)
+
+
+async def test_presence_put_uses_stable_client_id_on_load_and_switch(
+    fake_backend, utils_user
+):
+    """Initial load and switching register presence with one stable client id."""
+    import json
+
+    fake_backend.initial_chat_id = "c1"
+    fake_backend.chats = [
+        {
+            "chat_id": "c1",
+            "title": "First Chat",
+            "created_at": 1700000000.0,
+            "preview": "",
+            "active": False,
+        },
+        {
+            "chat_id": "c2",
+            "title": "Second Chat",
+            "created_at": 1700000100.0,
+            "preview": "",
+            "active": False,
+        },
+    ]
+
+    await utils_user.open("/")
+    assert await _wait_for(
+        lambda: bool(_presence_put_requests(fake_backend, "c1")), retries=100
+    )
+    await utils_user.should_see("First Chat", retries=50)
+    ctx = fake_backend.contexts[-1]
+    assert ctx.chat_id == "c1"
+
+    ctx.switch_chat("c2")
+    assert await _wait_for(
+        lambda: bool(_presence_put_requests(fake_backend, "c2")), retries=100
+    )
+
+    presence_requests = [
+        request
+        for request in fake_backend.requests
+        if request.method == "PUT" and request.url.path == "/chat/u/presence"
+    ]
+    assert [
+        json.loads(request.content)["chat_id"] for request in presence_requests
+    ] == ["c1", "c2"]
+    client_ids = [
+        request.headers.get("X-Klea-Client-Id") for request in presence_requests
+    ]
+    assert all(client_ids)
+    assert len(set(client_ids)) == 1
+    assert client_ids[0] == ctx.client_id
+
+
+async def test_delete_refusal_keeps_chat_and_active_session(
+    fake_backend, utils_user, monkeypatch
+):
+    """A 409 delete refusal notifies and leaves local state untouched."""
+    import asyncio
+
+    from klea_utils.ui.state import chats
+    from klea_utils.ui.web.nicegui.components import chat_list
+
+    fake_backend.initial_chat_id = "c1"
+    fake_backend.chats = [
+        {
+            "chat_id": "c1",
+            "title": "First Chat",
+            "created_at": 1700000000.0,
+            "preview": "",
+            "active": False,
+            "open_elsewhere": True,
+        },
+        {
+            "chat_id": "c2",
+            "title": "Second Chat",
+            "created_at": 1700000100.0,
+            "preview": "",
+            "active": False,
+        },
+    ]
+    fake_backend.delete_status = 409
+    notifications: list[tuple[str, dict]] = []
+    monkeypatch.setattr(
+        chat_list.ui,
+        "notify",
+        lambda message, **kwargs: notifications.append((str(message), kwargs)),
+    )
+
+    await utils_user.open("/")
+    await utils_user.should_see("First Chat", retries=50)
+    ctx = fake_backend.contexts[-1]
+    assert ctx.chat_id == "c1"
+
+    item = _chat_item(utils_user, "First Chat")
+    menu_buttons = [
+        node
+        for node in _descendant_elements(item)
+        if isinstance(node, ui.button)
+        and "more_vert" in str(getattr(node, "_props", ""))
+    ]
+    assert menu_buttons
+    UserInteraction(utils_user, {menu_buttons[0]}, None).click()
+    await asyncio.sleep(0.1)
+    delete_items = [
+        node
+        for node in _descendant_elements(item)
+        if isinstance(node, ui.menu_item) and "Delete" in _node_texts(node)
+    ]
+    assert delete_items
+    UserInteraction(utils_user, {delete_items[0]}, None).click()
+    await utils_user.should_see("Delete session?", retries=50)
+
+    delete_buttons = _buttons_with(
+        utils_user, lambda button: getattr(button, "text", "") == "Delete"
+    )
+    assert delete_buttons
+    UserInteraction(utils_user, {delete_buttons[0]}, None).click()
+
+    assert await _wait_for(
+        lambda: any(
+            request.method == "DELETE" and request.url.path == "/chat/u/c1"
+            for request in fake_backend.requests
+        ),
+        retries=100,
+    )
+    assert await _wait_for(
+        lambda: any(
+            "open in another session" in message for message, _ in notifications
+        ),
+        retries=100,
+    )
+
+    message, kwargs = next(
+        (note for note in notifications if "open in another session" in note[0]),
+        notifications[-1],
+    )
+    assert "open in another session" in message
+    assert kwargs.get("type") == "warning"
+    assert "u:c1" in chats
+    assert ctx.chat_id == "c1"
+    await utils_user.should_see("First Chat", retries=50)
 
 
 def _slot_children(element) -> list:

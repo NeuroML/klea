@@ -94,8 +94,21 @@ def attach_initial_load(ctx: PageContext) -> None:
             # other chats load when first opened (``switch_chat``), so startup
             # does not grow with the whole history (issue 248).
             await hydrate_chats(
-                ctx.server_url, ctx.user_id, lazy=True, active_chat_id=ctx.chat_id
+                ctx.server_url,
+                ctx.user_id,
+                lazy=True,
+                active_chat_id=ctx.chat_id,
+                client_id=ctx.client_id,
             )
+            if ctx.chat_id:
+                # Lazy: the server client (and httpx) is only needed for
+                # presence tracking.
+                from klea_utils.ui.client import register_chat_presence
+
+                await register_chat_presence(
+                    ctx.server_url, ctx.user_id, ctx.chat_id, ctx.client_id
+                )
+                ctx.presence_chat_id = ctx.chat_id
             logger.debug("hydrate done, chats keys=%s", list(chats.keys()))
         except Exception as e:  # noqa: BLE001
             logger.warning("hydrate failed: %s", e)

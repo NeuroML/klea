@@ -335,9 +335,27 @@ enforcement point for each:
   highlighted chat and is shown below the Rename/Delete/Cancel buttons, so it
   does not crowd the session rows.  A chat whose server-reported `active` field
   is true has a run in flight in another session: its picker row carries an
-  `[active]` marker, and deleting it is refused.  The picker keeps the chat and
-  notifies that the run must be stopped first (the server's
-  `DELETE /chat/{user_id}/{chat_id}` returns `409` while a run is active).
+  `[active]` marker, and deleting it is refused.  A chat that is merely open in
+  another frontend session (no live run) carries an `[in use]` marker instead;
+  when both apply, `[active]` takes precedence over `[in use]`.  The picker
+  keeps the chat and notifies why the delete was refused: "This chat has an
+  active run. Stop it before deleting." when `active` is set, or "This chat is
+  open in another session. Close it there before deleting." when it is open
+  elsewhere.  The server returns `409` from `DELETE /chat/{user_id}/{chat_id}`
+  in both cases.
+
+  Open-chat presence is tracked per TUI process: the app mints one client id
+  (`uuid.uuid4().hex`) at startup and sends it as the `X-Klea-Client-Id`
+  header.  Every `load_chat` (startup, session switch, delete fallback and
+  `/new`) registers the open chat with `PUT /chat/{user_id}/presence`
+  (`{"chat_id": ...}`), a 10 s heartbeat refreshes that registration while the
+  chat stays open, and exiting the app sends a best-effort
+  `DELETE /chat/{user_id}/presence`.  The server keeps a presence entry for
+  30 s after its last update (monotonic TTL, pruned lazily), so a crashed or
+  killed TUI's chat unblocks without a clean release.  The chat-list response
+  carries `open_elsewhere` alongside `active`, computed with the requesting
+  client id (excluding the client's own open chat); the picker still lists
+  every chat and refuses deletion while another client holds it open.
   The list itself has a bounded viewport and
   scrolls when a user has more sessions than fit, so every row stays reachable
   without the dialog growing past the screen.

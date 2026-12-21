@@ -60,6 +60,8 @@ def _session_label(session: dict[str, Any], active: bool) -> Text:
     # any server-active chat is active in another session.
     if bool(session.get("active")):
         text.append(" [active]", style="bold")
+    elif bool(session.get("open_elsewhere")):
+        text.append(" [in use]", style="bold")
     text.append(f"  {chat_id}", style="dim")
     return text
 

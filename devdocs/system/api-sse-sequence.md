@@ -96,13 +96,44 @@ Notes:
   `preview`, so session pickers/tooltips can identify a chat without fetching
   its full message history.
 * The list response also carries an `active` flag per chat, computed from the
-  process-wide run registry for the chat's thread.  Both clients mark a chat
+  process-wide run registry for the chat's thread, and an `open_elsewhere`
+  flag, computed from the chat-presence registry.  Both clients mark a chat
   running in another session: the web chat list shows the active-elsewhere
   icon and the tooltip " - active in another session", and the TUI picker
-  shows an `[active]` marker.
-* `DELETE /chat/{user_id}/{chat_id}` is refused with `409` while the chat has
-  an active run.  Both clients update their local store only after the server
-  accepts the delete, and surface the refusal instead of dropping the chat.
+  shows an `[active]` marker.  A chat merely open in another client session is
+  marked separately: the web chat list shows the open-elsewhere icon and the
+  tooltip " - open in another session", and the TUI picker shows an `[in use]`
+  marker.
+* Chat presence (`ChatPresenceRegistry`, app state) tracks which frontend
+  client currently has each chat thread open, keyed by the same thread id as
+  the run registry.  The client identity travels in the optional
+  `X-Klea-Client-Id` request header (absent/empty means an anonymous caller
+  that registers nothing and treats any holder as elsewhere):
+  - `PUT /chat/{user_id}/presence` with body `{"chat_id": "<chat_id>"}` and the
+    header atomically marks that client's one open chat (moving it off the
+    client's previous chat) and returns `{"status": "ok"}`.  A repeated `PUT`
+    of the same chat is the heartbeat.
+  - `DELETE /chat/{user_id}/presence` with the header clears the client's open
+    chat and returns `{"status": "ok"}` (idempotent).
+  - Presence entries expire 30 s after their last `PUT` (monotonic timestamp,
+    pruned lazily on every read/write); each frontend refreshes its open
+    chat's entry with a 10 s heartbeat, so two missed beats are tolerated and
+    a crashed client's chat unblocks within 30 s.  No synchronous release is
+    required for correctness.
+  - `open_elsewhere` is true when the chat's thread has a live holder whose
+    client id differs from the requesting client's id (any holder when the
+    request carries no header).
+* `DELETE /chat/{user_id}/{chat_id}` is refused with `409` in two cases, in
+  this order after the 404 check: while the chat has an active run
+  (`Chat has an active run; stop it before deleting.`), and while the chat is
+  open in another client session (`Chat is open in another session; close it
+  there before deleting.`).  Deleting the chat from the client that has it
+  open is allowed.  Both clients update their local store only after the
+  server accepts the delete, and surface the refusal instead of dropping the
+  chat.
+* A successful single-chat delete clears that thread's presence entry, and
+  `DELETE /chat/{user_id}` clears presence for every one of the user's chat
+  threads alongside the checkpoint purge.
 * The user turn is persisted when the run starts; the assistant turn on
   `complete` (or the interrupt question on pause), so a failed run stays
   visible and retryable.
@@ -350,6 +381,9 @@ Notes:
   `klea_utils/api/chat_core.py` (server runners),
   `klea_utils/api/chat_common.py` (thread identity, cancel),
   `klea_utils/api/runs.py` (`ActiveRunRegistry`).
+* Chat presence: `klea_utils/api/sessions.py` (`ChatPresenceRegistry`,
+  `PUT`/`DELETE /chat/{user_id}/presence`), header constant in
+  `klea_utils/ui/client.py`.
 * HITL: `klea_utils/api/hitl.py`; ADR-0046 (interrupt/resume), ADR-0007
   (path permission).
 * Event catalogue: `streams.md`; ADR-0040 (amends ADR-0013).

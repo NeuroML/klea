@@ -472,6 +472,11 @@ class KleaTuiApp(App[None]):
         """
         super().__init__()
         self.ctx = ctx
+        # Lazy: the server client (and httpx) is only needed for presence.
+        from klea_utils.ui.client import new_client_id
+
+        #: Per-process client identity for chat presence tracking.
+        self._client_id = new_client_id()
         self._screen: KleaTuiScreen | None = None
         self._streaming = False
         self._worker: Worker[None] | None = None
@@ -529,6 +534,21 @@ class KleaTuiApp(App[None]):
         self._screen = KleaTuiScreen(self.ctx)
         self.push_screen(self._screen)
         self._load_catalogue()
+        self.set_interval(10, lambda: self.run_worker(self._heartbeat_presence()))
+
+    async def _heartbeat_presence(self) -> None:
+        """Refresh the server-side presence TTL for the open chat."""
+        if not self.ctx.chat_id:
+            return
+        # Lazy: httpx and the server client are only needed for a live server.
+        from klea_utils.ui.client import heartbeat_chat_presence
+
+        await heartbeat_chat_presence(
+            self.ctx.server_url,
+            self.ctx.user_id,
+            self.ctx.chat_id,
+            self._client_id,
+        )
 
     @property
     def catalogue(self) -> CommandRegistry | None:
@@ -563,7 +583,11 @@ class KleaTuiApp(App[None]):
             # Lazy: only needed for --continue.
             from klea_utils.ui.client import fetch_chats
 
-            chats_list = await fetch_chats(self.ctx.server_url, self.ctx.user_id)
+            chats_list = await fetch_chats(
+                self.ctx.server_url,
+                self.ctx.user_id,
+                client_id=self._client_id,
+            )
             if chats_list:
                 return str(chats_list[0]["chat_id"])
         return self.ctx.chat_id
@@ -584,8 +608,14 @@ class KleaTuiApp(App[None]):
             )
             return
         self.ctx.chat_id = chat_id
-        # Lazy: the state store is only needed once a chat is loaded.
+        # Lazy: the state store and server client are only needed once a
+        # chat is loaded.
+        from klea_utils.ui.client import register_chat_presence
         from klea_utils.ui.state import ensure_chat
+
+        await register_chat_presence(
+            self.ctx.server_url, self.ctx.user_id, chat_id, self._client_id
+        )
 
         chat = ensure_chat(self.ctx.user_id, chat_id)
         if hydrate:
@@ -828,6 +858,15 @@ class KleaTuiApp(App[None]):
         logger.debug(f"exit requested: {self.ctx.chat_id = } {self._streaming = }")
         if self._streaming:
             await self.action_stop()
+        # Best-effort presence release; the TTL is the real guarantee.
+        try:
+            from klea_utils.ui.client import release_chat_presence
+
+            await release_chat_presence(
+                self.ctx.server_url, self.ctx.user_id, self._client_id
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Failed to release chat presence on exit: %s", e)
         self.exit()
 
     async def _render_command_result(self, result: CommandResult) -> None:
@@ -982,8 +1021,15 @@ class KleaTuiApp(App[None]):
             return
         # Lazy: httpx and the server client are only needed for a live server.
         from klea_utils.ui.client import fetch_chats
+        from klea_utils.ui.state import ensure_chat
 
-        sessions = await fetch_chats(self.ctx.server_url, self.ctx.user_id)
+        sessions = await fetch_chats(
+            self.ctx.server_url, self.ctx.user_id, client_id=self._client_id
+        )
+        for row in sessions:
+            chat = ensure_chat(self.ctx.user_id, str(row.get("chat_id", "")))
+            chat["active"] = bool(row.get("active", False))
+            chat["open_elsewhere"] = bool(row.get("open_elsewhere", False))
         self.push_screen(
             SessionPicker(sessions, self.ctx.chat_id),
             callback=self._on_session_choice,
@@ -1104,20 +1150,30 @@ class KleaTuiApp(App[None]):
         """
         # Lazy: httpx and the server client are only needed for a live server.
         from klea_utils.ui.client import delete_chat_on_server, fetch_chats
-        from klea_utils.ui.state import chats
+        from klea_utils.ui.state import chats, ensure_chat
 
         deleted = await delete_chat_on_server(
-            self.ctx.server_url, self.ctx.user_id, chat_id
+            self.ctx.server_url,
+            self.ctx.user_id,
+            chat_id,
+            client_id=self._client_id,
         )
         if not deleted:
-            self.notify(
-                "This chat has an active run. Stop it before deleting.",
-                severity="warning",
-            )
+            chat = ensure_chat(self.ctx.user_id, chat_id)
+            if chat.get("open_elsewhere"):
+                message = (
+                    "This chat is open in another session. "
+                    "Close it there before deleting."
+                )
+            else:
+                message = "This chat has an active run. Stop it before deleting."
+            self.notify(message, severity="warning")
             return
         chats.pop(f"{self.ctx.user_id}:{chat_id}", None)
         if self.ctx.chat_id == chat_id:
-            remaining = await fetch_chats(self.ctx.server_url, self.ctx.user_id)
+            remaining = await fetch_chats(
+                self.ctx.server_url, self.ctx.user_id, client_id=self._client_id
+            )
             if remaining:
                 await self.load_chat(str(remaining[0]["chat_id"]))
             else:

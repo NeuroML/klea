@@ -73,6 +73,12 @@ class FakeBackend:
         self.credentials_set: list[dict[str, Any]] = []
         #: Recorded ``clear_credential`` calls.
         self.credentials_cleared: list[dict[str, Any]] = []
+        #: Recorded ``register_chat_presence`` calls (chat_id, client_id).
+        self.presence_registered: list[dict[str, Any]] = []
+        #: Recorded ``heartbeat_chat_presence`` calls (chat_id, client_id).
+        self.presence_heartbeats: list[dict[str, Any]] = []
+        #: Recorded ``release_chat_presence`` calls (client_id).
+        self.presence_released: list[dict[str, Any]] = []
 
     async def stream_events(
         self,
@@ -133,7 +139,9 @@ def fake_backend(monkeypatch: pytest.MonkeyPatch) -> FakeBackend:
 
     monkeypatch.setattr("klea_utils.ui.client.fetch_chat_events", _fetch_chat_events)
 
-    async def _fetch_chats(server_url: str, user_id: str) -> list[dict[str, Any]]:
+    async def _fetch_chats(
+        server_url: str, user_id: str, *, client_id: str = ""
+    ) -> list[dict[str, Any]]:
         return backend.chats
 
     monkeypatch.setattr("klea_utils.ui.client.fetch_chats", _fetch_chats)
@@ -158,7 +166,7 @@ def fake_backend(monkeypatch: pytest.MonkeyPatch) -> FakeBackend:
     )
 
     async def _delete_chat_on_server(
-        server_url: str, user_id: str, chat_id: str
+        server_url: str, user_id: str, chat_id: str, *, client_id: str = ""
     ) -> bool:
         backend.deletes.append(chat_id)
         backend.chats = [c for c in backend.chats if c.get("chat_id") != chat_id]
@@ -286,6 +294,36 @@ def fake_backend(monkeypatch: pytest.MonkeyPatch) -> FakeBackend:
     monkeypatch.setattr(
         "klea_utils.ui.tui.components.credentials_dialog.clear_credential",
         _clear_credential,
+    )
+
+    async def _register_chat_presence(
+        server_url: str, user_id: str, chat_id: str, client_id: str
+    ) -> bool:
+        backend.presence_registered.append({"chat_id": chat_id, "client_id": client_id})
+        return True
+
+    monkeypatch.setattr(
+        "klea_utils.ui.client.register_chat_presence", _register_chat_presence
+    )
+
+    async def _heartbeat_chat_presence(
+        server_url: str, user_id: str, chat_id: str, client_id: str
+    ) -> bool:
+        backend.presence_heartbeats.append({"chat_id": chat_id, "client_id": client_id})
+        return True
+
+    monkeypatch.setattr(
+        "klea_utils.ui.client.heartbeat_chat_presence", _heartbeat_chat_presence
+    )
+
+    async def _release_chat_presence(
+        server_url: str, user_id: str, client_id: str
+    ) -> bool:
+        backend.presence_released.append({"client_id": client_id})
+        return True
+
+    monkeypatch.setattr(
+        "klea_utils.ui.client.release_chat_presence", _release_chat_presence
     )
     return backend
 

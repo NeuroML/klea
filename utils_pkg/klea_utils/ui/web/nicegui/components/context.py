@@ -23,6 +23,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+
+def _new_client_id() -> str:
+    """Return a fresh per-page client identity for presence tracking."""
+    # Lazy: httpx/client helpers are only needed when a page is built.
+    from klea_utils.ui.client import new_client_id
+
+    return new_client_id()
+
+
 DEFAULT_FOOTER = 'Powered by <a href="https://github.com/neuroml/klea">Klea</a>'
 
 #: Environment variable set by the CLI for a shared (deployed) web instance.
@@ -91,6 +100,8 @@ class PageContext:
     :param disclaimer: Optional text shown in the footer.
     :param footer_text: HTML content for the footer bar.
     :param chat_id: Active chat conversation identifier.
+    :param client_id: Per-page client identity shared with the server for
+        open-chat presence tracking.
     """
 
     server_url: str
@@ -100,6 +111,14 @@ class PageContext:
     disclaimer: str = ""
     footer_text: str = DEFAULT_FOOTER
     chat_id: str = ""
+    #: Per-page client identity used to distinguish this browser page's
+    #: open-chat presence from other sessions (tabs/TUI) on the server.
+    client_id: str = field(default_factory=_new_client_id)
+    #: The chat id this page last registered as open on the server (``""``
+    #: when none), so the periodic heartbeat re-PUTs the same chat.
+    presence_chat_id: str = ""
+    #: Handle of the periodic presence-heartbeat timer (``None`` when unset).
+    presence_timer: Any = None
 
     # Mutable runtime state
     #: Per-chat run registry, keyed by ``"{user_id}:{chat_id}"``: the asyncio

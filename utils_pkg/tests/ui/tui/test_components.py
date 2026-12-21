@@ -67,6 +67,44 @@ def _mode_metadata() -> dict:
     }
 
 
+class TestSessionPresenceMarkers:
+    """Session-picker row labels (presence and active markers)."""
+
+    def test_open_elsewhere_renders_in_use_tag(self):
+        label = _session_label(
+            {"chat_id": "chat-1", "title": "My chat", "open_elsewhere": True},
+            active=False,
+        )
+        assert " [in use]" in label.plain
+        assert "[active]" not in label.plain
+
+    def test_active_run_wins_over_open_elsewhere(self):
+        label = _session_label(
+            {
+                "chat_id": "chat-1",
+                "title": "My chat",
+                "active": True,
+                "open_elsewhere": True,
+            },
+            active=False,
+        )
+        assert " [active]" in label.plain
+        assert "[in use]" not in label.plain
+
+    def test_no_flags_renders_no_tag(self):
+        label = _session_label({"chat_id": "chat-1", "title": "My chat"}, active=False)
+        assert "[active]" not in label.plain
+        assert "[in use]" not in label.plain
+
+    def test_active_marker_still_leads_the_label(self):
+        label = _session_label(
+            {"chat_id": "chat-1", "title": "My chat", "open_elsewhere": True},
+            active=True,
+        )
+        assert label.plain.startswith("* ")
+        assert " [in use]" in label.plain
+
+
 class TestRenderMessage:
     """MIME-aware transcript rendering (mirrors the web chat_bubble rules)."""
 
@@ -867,6 +905,7 @@ class TestSessionLabel:
         ui_state.ensure_chat("u1", "c1")["name"] = "Chat"
         notifications = []
         fake = SimpleNamespace(
+            _client_id="cid-test",
             ctx=SimpleNamespace(server_url="http://test", user_id="u1", chat_id="c1"),
             notify=lambda message, severity=None: notifications.append(
                 (message, severity)

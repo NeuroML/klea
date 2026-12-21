@@ -30,6 +30,12 @@ class FakeBackend:
     def __init__(self) -> None:
         """Start with empty responses and no scripted stream events."""
         self.chats: list[dict] = []
+        #: Chat id the simulated page opens at build time.
+        self.initial_chat_id: str = ""
+        #: PageContext instances built by the simulated page, in order.
+        self.contexts: list = []
+        #: Status returned by DELETE /chat/<user>/<chat> (e.g. 409 to refuse).
+        self.delete_status: int = 200
         self.messages: dict[str, list[dict]] = {}
         self.context: dict[str, dict] = {}
         self.session_models: dict = {}
@@ -93,6 +99,18 @@ class FakeBackend:
         # ["chat", <user>]
         if len(parts) == 2 and method == "GET":
             return httpx.Response(200, json=self.chats)
+        # ["chat", <user>, "presence"]: client heartbeat / release.
+        if len(parts) == 3 and parts[2] == "presence" and method in ("PUT", "DELETE"):
+            return httpx.Response(200, json={"status": "ok"})
+        # ["chat", <user>, <chat>]: delete chat (configurable refusal).
+        if len(parts) == 3 and method == "DELETE":
+            return httpx.Response(
+                self.delete_status,
+                json={
+                    "status": "ok" if self.delete_status < 400 else "error",
+                    "chat_id": parts[2],
+                },
+            )
         # ["chat", <user>, "models", ...]
         if parts[2:3] == ["models"]:
             if parts[3:4] == ["active"]:
@@ -153,11 +171,12 @@ async def utils_user(fake_backend: FakeBackend):
     def _build_page() -> None:
         """Compose the shared components, mirroring an app's page layout."""
         ctx = PageContext(
-            chat_id="",
+            chat_id=fake_backend.initial_chat_id,
             server_url="http://backend",
             user_id="u",
             title="Klea Test",
         )
+        fake_backend.contexts.append(ctx)
         theme.install_theme(ctx)
         header.attach_header(ctx)
         chat_list.attach_chat_list(ctx)

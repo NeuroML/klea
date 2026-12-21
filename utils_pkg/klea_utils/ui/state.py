@@ -46,6 +46,7 @@ def chat_indicator(
     pinned: bool,
     active: bool,
     active_elsewhere: bool = False,
+    open_elsewhere: bool = False,
 ) -> ChatIndicator:
     """Return the avatar indicator for a chat row.
 
@@ -55,10 +56,12 @@ def chat_indicator(
     collapsed).  All icon names are Material Icons (the set NiceGUI/Quasar
     loads).
 
-    Precedence: streaming > awaiting input > active elsewhere > pinned >
-    plain history.  The currently shown chat is marked with the theme's
-    primary colour; a chat running in another session (another browser tab
-    or a TUI) is flagged so it is visible without claiming local streaming.
+    Precedence: streaming > awaiting input > active elsewhere > open
+    elsewhere > pinned > plain history.  The currently shown chat is marked
+    with the theme's primary colour; a chat running in another session
+    (another browser tab or a TUI) is flagged so it is visible without
+    claiming local streaming, and a chat merely open in another session gets
+    its own marker.
 
     :param streaming: Whether the chat has an active run owned by this page.
     :param awaiting: Whether the chat is paused at a HITL interrupt.
@@ -66,6 +69,8 @@ def chat_indicator(
     :param active: Whether this is the currently shown chat.
     :param active_elsewhere: Whether the chat has an active run owned by
         another session (this page's own ``streaming`` stays ``False``).
+    :param open_elsewhere: Whether the chat is open in another client
+        session (presence), distinct from a live run.
     :returns: The :class:`ChatIndicator` to render.
     """
     primary = " text-primary" if active else ""
@@ -75,6 +80,8 @@ def chat_indicator(
         return ChatIndicator("icon", "help_outline", "text-amber")
     if active_elsewhere:
         return ChatIndicator("icon", "sync", "text-warning animate-spin")
+    if open_elsewhere:
+        return ChatIndicator("icon", "devices", "text-warning")
     icon = "push_pin" if pinned else "history"
     return ChatIndicator("icon", icon, primary.strip())
 
@@ -401,6 +408,10 @@ class ChatData(TypedDict):
     #: returned by the chat-list endpoint (``GET /chat/{user_id}``).  Used by
     #: the frontends to mark a session running elsewhere.
     active: NotRequired[bool]
+    #: Whether the server reports this chat is open in another client session,
+    #: as returned by the chat-list endpoint (``GET /chat/{user_id}``).  Used by
+    #: the frontends to mark/prevent deleting a session open elsewhere.
+    open_elsewhere: NotRequired[bool]
     #: True while the chat's stored messages and events have not been fetched
     #: yet: a lazy startup hydration loads them only for the open chat, and
     #: the rest when first opened (:func:`klea_utils.ui.client.hydrate_chat_history`).

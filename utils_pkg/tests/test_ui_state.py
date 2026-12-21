@@ -364,3 +364,211 @@ def test_group_usage_by_model_empty_and_absent():
 
     assert group_usage_by_model({}) == {}
     assert group_usage_by_model(None) == {}
+
+
+def test_chat_indicator_open_elsewhere_precedence():
+    """Presence open-elsewhere marks a row below run/awaiting indicators."""
+    assert chat_indicator(
+        streaming=False,
+        awaiting=False,
+        pinned=False,
+        active=False,
+        open_elsewhere=True,
+    ) == ("icon", "devices", "text-warning")
+    assert chat_indicator(
+        streaming=True,
+        awaiting=False,
+        pinned=False,
+        active=False,
+        open_elsewhere=True,
+    ) == ("spinner", "", "w-4 h-4")
+    assert chat_indicator(
+        streaming=False,
+        awaiting=True,
+        pinned=False,
+        active=False,
+        open_elsewhere=True,
+    ) == ("icon", "help_outline", "text-amber")
+    assert chat_indicator(
+        streaming=False,
+        awaiting=False,
+        pinned=False,
+        active=False,
+        active_elsewhere=True,
+        open_elsewhere=True,
+    ) == ("icon", "sync", "text-warning animate-spin")
+    assert chat_indicator(
+        streaming=False,
+        awaiting=False,
+        pinned=True,
+        active=False,
+        open_elsewhere=True,
+    ) == ("icon", "devices", "text-warning")
+
+
+def _fake_client_transport(monkeypatch, handler):
+    """Install a fake ``httpx.AsyncClient`` and return recorded requests."""
+    import klea_utils.ui.client as client_module
+
+    calls = []
+
+    class _FakeResponse:
+        def __init__(self, status_code: int, payload):
+            self.status_code = status_code
+            self._payload = payload
+            self.text = str(payload)
+
+        def json(self):
+            return self._payload
+
+    class _FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return False
+
+        async def _request(self, method: str, url: str, **kwargs):
+            calls.append({"method": method, "url": url, **kwargs})
+            status_code, payload = handler(method, url, kwargs)
+            return _FakeResponse(status_code, payload)
+
+        async def get(self, url: str, **kwargs):
+            return await self._request("GET", url, **kwargs)
+
+        async def put(self, url: str, **kwargs):
+            return await self._request("PUT", url, **kwargs)
+
+        async def post(self, url: str, **kwargs):
+            return await self._request("POST", url, **kwargs)
+
+        async def delete(self, url: str, **kwargs):
+            return await self._request("DELETE", url, **kwargs)
+
+    monkeypatch.setattr(client_module.httpx, "AsyncClient", _FakeAsyncClient)
+    return calls
+
+
+async def test_presence_helpers_send_client_header(monkeypatch):
+    """register/heartbeat/release send the client-id header to /presence."""
+    from klea_utils.ui.client import (
+        CLIENT_ID_HEADER,
+        heartbeat_chat_presence,
+        register_chat_presence,
+        release_chat_presence,
+    )
+
+    calls = _fake_client_transport(
+        monkeypatch, lambda method, url, kwargs: (200, {"status": "ok"})
+    )
+
+    assert await register_chat_presence("http://backend", "u1", "c1", "cid1") is True
+    assert await heartbeat_chat_presence("http://backend", "u1", "c1", "cid1") is True
+    assert await release_chat_presence("http://backend", "u1", "cid1") is True
+
+    assert [call["method"] for call in calls] == ["PUT", "PUT", "DELETE"]
+    for call in calls[:2]:
+        assert call["url"] == "http://backend/chat/u1/presence"
+        assert call["json"] == {"chat_id": "c1"}
+        assert call["headers"] == {CLIENT_ID_HEADER: "cid1"}
+    assert calls[2]["url"] == "http://backend/chat/u1/presence"
+    assert calls[2]["headers"] == {CLIENT_ID_HEADER: "cid1"}
+
+
+async def test_presence_helpers_without_client_id_make_no_request(monkeypatch):
+    """An empty client id is a no-op for the presence helpers."""
+    from klea_utils.ui.client import (
+        heartbeat_chat_presence,
+        register_chat_presence,
+        release_chat_presence,
+    )
+
+    calls = _fake_client_transport(
+        monkeypatch, lambda method, url, kwargs: (200, {"status": "ok"})
+    )
+
+    assert await register_chat_presence("http://backend", "u1", "c1", "") is False
+    assert await heartbeat_chat_presence("http://backend", "u1", "c1", "") is False
+    assert await release_chat_presence("http://backend", "u1", "") is False
+    assert calls == []
+
+
+async def test_fetch_chats_and_delete_send_client_header(monkeypatch):
+    """fetch_chats and delete_chat_on_server pass the client-id header."""
+    from klea_utils.ui.client import (
+        CLIENT_ID_HEADER,
+        delete_chat_on_server,
+        fetch_chats,
+    )
+
+    status = 200
+
+    def handler(method, url, kwargs):
+        if method == "GET":
+            return 200, [{"chat_id": "c1", "title": "Chat", "open_elsewhere": True}]
+        return status, {"status": "ok"}
+
+    calls = _fake_client_transport(monkeypatch, handler)
+
+    rows = await fetch_chats("http://backend", "u1", client_id="cid1")
+    assert rows[0]["open_elsewhere"] is True
+    assert calls[0]["method"] == "GET"
+    assert calls[0]["url"] == "http://backend/chat/u1"
+    assert calls[0]["headers"] == {CLIENT_ID_HEADER: "cid1"}
+
+    assert await delete_chat_on_server("http://backend", "u1", "c1", client_id="cid1")
+    assert calls[1]["method"] == "DELETE"
+    assert calls[1]["url"] == "http://backend/chat/u1/c1"
+    assert calls[1]["headers"] == {CLIENT_ID_HEADER: "cid1"}
+
+    status = 409
+    assert not await delete_chat_on_server(
+        "http://backend", "u1", "c1", client_id="cid1"
+    )
+
+
+async def test_hydrate_chats_records_open_elsewhere(monkeypatch):
+    """hydrate_chats propagates the server's open_elsewhere flag."""
+    from klea_utils.ui.client import CLIENT_ID_HEADER, hydrate_chats
+    from klea_utils.ui.state import chats as state_chats
+
+    user_id = "client-test-user"
+    chat_id = "c1"
+
+    def handler(method, url, kwargs):
+        if url.endswith(f"/chat/{user_id}"):
+            return 200, [
+                {
+                    "chat_id": chat_id,
+                    "title": "Chat",
+                    "created_at": 1.0,
+                    "preview": "hello",
+                    "active": False,
+                    "open_elsewhere": True,
+                }
+            ]
+        if url.endswith(("/messages", "/events")):
+            return 200, []
+        if url.endswith("/context"):
+            return 200, {
+                "context": {},
+                "usage": {},
+                "usage_by_model": {},
+                "pending_interrupt": None,
+            }
+        return 404, {}
+
+    calls = _fake_client_transport(monkeypatch, handler)
+    try:
+        await hydrate_chats("http://backend", user_id, client_id="cid1")
+        chat = state_chats[f"{user_id}:{chat_id}"]
+        assert chat["open_elsewhere"] is True
+        assert chat["active"] is False
+        assert calls[0]["headers"] == {CLIENT_ID_HEADER: "cid1"}
+    finally:
+        for key in list(state_chats):
+            if key.startswith(f"{user_id}:"):
+                state_chats.pop(key, None)

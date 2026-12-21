@@ -14,6 +14,7 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 """
 
 import logging
+import uuid
 from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
@@ -24,6 +25,19 @@ from klea_utils.ui.state import ChatData, MessageData, chats, ensure_chat
 from klea_utils.ui.stream_events import replay_chat_events
 
 logger = logging.getLogger(__name__)
+
+#: Header carrying the per-client identity used for chat presence.
+CLIENT_ID_HEADER = "X-Klea-Client-Id"
+
+
+def new_client_id() -> str:
+    """Return a fresh per-client identity for presence tracking."""
+    return uuid.uuid4().hex
+
+
+def _client_headers(client_id: str) -> dict[str, str]:
+    """Return request headers carrying *client_id* when it is non-empty."""
+    return {CLIENT_ID_HEADER: client_id} if client_id else {}
 
 
 async def fetch_commands(server_url: str) -> list[dict[str, Any]]:
@@ -70,7 +84,55 @@ async def fetch_chat_context(
     return {}
 
 
-async def fetch_chats(server_url: str, user_id: str) -> list[dict[str, Any]]:
+async def register_chat_presence(
+    server_url: str, user_id: str, chat_id: str, client_id: str
+) -> bool:
+    """Register that *client_id* currently has *chat_id* open.
+
+    The same ``PUT`` also acts as the heartbeat (a repeated call refreshes
+    the server-side presence TTL).
+    """
+    if not client_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.put(
+                f"{server_url}/chat/{user_id}/presence",
+                json={"chat_id": chat_id},
+                headers=_client_headers(client_id),
+            )
+            return resp.status_code == 200
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Failed to register chat presence: %s", e)
+        return False
+
+
+async def heartbeat_chat_presence(
+    server_url: str, user_id: str, chat_id: str, client_id: str
+) -> bool:
+    """Refresh the server-side presence TTL for an open chat."""
+    return await register_chat_presence(server_url, user_id, chat_id, client_id)
+
+
+async def release_chat_presence(server_url: str, user_id: str, client_id: str) -> bool:
+    """Release *client_id*'s open-chat presence on the server."""
+    if not client_id:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.delete(
+                f"{server_url}/chat/{user_id}/presence",
+                headers=_client_headers(client_id),
+            )
+            return resp.status_code == 200
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Failed to release chat presence: %s", e)
+        return False
+
+
+async def fetch_chats(
+    server_url: str, user_id: str, *, client_id: str = ""
+) -> list[dict[str, Any]]:
     """Fetch the user's chats, most recently updated first.
 
     Calls ``GET /chat/{user_id}`` (the server orders by ``updated_at``
@@ -78,12 +140,13 @@ async def fetch_chats(server_url: str, user_id: str) -> list[dict[str, Any]]:
 
     :param server_url: Base URL of the backend API server.
     :param user_id: Opaque persistent user identifier.
+    :param client_id: Optional per-client identity for presence flags.
     :returns: The chat metadata dicts, or ``[]`` on failure.
     """
     url = f"{server_url}/chat/{user_id}"
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(url)
+            resp = await client.get(url, headers=_client_headers(client_id))
             if resp.status_code == 200:
                 return resp.json()
             logger.warning("GET %s status=%d", url, resp.status_code)
@@ -280,7 +343,12 @@ async def hydrate_chat_history(server_url: str, user_id: str, chat_id: str) -> b
 
 
 async def hydrate_chats(
-    server_url: str, user_id: str, *, lazy: bool = False, active_chat_id: str = ""
+    server_url: str,
+    user_id: str,
+    *,
+    lazy: bool = False,
+    active_chat_id: str = "",
+    client_id: str = "",
 ) -> None:
     """Fetch all chats and their messages from the server into the local state.
 
@@ -301,11 +369,14 @@ async def hydrate_chats(
     :param user_id: Opaque persistent user identifier.
     :param lazy: Load messages and events only for *active_chat_id*.
     :param active_chat_id: The chat the page opens (``""`` for a new chat).
+    :param client_id: Optional per-client identity for presence flags.
     """
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             logger.debug("GET /chat/%s", user_id)
-            resp = await client.get(f"{server_url}/chat/{user_id}")
+            resp = await client.get(
+                f"{server_url}/chat/{user_id}", headers=_client_headers(client_id)
+            )
             logger.debug("status=%d", resp.status_code)
             if resp.status_code == 200:
                 chats_from_server = resp.json()
@@ -327,6 +398,9 @@ async def hydrate_chats(
                     # checks the process-wide run registry; preserved so the
                     # web/TUI session dicts can mark a chat running elsewhere.
                     chats[key]["active"] = bool(chat_data.get("active", False))
+                    chats[key]["open_elsewhere"] = bool(
+                        chat_data.get("open_elsewhere", False)
+                    )
 
                 # Fetch messages for every chat returned by the server (with
                 # *lazy*, only for the open chat; the rest load when opened).
@@ -440,16 +514,24 @@ async def create_chat_on_server(server_url: str, user_id: str, chat_id: str) -> 
         logger.warning("Failed to create chat on server: %s", e)
 
 
-async def delete_chat_on_server(server_url: str, user_id: str, chat_id: str) -> bool:
+async def delete_chat_on_server(
+    server_url: str, user_id: str, chat_id: str, *, client_id: str = ""
+) -> bool:
     """DELETE the chat on the server.
 
+    :param client_id: Optional per-client identity used by the server's
+        open-elsewhere presence guard.
     :return: ``True`` when the server accepted the deletion, else ``False``
-        (including a 409 refusal while a run is active).
+        (including a 409 refusal while a run is active or the chat is open
+        elsewhere).
     """
     logger.debug("DELETE /chat/%s/%s", user_id, chat_id)
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.delete(f"{server_url}/chat/{user_id}/{chat_id}")
+            resp = await client.delete(
+                f"{server_url}/chat/{user_id}/{chat_id}",
+                headers=_client_headers(client_id),
+            )
             logger.debug("status=%d", resp.status_code)
             if 200 <= resp.status_code < 300:
                 return True
