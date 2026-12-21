@@ -2631,15 +2631,30 @@ async def test_model_command_opens_dialog(fake_backend, make_app):
     assert fake_backend.calls == []
 
 
-async def test_ctrl_m_opens_dialog(fake_backend, make_app):
-    """Ctrl+M opens the model dialog."""
-    fake_backend.model_info = _model_info()
+def test_no_ctrl_m_binding(make_app):
+    """Ctrl+M is not bound; the dialog opens through /model."""
     app = make_app(chat_id="c1")
+    keys = [
+        binding.key if hasattr(binding, "key") else binding[0]
+        for binding in app.BINDINGS
+    ]
+    assert "ctrl+m" not in keys
+
+
+async def test_blocked_send_notification_mentions_model_command(make_app, monkeypatch):
+    """A blocked send points at /model rather than Ctrl+M."""
+    app = make_app(chat_id="c1")
+    monkeypatch.setattr(app, "_setup_incomplete", lambda: True)
+    notices: list[str] = []
+    monkeypatch.setattr(
+        app, "notify", lambda message, **kwargs: notices.append(message)
+    )
     async with app.run_test() as pilot:
         await _settle(pilot, app)
-        await pilot.press("ctrl+m")
+        await _submit(pilot, app, "hello")
         await _settle(pilot, app)
-        assert isinstance(app.screen, ModelDialog)
+    assert any("/model" in message for message in notices)
+    assert not any("Ctrl+M" in message for message in notices)
 
 
 async def test_model_dialog_roles_are_compact(fake_backend, make_app):
@@ -2648,7 +2663,7 @@ async def test_model_dialog_roles_are_compact(fake_backend, make_app):
     app = make_app(chat_id="c1")
     async with app.run_test(size=(100, 40)) as pilot:
         await _settle(pilot, app)
-        await pilot.press("ctrl+m")
+        await _submit(pilot, app, "/model")
         await _settle(pilot, app)
         assert isinstance(app.screen, ModelDialog)
         # The per-role button row (a Horizontal) must not balloon the panel;
@@ -2663,7 +2678,7 @@ async def test_model_dialog_save_promotes(fake_backend, make_app):
     app = make_app(chat_id="c1")
     async with app.run_test() as pilot:
         await _settle(pilot, app)
-        await pilot.press("ctrl+m")
+        await _submit(pilot, app, "/model")
         await _settle(pilot, app)
         assert isinstance(app.screen, ModelDialog)
         app.screen.query_one("#model-provider-chat", Input).value = "anthropic"
@@ -2692,7 +2707,7 @@ async def test_model_dialog_reset(fake_backend, make_app):
     app = make_app(chat_id="c1")
     async with app.run_test() as pilot:
         await _settle(pilot, app)
-        await pilot.press("ctrl+m")
+        await _submit(pilot, app, "/model")
         await _settle(pilot, app)
         app.screen.query_one("#model-reset-chat", Button).press()
         await _settle(pilot, app)
@@ -2706,7 +2721,7 @@ async def test_model_dialog_use_for_all(fake_backend, make_app):
     app = make_app(chat_id="c1")
     async with app.run_test() as pilot:
         await _settle(pilot, app)
-        await pilot.press("ctrl+m")
+        await _submit(pilot, app, "/model")
         await _settle(pilot, app)
         app.screen.query_one("#model-provider-chat", Input).value = "anthropic"
         app.screen.query_one("#model-model-chat", Input).value = "claude"
@@ -2768,7 +2783,7 @@ async def _open_model_dialog_settled(pilot, app) -> ModelDialog:
     Polling on the dialog's loaded roles keeps the wait bounded.
     """
     await _settle(pilot, app)
-    await pilot.press("ctrl+m")
+    await _submit(pilot, app, "/model")
     await _settle(pilot, app)
     screen = app.screen
     assert isinstance(screen, ModelDialog)
@@ -2918,7 +2933,7 @@ async def test_model_dialog_credentials_save(fake_backend, make_app):
     app = make_app(chat_id="c1")
     async with app.run_test() as pilot:
         await _settle(pilot, app)
-        await pilot.press("ctrl+m")
+        await _submit(pilot, app, "/model")
         await _settle(pilot, app)
         app.screen.query_one("#model-keys", Button).press()
         await _settle(pilot, app)
@@ -2941,7 +2956,7 @@ async def test_model_dialog_credentials_clear(fake_backend, make_app):
     app = make_app(chat_id="c1")
     async with app.run_test() as pilot:
         await _settle(pilot, app)
-        await pilot.press("ctrl+m")
+        await _submit(pilot, app, "/model")
         await _settle(pilot, app)
         app.screen.query_one("#model-keys", Button).press()
         await _settle(pilot, app)

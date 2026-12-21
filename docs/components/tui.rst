@@ -144,8 +144,6 @@ Keys
      - Toggle the transcript / inspector view
    * - :kbd:`Ctrl+S`
      - Open the session picker
-   * - :kbd:`Ctrl+M`
-     - Open the model dialog
    * - :kbd:`Ctrl+Q`
      - Quit (asks to confirm first)
 
@@ -186,7 +184,7 @@ stops any active run and quits immediately (typing it is deliberate, so -- unlik
 Models and API keys
 -------------------
 
-:kbd:`Ctrl+M` (or ``/model``) opens the model dialog.  Each role's model is
+``/model`` opens the model dialog.  Each role's model is
 chosen with a **provider** field, a **model** field, and an optional **custom
 URL**, filled from the `models.dev <https://models.dev>`_ catalogue; free text
 is accepted for models not in the catalogue.  Saving applies the models to the

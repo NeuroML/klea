@@ -12,7 +12,7 @@ MIME-aware transcript, the inspector view, the status pane, session commands,
 the HITL review/input, permission and state-edit panels, pending-interrupt
 re-presentation, the `resolve_user_id` identity seam,
 `--continue`/`--resume`, the session picker (rename/delete, via `Ctrl+S` and
-`/sessions`), the per-role model dialog (`Ctrl+M` / `/model`), its provider
+`/sessions`), the per-role model dialog (`/model`), its provider
 credentials dialog, the missing-model/API-key send gating, the app-slot status
 extras, and the agent operating-mode, tool-access and project-root selectors
 have landed;
@@ -307,7 +307,7 @@ caught before the field is cleared, so the composed text stays in place and a
 warning notification says a run is already in progress, while a real slash
 command (for example `/exit` or `/sessions`) still dispatches mid-run.
 
-A query is also blocked (with a warning pointing at `Ctrl+M`) while a
+A query is also blocked (with a warning pointing at `/model`) while a
 **required** model or provider API key is unresolved
 (`missing_required_roles` / `missing_credentials`); client commands still run,
 so `/help` and the dialogs work before setup is complete.
@@ -399,8 +399,8 @@ enforcement point for each:
   a loopback server (I5).  The identity key is the server app
   (`klea-agent` / `klea-rag`), shared with the web UI, so a local session
   opened in either frontend appears in both (ADR-0052).
-* Model resolution keeps the three layers (ADR-0042).  The `Ctrl+M` /
-  `/model` dialog seeds its fields from the active chat's effective models and
+* Model resolution keeps the three layers (ADR-0042).  The `/model`
+  dialog seeds its fields from the active chat's effective models and
   Save writes **all shown roles** as per-chat overrides; only a genuine change
   is promoted into the session default ("last used"), so a new chat inherits
   the latest selection while an existing chat that has saved its own models
@@ -410,7 +410,7 @@ enforcement point for each:
 
 ## Model dialog capabilities
 
-The `Ctrl+M` / `/model` dialog reads the selected provider's models.dev
+The `/model` dialog reads the selected provider's models.dev
 capabilities through `fetch_catalogue_capabilities` (`api/sse.py`) and uses
 them only to shape what it shows; it never gates on a capability it does not
 know.

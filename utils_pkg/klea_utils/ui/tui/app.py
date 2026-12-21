@@ -461,7 +461,6 @@ class KleaTuiApp(App[None]):
         Binding("ctrl+r", "retry", "Retry"),
         Binding("ctrl+t", "toggle_view", "Inspector"),
         Binding("ctrl+s", "open_sessions", "Sessions"),
-        Binding("ctrl+m", "open_models", "Models"),
         Binding("ctrl+q", "confirm_exit", "Quit"),
     ]
 
@@ -800,7 +799,7 @@ class KleaTuiApp(App[None]):
         if self._setup_incomplete():
             logger.warning("send blocked: required models or API keys not configured")
             self.notify(
-                "Select the required models and API keys before sending (Ctrl+M).",
+                "Select the required models and API keys before sending (/model).",
                 severity="warning",
             )
             return
@@ -1036,7 +1035,7 @@ class KleaTuiApp(App[None]):
         )
 
     async def action_open_models(self) -> None:
-        """Open the model dialog (Ctrl+M); refused while streaming (I2)."""
+        """Open the model dialog (/model); refused while streaming (I2)."""
         if self._streaming:
             self.notify(
                 "Stop the current run before changing models.",
