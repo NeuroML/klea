@@ -78,6 +78,14 @@ HITL form), not the run signal.  A background run updates `ChatData` but only
 touches the DOM when its chat is the active one (`_active()` in `run_stream`),
 so a hidden chat's stream cannot repaint the visible one.
 
+Hydration restores retryability after a reload or chat switch: when a chat's
+transcript ends with an unanswered user turn and has no pending interrupt,
+`hydrate_chats` / `hydrate_chat_history` set `ChatData["turn_status"]` to a
+resumable error.  `refresh_turn_status` obtains the resume callback through
+`retry_callback`, which creates one on demand when the original `run_stream`
+call is gone, so the Retry action works after a page reload or reopening the
+chat.
+
 How it is tested:
 
 * `utils_pkg/tests/test_web_concurrency.py` drives `run_stream` directly with a

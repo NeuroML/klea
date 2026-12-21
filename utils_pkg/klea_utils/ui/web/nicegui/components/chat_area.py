@@ -1352,9 +1352,19 @@ def attach_chat_area(ctx: PageContext) -> None:
     scroll_area.on("klea_scroll_bottom", _on_scroll_bottom)
     ui.timer(0.1, _install_listener, once=True)
 
+    def _refresh_turn_status() -> None:
+        """Render the active chat's turn status, with a Retry callback.
+
+        A hydrated resumable chat has no live ``run_stream`` call to register
+        a callback, so the helper creates one on demand; a live run's callback
+        stays in place (``setdefault``).
+        """
+        # Lazy: only needed when the status region is rendered.
+        from klea_utils.ui.web.nicegui.components.stream import retry_callback
+
+        render_turn_status(ctx, retry_cb=retry_callback(ctx, ctx.chat_id))
+
     ctx.render_chat_area = lambda: _render_messages(ctx)
-    ctx.refresh_turn_status = lambda: render_turn_status(
-        ctx, retry_cb=ctx.retry_cbs.get(f"{ctx.user_id}:{ctx.chat_id}")
-    )
+    ctx.refresh_turn_status = _refresh_turn_status
     ctx.scroll_chat_bottom = lambda: _scroll_to_bottom(ctx)
     _render_messages(ctx)

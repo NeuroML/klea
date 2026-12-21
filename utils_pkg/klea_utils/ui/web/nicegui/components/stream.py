@@ -42,6 +42,25 @@ def _retry_stream(ctx: PageContext, query: str, chat_id: str) -> None:
     ctx.stream_tasks[f"{ctx.user_id}:{chat_id}"] = task
 
 
+def retry_callback(ctx: PageContext, chat_id: str, query: str = "") -> Any:
+    """Return this chat's Retry callback, creating it when missing.
+
+    Hydrated chats have no live ``run_stream`` call to register a callback,
+    so the page can call this helper when it restores a resumable status.
+
+    :param ctx: The shared page context.
+    :param chat_id: Chat identifier to retry.
+    :param query: Query text passed to the resume stream (unused on resume).
+    :returns: The Retry callback, or ``None`` when *chat_id* is empty.
+    """
+    if not chat_id:
+        return None
+    key = f"{ctx.user_id}:{chat_id}"
+    if key not in ctx.retry_cbs:
+        logger.debug("creating retry callback for chat=%s", chat_id)
+    return ctx.retry_cbs.setdefault(key, lambda: _retry_stream(ctx, query, chat_id))
+
+
 def stop_stream(ctx: PageContext, chat_id: str) -> None:
     """Stop *chat_id*'s active run: cancel locally and ask the server to cancel.
 
