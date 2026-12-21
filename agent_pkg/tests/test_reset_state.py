@@ -134,3 +134,14 @@ async def test_continue_without_evidence_falls_back_to_full_reset(monkeypatch):
     assert update["continuation_evidence"] is None
     assert update["plan"] == PlanSchema()
     assert update["goal"] == GoalSchema()
+
+
+@pytest.mark.asyncio
+async def test_task_route_clears_corpus_coverage(monkeypatch):
+    """A task reset clears a non-empty corpus_coverage payload."""
+    state = _state("task")
+    state.corpus_coverage = "### Coverage: papers\n\nDescription: Peer-reviewed papers"
+
+    update = await _node(monkeypatch).execute(state)
+
+    assert update["corpus_coverage"] == ""

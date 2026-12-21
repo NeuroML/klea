@@ -611,6 +611,10 @@ general path keeps every node it has today.
   `AGENTS.md`/`CLAUDE.md` project text: the resolved domain catalogue, the
   user-authored statement of what each domain is meant to hold, its truncation
   state, and an explicit coverage-unknown signal.
+- Current state (2026-12-21): the `corpus_coverage` state field now exists on
+  `KleaAgentState` and is cleared by `ResetState`; the pre-plan
+  `Resetting state -> Retrieving evidence -> Planning` edge and the payload
+  builder are still pending.
 
 ### 9.3 Two evaluation nodes
 

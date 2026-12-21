@@ -1352,6 +1352,9 @@ class KleaAgentState(BaseGraphSchema):
     # global project discovery information
     # only to be updated if files change
     discovery_persistent: Discovery = Discovery()
+    #: Pre-plan corpus coverage payload for scientific mode (ADR-0065,
+    #: devdocs/system/scientific-mode.md section 9.2).  O(domains) only.
+    corpus_coverage: str = ""
     # per step cache
     discovery_per_step: Discovery = Discovery()
 
