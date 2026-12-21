@@ -628,12 +628,18 @@ general path keeps every node it has today.
   `Retrieving evidence`, and `_evidence_router` returns the pre-plan coverage
   call (scientific mode, no runnable batch) to `Planning`, so the block is
   populated before the first plan; general mode keeps the direct
-  `Resetting state -> Planning` edge. Still pending: the Planner prompt
-  section that renders `corpus_coverage`, and a live-run check. The tracked
-  topology artifacts (`agent_pkg/example-configs/klea-agent-lang-graph.mmd` and
-  `c4-component-agent.md`) were left stale in this change: they already predate
-  the scientific nodes and no test enforces them, so regenerating them is a
-  separate documentation refresh.
+  `Resetting state -> Planning` edge. The Planner now renders the delivered
+  block as a `## Corpus coverage` prompt section beside `{discovery}`:
+  `Planner._get_prompt_variables` builds `corpus_coverage_block` with
+  `_optional_section("Corpus coverage", state.corpus_coverage)` and
+  `Planner_user.md` carries `{corpus_coverage_block}` after observations (the
+  heading and body are omitted together when the field is empty; a static
+  instruction tells the model the retrieval stage runs automatically before
+  executable steps and to treat a coverage-unknown block as unknown coverage).
+  Still pending: a live-run check and a refresh of the stale tracked topology
+  artifacts (`agent_pkg/example-configs/klea-agent-lang-graph.mmd` and
+  `c4-component-agent.md`), which already predate the scientific nodes and that
+  no test enforces.
 
 ### 9.3 Two evaluation nodes
 

@@ -637,6 +637,25 @@ class TestPlannerState(unittest.TestCase):
         self.assertIn("### AGENTS.md", variables["discovery"])
         self.assertIn("use uv", variables["discovery"])
 
+    def test_corpus_coverage_is_rendered_when_present(self):
+        """Scientific corpus coverage renders as a section with its payload."""
+        state = KleaAgentState()
+        state.corpus_coverage = "### papers\nDescription: Peer-reviewed papers"
+        variables = self._planner()._get_prompt_variables(state, LLMNodeContext())
+
+        block = variables["corpus_coverage_block"]
+        self.assertIn("## Corpus coverage", block)
+        self.assertIn("### papers", block)
+        self.assertIn("Description: Peer-reviewed papers", block)
+
+    def test_corpus_coverage_section_is_omitted_when_empty(self):
+        """An empty corpus coverage field omits the heading entirely."""
+        variables = self._planner()._get_prompt_variables(
+            KleaAgentState(), LLMNodeContext()
+        )
+
+        self.assertEqual(variables["corpus_coverage_block"], "")
+
     def test_update_state_clears_replan_reason(self):
         update = self._planner()._update_state(
             PlannerOutput(

@@ -323,6 +323,9 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
             "feedback_block": feedback_block,
             "discovery": state.discovery_persistent.render(),
             "observations": state.planner_evidence(),
+            "corpus_coverage_block": self._optional_section(
+                "Corpus coverage", state.corpus_coverage
+            ),
             "skills_block": self._get_skill_catalog(state),
             "tools_description": self._get_tool_descriptions(state),
         }
