@@ -123,29 +123,38 @@ def attach_chat_list(ctx: PageContext) -> None:
             ctx.user_id,
             ctx.chat_id,
         )
-        # Stop an in-flight run for this chat before deleting it, so the graph
-        # run is cancelled both locally and server-side.
-        if ctx.chat_is_streaming(chat_id):
-            stream.stop_stream(ctx, chat_id)
-        background_tasks.create(
-            delete_chat_on_server(ctx.server_url, ctx.user_id, chat_id)
-        )
-        chats.pop(f"{ctx.user_id}:{chat_id}", None)
-        if ctx.chat_id == chat_id:
-            remaining = get_chats_sorted(ctx.user_id)
-            if remaining:
-                _switch_chat(remaining[0][0])
+
+        async def _delete_on_server() -> None:
+            """Await the server delete and only mutate local state on success."""
+            deleted = await delete_chat_on_server(ctx.server_url, ctx.user_id, chat_id)
+            if not deleted:
+                ui.notify(
+                    "This chat has an active run. Stop it before deleting.",
+                    type="warning",
+                )
+                return
+            # Stop an in-flight run for this chat before deleting it, so the
+            # graph run is cancelled both locally and server-side.
+            if ctx.chat_is_streaming(chat_id):
+                stream.stop_stream(ctx, chat_id)
+            chats.pop(f"{ctx.user_id}:{chat_id}", None)
+            if ctx.chat_id == chat_id:
+                remaining = get_chats_sorted(ctx.user_id)
+                if remaining:
+                    _switch_chat(remaining[0][0])
+                else:
+                    ctx.chat_id = ""
+                    safe_set_user("chat_id", "")
+                    ctx.render_chat_area()
+                    ctx.refresh_chat_list()
+                    ctx.refresh_status_pane()
+                    ctx.refresh_send_state()
+                    ctx.reset_center_tab()
+                    ctx.refresh_inspector()
             else:
-                ctx.chat_id = ""
-                safe_set_user("chat_id", "")
-                ctx.render_chat_area()
                 ctx.refresh_chat_list()
-                ctx.refresh_status_pane()
-                ctx.refresh_send_state()
-                ctx.reset_center_tab()
-                ctx.refresh_inspector()
-        else:
-            ctx.refresh_chat_list()
+
+        background_tasks.create(_delete_on_server())
 
     def _confirm_delete_chat(chat_id: str) -> None:
         """Show a confirmation dialog before deleting a single chat.
@@ -265,12 +274,16 @@ def attach_chat_list(ctx: PageContext) -> None:
                 .on("dblclick", lambda s=chat_id_: _rename_chat(s))
             ):
                 streaming = ctx.chat_is_streaming(chat_id_)
+                # A run owned by another session (tab/TUI) is reported by the
+                # server's chat list; local streaming takes precedence.
+                active_elsewhere = bool(sdata.get("active")) and not streaming
                 awaiting = sdata["turn_status"]["kind"] == "awaiting_input"
                 indicator = chat_indicator(
                     streaming=streaming,
                     awaiting=awaiting,
                     pinned=sdata["pinned"],
                     active=is_current,
+                    active_elsewhere=active_elsewhere,
                 )
                 # The avatar cell is the only section Quasar keeps when the
                 # drawer is in mini mode, so the run/awaiting/active state is
@@ -297,6 +310,8 @@ def attach_chat_list(ctx: PageContext) -> None:
                     tooltip += " - running"
                 elif awaiting:
                     tooltip += " - awaiting your input"
+                elif active_elsewhere:
+                    tooltip += " - active in another session"
                 preview = _chat_preview(sdata)
                 with ui.tooltip():
                     if preview:

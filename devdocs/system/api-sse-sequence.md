@@ -95,6 +95,14 @@ Notes:
 * `GET /chat/{user_id}` includes each chat's first user query as a bounded
   `preview`, so session pickers/tooltips can identify a chat without fetching
   its full message history.
+* The list response also carries an `active` flag per chat, computed from the
+  process-wide run registry for the chat's thread.  Both clients mark a chat
+  running in another session: the web chat list shows the active-elsewhere
+  icon and the tooltip " - active in another session", and the TUI picker
+  shows an `[active]` marker.
+* `DELETE /chat/{user_id}/{chat_id}` is refused with `409` while the chat has
+  an active run.  Both clients update their local store only after the server
+  accepts the delete, and surface the refusal instead of dropping the chat.
 * The user turn is persisted when the run starts; the assistant turn on
   `complete` (or the interrupt question on pause), so a failed run stays
   visible and retryable.

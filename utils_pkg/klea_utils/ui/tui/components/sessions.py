@@ -55,6 +55,11 @@ def _session_label(session: dict[str, Any], active: bool) -> Text:
     text = Text()
     text.append("* " if active else "  ", style="bold")
     text.append(title, style="bold" if active else "")
+    # A live run on the server (another tab or TUI session) gets a visible
+    # ASCII tag.  The picker is refused while this TUI is streaming (I2), so
+    # any server-active chat is active in another session.
+    if bool(session.get("active")):
+        text.append(" [active]", style="bold")
     text.append(f"  {chat_id}", style="dim")
     return text
 

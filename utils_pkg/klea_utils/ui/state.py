@@ -40,7 +40,12 @@ class ChatIndicator(NamedTuple):
 
 
 def chat_indicator(
-    *, streaming: bool, awaiting: bool, pinned: bool, active: bool
+    *,
+    streaming: bool,
+    awaiting: bool,
+    pinned: bool,
+    active: bool,
+    active_elsewhere: bool = False,
 ) -> ChatIndicator:
     """Return the avatar indicator for a chat row.
 
@@ -50,13 +55,17 @@ def chat_indicator(
     collapsed).  All icon names are Material Icons (the set NiceGUI/Quasar
     loads).
 
-    Precedence: streaming > awaiting input > pinned > plain history.  The
-    currently shown chat is marked with the theme's primary colour.
+    Precedence: streaming > awaiting input > active elsewhere > pinned >
+    plain history.  The currently shown chat is marked with the theme's
+    primary colour; a chat running in another session (another browser tab
+    or a TUI) is flagged so it is visible without claiming local streaming.
 
-    :param streaming: Whether the chat has an active run.
+    :param streaming: Whether the chat has an active run owned by this page.
     :param awaiting: Whether the chat is paused at a HITL interrupt.
     :param pinned: Whether the chat is pinned.
     :param active: Whether this is the currently shown chat.
+    :param active_elsewhere: Whether the chat has an active run owned by
+        another session (this page's own ``streaming`` stays ``False``).
     :returns: The :class:`ChatIndicator` to render.
     """
     primary = " text-primary" if active else ""
@@ -64,6 +73,8 @@ def chat_indicator(
         return ChatIndicator("spinner", "", f"w-4 h-4{primary}")
     if awaiting:
         return ChatIndicator("icon", "help_outline", "text-amber")
+    if active_elsewhere:
+        return ChatIndicator("icon", "sync", "text-warning animate-spin")
     icon = "push_pin" if pinned else "history"
     return ChatIndicator("icon", icon, primary.strip())
 
@@ -386,6 +397,10 @@ class ChatData(TypedDict):
     #: Absolute stores-JSON path selected for this chat (``/stores <path>``);
     #: ``None`` means the deployment default (``KLEA_STORES_CONFIG_FILE``).
     stores_config: NotRequired[str | None]
+    #: Whether the server reports an active run for this chat's thread, as
+    #: returned by the chat-list endpoint (``GET /chat/{user_id}``).  Used by
+    #: the frontends to mark a session running elsewhere.
+    active: NotRequired[bool]
     #: True while the chat's stored messages and events have not been fetched
     #: yet: a lazy startup hydration loads them only for the open chat, and
     #: the rest when first opened (:func:`klea_utils.ui.client.hydrate_chat_history`).
@@ -428,6 +443,7 @@ def ensure_chat(user_id: str, chat_id: str) -> ChatData:
                 "cached_tokens": 0,
             },
             "stores_config": None,
+            "active": False,
         }
     else:
         logger.debug("found existing %s", key)

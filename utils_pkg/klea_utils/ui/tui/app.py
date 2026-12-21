@@ -1055,7 +1055,15 @@ class KleaTuiApp(App[None]):
         from klea_utils.ui.client import delete_chat_on_server, fetch_chats
         from klea_utils.ui.state import chats
 
-        await delete_chat_on_server(self.ctx.server_url, self.ctx.user_id, chat_id)
+        deleted = await delete_chat_on_server(
+            self.ctx.server_url, self.ctx.user_id, chat_id
+        )
+        if not deleted:
+            self.notify(
+                "This chat has an active run. Stop it before deleting.",
+                severity="warning",
+            )
+            return
         chats.pop(f"{self.ctx.user_id}:{chat_id}", None)
         if self.ctx.chat_id == chat_id:
             remaining = await fetch_chats(self.ctx.server_url, self.ctx.user_id)

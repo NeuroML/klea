@@ -838,6 +838,107 @@ class TestSessionLabel:
         label = _session_label({"chat_id": "c1", "title": "Chat"}, active=False)
         assert label.plain.splitlines()[0].strip() == "Chat  c1"
 
+    def test_label_marks_active_session(self):
+        active = _session_label(
+            {"chat_id": "c1", "title": "Chat", "active": True}, active=False
+        )
+        inactive = _session_label(
+            {"chat_id": "c1", "title": "Chat", "active": False}, active=False
+        )
+        absent = _session_label({"chat_id": "c1", "title": "Chat"}, active=False)
+        assert "[active]" in active.plain
+        assert "[active]" not in inactive.plain
+        assert "[active]" not in absent.plain
+
+    def test_delete_chat_refusal_keeps_local_store(self, monkeypatch):
+        import asyncio
+        from types import SimpleNamespace
+
+        from klea_utils.ui import client as ui_client
+        from klea_utils.ui import state as ui_state
+        from klea_utils.ui.tui import app as tui_app
+
+        async def _refuse(*args, **kwargs):
+            return False
+
+        monkeypatch.setattr(ui_client, "delete_chat_on_server", _refuse)
+        original_chats = dict(ui_state.chats)
+        ui_state.chats.clear()
+        ui_state.ensure_chat("u1", "c1")["name"] = "Chat"
+        notifications = []
+        fake = SimpleNamespace(
+            ctx=SimpleNamespace(server_url="http://test", user_id="u1", chat_id="c1"),
+            notify=lambda message, severity=None: notifications.append(
+                (message, severity)
+            ),
+        )
+        app_cls = next(
+            obj
+            for obj in vars(tui_app).values()
+            if isinstance(obj, type) and hasattr(obj, "_delete_chat")
+        )
+        method = getattr(app_cls._delete_chat, "__wrapped__", app_cls._delete_chat)
+        try:
+            asyncio.run(method(fake, "c1"))
+            assert "u1:c1" in ui_state.chats
+            assert notifications == [
+                (
+                    "This chat has an active run. Stop it before deleting.",
+                    "warning",
+                )
+            ]
+        finally:
+            ui_state.chats.clear()
+            ui_state.chats.update(original_chats)
+
+    def test_delete_chat_success_removes_local_store(self, monkeypatch):
+        import asyncio
+        from types import SimpleNamespace
+
+        from klea_utils.ui import client as ui_client
+        from klea_utils.ui import state as ui_state
+        from klea_utils.ui.tui import app as tui_app
+
+        async def _delete(*args, **kwargs):
+            return True
+
+        monkeypatch.setattr(ui_client, "delete_chat_on_server", _delete)
+        original_chats = dict(ui_state.chats)
+        ui_state.chats.clear()
+        ui_state.ensure_chat("u1", "c1")["name"] = "Chat"
+
+        class _FakeApp:
+            def __init__(self):
+                # A different active chat so only the pop + refresh runs.
+                self.ctx = SimpleNamespace(
+                    server_url="http://test", user_id="u1", chat_id="other"
+                )
+                self.notifications = []
+
+            def notify(self, message, severity=None):
+                self.notifications.append((message, severity))
+
+            def __getattr__(self, name):
+                async def _noop(*args, **kwargs):
+                    return None
+
+                return _noop
+
+        fake = _FakeApp()
+        app_cls = next(
+            obj
+            for obj in vars(tui_app).values()
+            if isinstance(obj, type) and hasattr(obj, "_delete_chat")
+        )
+        method = getattr(app_cls._delete_chat, "__wrapped__", app_cls._delete_chat)
+        try:
+            asyncio.run(method(fake, "c1"))
+            assert "u1:c1" not in ui_state.chats
+            assert fake.notifications == []
+        finally:
+            ui_state.chats.clear()
+            ui_state.chats.update(original_chats)
+
     def test_label_does_not_include_the_preview(self):
         label = _session_label(
             {"chat_id": "c1", "title": "Chat", "preview": "what is X?"},

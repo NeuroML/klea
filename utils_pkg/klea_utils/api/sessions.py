@@ -21,7 +21,7 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from klea_utils.api.chat_common import cancel_run, thread_id_for
+from klea_utils.api.chat_common import _active_runs, cancel_run, thread_id_for
 from klea_utils.api.sessions_db import SessionStore
 from klea_utils.graph.base import BaseLangGraph, vacuum_checkpointer
 
@@ -65,7 +65,12 @@ def create_sessions_router() -> APIRouter:
         user_id: Annotated[str, Field(pattern=r"^[^:]*$")], request: Request
     ):
         store: SessionStore = request.app.state.chat_sessions
+        registry = _active_runs(request)
         chats = store.list_chats(user_id)
+        for chat in chats:
+            chat["active"] = bool(
+                registry.is_active(thread_id_for(user_id, chat["chat_id"]))
+            )
         logger.debug("list_chats(%s): %d chat(s)", user_id, len(chats))
         return chats
 
@@ -123,6 +128,19 @@ def create_sessions_router() -> APIRouter:
         if not await store.aget_chat(user_id, chat_id):
             logger.warning("delete_chat(%s, %s): chat not found", user_id, chat_id)
             raise HTTPException(status_code=404, detail="Chat not found")
+        # Refuse deletion while a run is active for this chat's thread: a
+        # delete would otherwise cancel and purge mid-flight.
+        registry = _active_runs(request)
+        if registry.is_active(thread_id_for(user_id, chat_id)):
+            logger.warning(
+                "delete_chat(%s, %s): refusing delete, run is active",
+                user_id,
+                chat_id,
+            )
+            raise HTTPException(
+                status_code=409,
+                detail="Chat has an active run; stop it before deleting.",
+            )
         # Stop any active run for this thread before purging, so a finishing
         # run cannot write a fresh checkpoint after the purge.
         cancel_run(request, user_id, chat_id)

@@ -159,9 +159,10 @@ def fake_backend(monkeypatch: pytest.MonkeyPatch) -> FakeBackend:
 
     async def _delete_chat_on_server(
         server_url: str, user_id: str, chat_id: str
-    ) -> None:
+    ) -> bool:
         backend.deletes.append(chat_id)
         backend.chats = [c for c in backend.chats if c.get("chat_id") != chat_id]
+        return True
 
     monkeypatch.setattr(
         "klea_utils.ui.client.delete_chat_on_server", _delete_chat_on_server

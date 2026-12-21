@@ -713,8 +713,74 @@ class TestSessionsDelete:
     async def test_delete_missing_chat_is_404(self, sessions_app, sessions_client):
         response = await sessions_client.delete("/chat/u1/nope")
         assert response.status_code == 404
-        # Nothing to purge for a chat that does not exist.
+
+    async def test_list_chats_reports_active_flag(self, sessions_app, sessions_client):
+        import asyncio
+
+        from klea_utils.api.runs import ActiveRunRegistry
+
+        await sessions_client.post("/chat/u1", json={"chat_id": "c1"})
+        await sessions_client.post("/chat/u1", json={"chat_id": "c2"})
+        registry = getattr(sessions_app.state, "active_runs", None)
+        if registry is None:
+            registry = ActiveRunRegistry()
+            sessions_app.state.active_runs = registry
+        task = asyncio.create_task(asyncio.sleep(60))
+        registry.register("user_u1:chat_c1", task)
+        try:
+            chats = (await sessions_client.get("/chat/u1")).json()
+        finally:
+            task.cancel()
+        by_id = {chat["chat_id"]: chat for chat in chats}
+        assert by_id["c1"]["active"] is True
+        assert by_id["c2"]["active"] is False
+
+    async def test_delete_active_chat_is_409_and_preserves_state(
+        self, sessions_app, sessions_client
+    ):
+        import asyncio
+
+        from klea_utils.api.runs import ActiveRunRegistry
+
+        await sessions_client.post("/chat/u1", json={"chat_id": "c1"})
+        registry = getattr(sessions_app.state, "active_runs", None)
+        if registry is None:
+            registry = ActiveRunRegistry()
+            sessions_app.state.active_runs = registry
+        task = asyncio.create_task(asyncio.sleep(60))
+        registry.register("user_u1:chat_c1", task)
+        try:
+            response = await sessions_client.delete("/chat/u1/c1")
+        finally:
+            task.cancel()
+        assert response.status_code == 409
+        chats = (await sessions_client.get("/chat/u1")).json()
+        assert [chat["chat_id"] for chat in chats] == ["c1"]
         assert sessions_app.state.graph.checkpointer.deleted == []
+
+    async def test_delete_inactive_chat_still_succeeds(
+        self, sessions_app, sessions_client
+    ):
+        """An inactive chat deletes exactly as before (no registry gate)."""
+        import asyncio
+
+        from klea_utils.api.runs import ActiveRunRegistry
+
+        await sessions_client.post("/chat/u1", json={"chat_id": "c1"})
+        registry = getattr(sessions_app.state, "active_runs", None)
+        if registry is None:
+            registry = ActiveRunRegistry()
+            sessions_app.state.active_runs = registry
+        # A run that already finished leaves the thread inactive.
+        task = asyncio.create_task(asyncio.sleep(0))
+        registry.register("user_u1:chat_c1", task)
+        await task
+        listed = (await sessions_client.get("/chat/u1")).json()
+        assert listed[0]["active"] is False
+        response = await sessions_client.delete("/chat/u1/c1")
+        assert response.status_code == 200
+        assert (await sessions_client.get("/chat/u1")).json() == []
+        assert sessions_app.state.graph.checkpointer.deleted == ["user_u1:chat_c1"]
 
     async def test_delete_user_purges_each_checkpoint(
         self, sessions_app, sessions_client

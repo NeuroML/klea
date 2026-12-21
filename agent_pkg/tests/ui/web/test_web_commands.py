@@ -553,6 +553,51 @@ def _delete_requests(backend) -> list:
     ]
 
 
+async def test_sessions_delete_refusal_keeps_chat(
+    fake_backend, agent_user, monkeypatch
+):
+    # A refused delete (active run) keeps the session and notifies.
+    import asyncio
+
+    from klea_utils.ui.state import chats as chat_store
+    from klea_utils.ui.web.nicegui.components import chat_list
+    from nicegui import ui
+
+    notifications = []
+
+    def _record_notify(message, **kwargs):
+        notifications.append((message, kwargs))
+
+    async def _refuse(*_args, **_kwargs):
+        return False
+
+    monkeypatch.setattr(chat_list, "delete_chat_on_server", _refuse)
+    monkeypatch.setattr(chat_list.ui, "notify", _record_notify)
+    fake_backend.stream_events = [{"type": "complete", "message_for_user": "hi"}]
+    await agent_user.open("/")
+    _send(agent_user, "hello")
+    await agent_user.should_see("hi", retries=50)
+    keys_after_send = set(chat_store)
+    assert keys_after_send
+    _send(agent_user, "/sessions delete 1")
+    await agent_user.should_see("Delete session?", retries=50)
+    agent_user.find(kind=ui.button, content="Delete").click()
+    for _ in range(50):
+        if any(
+            message == "This chat has an active run. Stop it before deleting."
+            and kwargs.get("type") == "warning"
+            for message, kwargs in notifications
+        ):
+            break
+        await asyncio.sleep(0.1)
+    assert any(
+        message == "This chat has an active run. Stop it before deleting."
+        and kwargs.get("type") == "warning"
+        for message, kwargs in notifications
+    )
+    assert keys_after_send <= set(chat_store)
+
+
 async def test_sessions_delete_confirms_then_deletes(fake_backend, agent_user):
     """``/sessions delete`` confirms before deleting the session."""
     fake_backend.stream_events = [{"type": "complete", "message_for_user": "hi"}]

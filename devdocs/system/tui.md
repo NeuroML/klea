@@ -330,7 +330,12 @@ enforcement point for each:
   the picker lists server metadata (`GET /chat/{user_id}`), including each
   chat's first user query as a truncated preview.  The preview follows the
   highlighted chat and is shown below the Rename/Delete/Cancel buttons, so it
-  does not crowd the session rows.  The list itself has a bounded viewport and
+  does not crowd the session rows.  A chat whose server-reported `active` field
+  is true has a run in flight in another session: its picker row carries an
+  `[active]` marker, and deleting it is refused.  The picker keeps the chat and
+  notifies that the run must be stopped first (the server's
+  `DELETE /chat/{user_id}/{chat_id}` returns `409` while a run is active).
+  The list itself has a bounded viewport and
   scrolls when a user has more sessions than fit, so every row stays reachable
   without the dialog growing past the screen.
 * Create mints a chat id (coolname slug) and `POST`s it with no title, so the

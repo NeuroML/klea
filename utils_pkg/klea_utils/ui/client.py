@@ -285,6 +285,10 @@ async def hydrate_chats(
                     # First user query, from the server session list; shown as
                     # a human-readable hint in the picker / chat-list tooltip.
                     chats[key]["preview"] = chat_data.get("preview") or ""
+                    # Active-run flag from the server chat-list endpoint, which
+                    # checks the process-wide run registry; preserved so the
+                    # web/TUI session dicts can mark a chat running elsewhere.
+                    chats[key]["active"] = bool(chat_data.get("active", False))
 
                 # Fetch messages for every chat returned by the server (with
                 # *lazy*, only for the open chat; the rest load when opened).
@@ -395,15 +399,37 @@ async def create_chat_on_server(server_url: str, user_id: str, chat_id: str) -> 
         logger.warning("Failed to create chat on server: %s", e)
 
 
-async def delete_chat_on_server(server_url: str, user_id: str, chat_id: str) -> None:
-    """DELETE the chat on the server."""
+async def delete_chat_on_server(server_url: str, user_id: str, chat_id: str) -> bool:
+    """DELETE the chat on the server.
+
+    :return: ``True`` when the server accepted the deletion, else ``False``
+        (including a 409 refusal while a run is active).
+    """
     logger.debug("DELETE /chat/%s/%s", user_id, chat_id)
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.delete(f"{server_url}/chat/{user_id}/{chat_id}")
             logger.debug("status=%d", resp.status_code)
+            if 200 <= resp.status_code < 300:
+                return True
+            if resp.status_code == 409:
+                logger.warning(
+                    "Server refused to delete chat %s for user %s: %s",
+                    chat_id,
+                    user_id,
+                    resp.text,
+                )
+            else:
+                logger.warning(
+                    "Failed to delete chat %s for user %s: HTTP %s",
+                    chat_id,
+                    user_id,
+                    resp.status_code,
+                )
+            return False
     except Exception as e:  # noqa: BLE001
         logger.warning("Failed to delete chat on server: %s", e)
+        return False
 
 
 async def rename_chat_on_server(

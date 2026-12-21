@@ -77,6 +77,15 @@ def test_chat_indicator_states_and_precedence():
     assert chat_indicator(
         streaming=False, awaiting=False, pinned=False, active=True
     ) == ("icon", "history", "text-primary")
+
+    # A run owned by another session gets its own distinct marker.
+    assert chat_indicator(
+        streaming=False,
+        awaiting=False,
+        pinned=False,
+        active=False,
+        active_elsewhere=True,
+    ) == ("icon", "sync", "text-warning animate-spin")
     assert chat_indicator(
         streaming=False, awaiting=False, pinned=True, active=True
     ) == ("icon", "push_pin", "text-primary")
