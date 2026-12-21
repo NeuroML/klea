@@ -170,8 +170,10 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
   `_evidence_router` returns the pre-plan call to `Planning`; general mode
   keeps the direct edge); and the Planner renders the block as a
   `## Corpus coverage` prompt section beside `{discovery}`
-  (`Planner._get_prompt_variables` builds `corpus_coverage_block` via
-  `_optional_section`, `Planner_user.md` carries the placeholder).  Commits:
+  (`Planner._get_prompt_variables` builds the whole block -- heading,
+  instructions and payload -- via `_optional_section` so nothing renders
+  outside scientific mode; `Planner_user.md` carries the bare placeholder).
+  Commits:
   `9c01d53b` (state field), `21d36c35` (payload builder), `0eb5a398` (graph
   wiring), `106ca9ba` (Planner prompt).  Separate documentation follow-up: the
   stale tracked topology artifacts

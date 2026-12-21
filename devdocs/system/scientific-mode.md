@@ -632,12 +632,14 @@ Status: implemented (2026-12-21).
   populated before the first plan; general mode keeps the direct
   `Resetting state -> Planning` edge. The Planner renders the delivered block
   as a `## Corpus coverage` prompt section beside `{discovery}`:
-  `Planner._get_prompt_variables` builds `corpus_coverage_block` with
-  `_optional_section("Corpus coverage", state.corpus_coverage)` and
-  `Planner_user.md` carries `{corpus_coverage_block}` after observations (the
-  heading and body are omitted together when the field is empty; a static
-  instruction tells the model the retrieval stage runs automatically before
-  executable steps and to treat a coverage-unknown block as unknown coverage).
+  `Planner._get_prompt_variables` builds the whole block in `planner.py` with
+  `_optional_section("Corpus coverage", ...)` -- the heading, the
+  `CORPUS_COVERAGE_INSTRUCTIONS` text (the retrieval stage runs automatically
+  before executable steps; treat a coverage-unknown block as unknown coverage)
+  and `state.corpus_coverage` -- and `Planner_user.md` carries only the bare
+  `{corpus_coverage_block}` placeholder after observations.  The heading,
+  instructions and payload are omitted together when the field is empty, so no
+  coverage text appears in non-scientific prompts.
   Test coverage lives in `agent_pkg/tests/test_retrieving_evidence.py`,
   `agent_pkg/tests/test_scientific_graph_wiring.py`,
   `agent_pkg/tests/test_general_path_graph.py`, `agent_pkg/tests/test_planner.py`

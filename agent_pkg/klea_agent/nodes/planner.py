@@ -183,6 +183,14 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
         body = rendered.removeprefix(SKILL_CATALOG_HEADING).strip("\n")
         return self._optional_section("Available skills", body)
 
+    CORPUS_COVERAGE_INSTRUCTIONS = (
+        "When a Corpus coverage block is present, it describes what the scientific"
+        " `Retrieving evidence` stage can search. That stage runs automatically"
+        " before executable steps, so plan the work itself rather than"
+        " corpus-discovery or web-fetch steps. Treat a coverage-unknown block as"
+        " unknown coverage."
+    )
+
     def _derived_replan_reason(
         self, state: KleaAgentState, *, validation_feedback: str = ""
     ) -> str:
@@ -324,7 +332,12 @@ class Planner(BaseLLMNode[KleaAgentState, PlannerOutput]):
             "discovery": state.discovery_persistent.render(),
             "observations": state.planner_evidence(),
             "corpus_coverage_block": self._optional_section(
-                "Corpus coverage", state.corpus_coverage
+                "Corpus coverage",
+                (
+                    f"{self.CORPUS_COVERAGE_INSTRUCTIONS}\n\n{state.corpus_coverage}"
+                    if state.corpus_coverage.strip()
+                    else ""
+                ),
             ),
             "skills_block": self._get_skill_catalog(state),
             "tools_description": self._get_tool_descriptions(state),

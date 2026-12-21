@@ -28,8 +28,6 @@
 
 {corpus_coverage_block}
 
-When a Corpus coverage block is present, it describes what the scientific `Retrieving evidence` stage can search. That stage runs automatically before executable steps, so plan the work itself rather than corpus-discovery or web-fetch steps. Treat a coverage-unknown block as unknown coverage.
-
 {skills_block}
 
 ---
