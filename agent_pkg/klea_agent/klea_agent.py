@@ -665,6 +665,38 @@ class KleaAgent(BaseLangGraph):
             getattr(getattr(state, "mode", None), "resolved", "general") == "scientific"
         )
 
+    @staticmethod
+    def _has_runnable_batch(state) -> bool:
+        """Return True when the plan currently hands out a runnable batch.
+
+        Used to tell the pre-plan ``Retrieving evidence`` call (no runnable
+        step, right after ``Resetting state``) from a scientific-mode gate
+        entry, which always carries a batch.
+
+        :param state: Current graph state.
+        :returns: True when ``plan.next_batch(MAX_BATCH_STEPS)`` is non-empty.
+        """
+        plan = getattr(state, "plan", None)
+        if plan is None or not hasattr(plan, "next_batch"):
+            return False
+        return bool(plan.next_batch(MAX_BATCH_STEPS))
+
+    def _reset_router(self, state) -> str:
+        """Route after ``Resetting state``: pre-plan coverage or the Planner.
+
+        Scientific mode runs the deterministic pre-plan ``Retrieving evidence``
+        coverage call before planning (ADR-0065, section 9.2); the general path
+        goes straight to the Planner.
+
+        :param state: Current graph state.
+        :returns: The ``Retrieving evidence`` label in scientific mode, or the
+            ``Planning`` label otherwise.
+        """
+        if self._scientific_mode(state):
+            self.logger.debug("Routing: scientific pre-plan coverage")
+            return self._retrieving_evidence_node.label
+        return self._planner_node.label
+
     def _plan_needs_input(self, state) -> bool:
         """Return True when the plan is blocked awaiting a user-supplied fact.
 
@@ -701,6 +733,19 @@ class KleaAgent(BaseLangGraph):
         return target
 
     def _evidence_router(self, state) -> str:
+        """Route after ``Retrieving evidence``: pre-plan to Planner, else by kind.
+
+        The deterministic pre-plan corpus coverage call (scientific mode with
+        no runnable batch) returns to ``Planning``; every other entry is a
+        scientific-mode gate with a batch and dispatches by step kind.
+
+        :param state: Current graph state.
+        :returns: ``planner`` for the pre-plan call, otherwise ``reasoning`` or
+            ``tool`` for the batch's step kind.
+        """
+        if self._scientific_mode(state) and not self._has_runnable_batch(state):
+            self.logger.debug("Routing: pre-plan corpus coverage -> planner")
+            return "planner"
         kind = self._step_kind(state)
         if kind == "reasoning":
             return "reasoning"
@@ -1313,7 +1358,16 @@ class KleaAgent(BaseLangGraph):
                 "continue": self._reset_state_node.label,
             },
         )
-        self.workflow.add_edge(self._reset_state_node.label, self._planner_node.label)
+        self.workflow.add_conditional_edges(
+            self._reset_state_node.label,
+            self._reset_router,
+            {
+                self._retrieving_evidence_node.label: (
+                    self._retrieving_evidence_node.label
+                ),
+                self._planner_node.label: self._planner_node.label,
+            },
+        )
         # Planner routing (ADR-0035/ADR-0041): route on ``plan.status``; when
         # running, dispatch the next runnable step by its kind (tool -> picker,
         # reasoning -> ReasoningNode).  A ``chat`` status returns to the entry
@@ -1348,6 +1402,7 @@ class KleaAgent(BaseLangGraph):
             self._retrieving_evidence_node.label,
             self._evidence_router,
             {
+                "planner": self._planner_node.label,
                 "tool": self._tool_call_binder_node.label,
                 "reasoning": self._reasoning_node.label,
             },

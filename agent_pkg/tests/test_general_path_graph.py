@@ -93,6 +93,9 @@ async def test_general_path_work_loop(monkeypatch):
     assert ("Deciding route", "Preparing response") in edges  # chat
     assert ("Deciding route", "Resetting state") in edges  # task/continue
     assert ("Resetting state", "Planning") in edges
+    # Scientific mode inserts the deterministic pre-plan evidence coverage.
+    assert ("Resetting state", "Retrieving evidence") in edges
+    assert ("Retrieving evidence", "Planning") in edges
 
     # Planner routing on plan.status and step kind.
     assert ("Planning", "Composing answer") in edges  # unplannable -> failure

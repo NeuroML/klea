@@ -128,6 +128,10 @@ async def test_scientific_mode_traverses_both_gates(monkeypatch):
     assert await agent._evaluation_execution_router(state) == RETRIEVING_EVIDENCE
 
     # The evidence gate then picks the execution entry from the step kind.
+    # A gate entry always carries a runnable batch; the pre-plan branch
+    # (no runnable batch) routes to the Planner and is asserted separately.
+    monkeypatch.setattr(agent, "_has_runnable_batch", lambda state: True)
+
     hop = agent._evidence_router(state)
     assert hop == "tool"
     execution_entry = {
@@ -138,6 +142,16 @@ async def test_scientific_mode_traverses_both_gates(monkeypatch):
 
     monkeypatch.setattr(agent, "_step_kind", lambda state: "reasoning")
     assert agent._evidence_router(state) == "reasoning"
+
+    # The pre-plan call (scientific mode, no runnable batch) runs before
+    # planning and returns to the Planner.
+    preplan = type(state)(mode=state.mode)
+    assert agent._reset_router(preplan) == agent._retrieving_evidence_node.label
+    # The earlier stub forces a runnable batch for the gate assertions;
+    # restore the real no-batch view for the pre-plan routing check.
+    monkeypatch.setattr(agent, "_has_runnable_batch", lambda state: False)
+    assert agent._evidence_router(preplan) == "planner"
+    monkeypatch.setattr(agent, "_has_runnable_batch", lambda state: True)
 
     # Both post-execution paths go through the claim gate.
     claims = await agent._triage_router(state)
@@ -207,6 +221,7 @@ async def test_general_mode_never_routes_into_scientific_nodes(monkeypatch):
     assert await agent._triage_router(state) == "evaluate"
     assert agent._reasoning_router(state) == "evaluate"
     assert agent._evidence_router(state) == "tool"
+    assert agent._reset_router(state) == agent._planner_node.label
 
 
 @pytest.mark.asyncio

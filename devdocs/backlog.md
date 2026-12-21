@@ -160,12 +160,17 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
 
 - Pre-plan corpus coverage (ADR-0065, section 9.2 of
   `system/scientific-mode.md`): open.  The `corpus_coverage` state field
-  exists on `KleaAgentState` and is cleared by `ResetState`, and
-  `nodes/retrieving_evidence.py` now has the deterministic pre-plan branch
+  exists on `KleaAgentState` and is cleared by `ResetState`;
+  `nodes/retrieving_evidence.py` has the deterministic pre-plan branch
   (`build_corpus_coverage`, capped at 1000 chars per domain and 4000 total,
-  fail-closed to `CORPUS_COVERAGE_UNKNOWN`; no LLM, no lookup); the pre-plan
-  `Resetting state -> Retrieving evidence -> Planning` edge, the Planner prompt
-  wiring and the live-run coverage check are still pending.
+  fail-closed to `CORPUS_COVERAGE_UNKNOWN`; no LLM, no lookup); and
+  `agent_pkg/klea_agent/klea_agent.py` now wires the pre-plan route
+  (`_reset_router` in scientific mode: `Resetting state -> Retrieving
+  evidence`, then `_evidence_router` returns the pre-plan call to `Planning`;
+  general mode keeps the direct edge).  Still pending: the Planner prompt
+  section that renders `corpus_coverage`, the live-run coverage check and a
+  refresh of the stale tracked topology artifacts
+  (`agent_pkg/example-configs/klea-agent-lang-graph.mmd`, C4 agent diagram).
 
 - Sequential per-step lookups (ADR-0065, Phase 6 of
   `system/scientific-mode-plan.md`): accepted deferred limitation.  The

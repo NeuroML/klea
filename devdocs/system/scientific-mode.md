@@ -488,8 +488,11 @@ general path keeps every node it has today.
   rather than a guess at what to search for, and its cost is identical for a
   10-file store and a store of ~9000 files.  The guard/triage stage owns only
   chat-versus-task (`RouteSchema` has no query field, schemas.py:820-824), and
-  the Planner cannot author the check because retrieval runs before it
-  (`Resetting state -> Planner` is unconditional, klea_agent.py:926).
+  the Planner cannot author the check because retrieval runs before it: in
+  scientific mode `Resetting state` now routes to `Retrieving evidence` (the
+  pre-plan coverage call) and on to `Planning` (`_reset_router` and
+  `_evidence_router`, klea_agent.py), while general mode keeps the direct
+  `Resetting state -> Planning` edge.
 - What reaches the Planner, and only this:
   1. The user-authored per-domain description (`PerDomainConfig.description`,
      `utils_pkg/klea_utils/stores/config.py:75-76`), which is the human
@@ -612,16 +615,25 @@ general path keeps every node it has today.
   user-authored statement of what each domain is meant to hold, its truncation
   state, and an explicit coverage-unknown signal.
 - Current state (2026-12-21): the `corpus_coverage` state field exists on
-  `KleaAgentState` and is cleared by `ResetState`, and
-  `agent_pkg/klea_agent/nodes/retrieving_evidence.py` now carries the
-  deterministic pre-plan coverage branch: `RetrievingEvidence.execute` returns
+  `KleaAgentState` and is cleared by `ResetState`;
+  `agent_pkg/klea_agent/nodes/retrieving_evidence.py` carries the deterministic
+  pre-plan coverage branch: `RetrievingEvidence.execute` returns
   `{"corpus_coverage": build_corpus_coverage(self.retriever_config)}` when no
   batch is selected (no LLM call, no lookup), built from `render_catalogue` only
   (`CORPUS_COVERAGE_DOMAIN_MAX_CHARS = 1000`,
   `CORPUS_COVERAGE_TOTAL_MAX_CHARS = 4000`, fail-closed
   `CORPUS_COVERAGE_UNKNOWN`; no manifest, `lint_store` or per-document read).
-  The pre-plan `Resetting state -> Retrieving evidence -> Planning` graph edge
-  is still pending, so the state field is not yet populated in a live run.
+  The pre-plan edge is wired in `agent_pkg/klea_agent/klea_agent.py`:
+  `_reset_router` sends a scientific run from `Resetting state` to
+  `Retrieving evidence`, and `_evidence_router` returns the pre-plan coverage
+  call (scientific mode, no runnable batch) to `Planning`, so the block is
+  populated before the first plan; general mode keeps the direct
+  `Resetting state -> Planning` edge. Still pending: the Planner prompt
+  section that renders `corpus_coverage`, and a live-run check. The tracked
+  topology artifacts (`agent_pkg/example-configs/klea-agent-lang-graph.mmd` and
+  `c4-component-agent.md`) were left stale in this change: they already predate
+  the scientific nodes and no test enforces them, so regenerating them is a
+  separate documentation refresh.
 
 ### 9.3 Two evaluation nodes
 
