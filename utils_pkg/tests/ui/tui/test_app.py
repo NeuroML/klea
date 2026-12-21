@@ -936,6 +936,53 @@ async def test_pending_permission_represents_on_load(fake_backend, make_app):
         assert app.screen.query_one("#query-input-frame").display is False
 
 
+async def test_retry_resumes_hydrated_unanswered_chat(fake_backend, make_app):
+    """A hydrated chat with an unanswered user turn offers Retry (resume)."""
+    fake_backend.messages["test-chat"] = [
+        {"role": "user", "content": "failed run", "created_at": 1700000000.0},
+    ]
+    fake_backend.scripts = [
+        [{"type": "complete", "message_for_user": "recovered"}],
+    ]
+
+    app = make_app()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app._retryable is True
+
+        app.action_retry()
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+    assert fake_backend.calls
+    assert fake_backend.calls[-1]["resume"] is True
+
+
+async def test_retry_disabled_for_hydrated_completed_chat(fake_backend, make_app):
+    """A hydrated chat ending in an assistant reply does not offer Retry."""
+    fake_backend.messages["test-chat"] = [
+        {"role": "user", "content": "hello", "created_at": 1700000000.0},
+        {"role": "assistant", "content": "done", "created_at": 1700000000.0},
+    ]
+
+    app = make_app()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert app._retryable is False
+
+        calls_before = len(fake_backend.calls)
+        app.action_retry()
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert len(fake_backend.calls) == calls_before
+
+
 async def test_input_ask_mounts_inline_panel(fake_backend, make_app):
     """An input ask mounts the inline panel and answers positionally."""
     fake_backend.scripts = [

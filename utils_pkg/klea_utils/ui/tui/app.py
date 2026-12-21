@@ -590,9 +590,60 @@ class KleaTuiApp(App[None]):
         chat = ensure_chat(self.ctx.user_id, chat_id)
         if hydrate:
             await self._hydrate_chat(chat_id, chat)
+        self._restore_retry_state(chat)
         if self._screen is not None:
             await self._screen.render_chat(chat)
         self._present_pending(chat)
+
+    def _restore_retry_state(self, chat: Any) -> None:
+        """Restore Retry availability from a hydrated chat.
+
+        Retry is held only in ``_retryable``, so a chat loaded from the
+        server has no in-process ``error`` event to set it.  Re-derive it from
+        the hydrated status and transcript: an explicit resumable error stays
+        retryable, while a persisted unanswered user turn (a run that failed
+        before writing an assistant reply or interrupt) re-enables Ctrl+R.
+        """
+        status = chat.get("turn_status") or {}
+        if chat.get("interrupt") or status.get("kind") == "awaiting_input":
+            self._retryable = False
+            return
+        if status.get("kind") == "error":
+            self._retryable = bool(status.get("resumable"))
+            return
+        messages = chat.get("messages") or []
+        last_user_index = -1
+        for index in range(len(messages) - 1, -1, -1):
+            message = messages[index]
+            if not isinstance(message, Mapping):
+                continue
+            if message.get("role") == "user":
+                last_user_index = index
+                break
+        if last_user_index < 0:
+            self._retryable = False
+            return
+        for index in range(last_user_index + 1, len(messages)):
+            message = messages[index]
+            if not isinstance(message, Mapping):
+                continue
+            meta = message.get("meta")
+            if not isinstance(meta, Mapping):
+                meta = {}
+            if meta.get("interrupt_id"):
+                self._retryable = False
+                return
+            if message.get("role") in ("assistant", "agent"):
+                kind = str(meta.get("kind") or "")
+                if kind.startswith("tool") or meta.get("tool_name"):
+                    continue
+                self._retryable = False
+                return
+        user_message = messages[last_user_index]
+        self._last_query = str(
+            user_message.get("content") or user_message.get("text") or ""
+        )
+        self._retryable = True
 
     async def _hydrate_chat(self, chat_id: str, chat: Any) -> None:
         """Restore *chat*'s messages, panes, context and pending ask."""
