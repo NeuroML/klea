@@ -7,6 +7,7 @@
 ### Fixed
 
 - Chats running in another session are now marked active and cannot be deleted until the run stops, in both the TUI and the web UI.
+- Chats open in another TUI or web session are now marked as in use and cannot be deleted from a different session, even when no run is active.
 
 ### Breaking changes
 
