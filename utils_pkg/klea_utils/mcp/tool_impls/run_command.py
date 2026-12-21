@@ -5,7 +5,8 @@ Shell command execution implementation for Klea MCP tools (ADR-0038).
 Timeout and cancellation signal the command's process group (SIGTERM, then
 SIGKILL).  A descendant that detaches from the group (``setsid``/``setpgid``,
 as some build tools do) cannot be reached by a portable group signal and may
-survive.
+survive.  Windows has no process groups, so there the command runs in a job
+object and terminating the job kills the whole tree (#203).
 
 See ``devdocs/system/mcp-permissions.md``.
 
@@ -20,8 +21,9 @@ import logging
 import math
 import os
 import signal
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,9 @@ KILL_GRACE_SECONDS = 3.0
 
 #: Poll interval while waiting for a signalled process group to drain.
 _GROUP_POLL_SECONDS = 0.05
+
+#: Whether to use a job object instead of a process group (see _start_job).
+_WINDOWS = sys.platform == "win32"
 
 
 def _shell_display(
@@ -208,6 +213,42 @@ async def _drain_process_group(pgid: int, timeout: float) -> bool:
     return True
 
 
+def _start_job(process: Any) -> None:
+    """Put *process* in a Windows job object so its children die with it.
+
+    Children join the job when they start, so terminating the job kills the
+    whole tree, including descendants that detach.  Uses the MCP SDK's
+    helpers, which run the bundled server in a job the same way.  A child the
+    command starts before the assignment lands is not in the job.  No-op off
+    Windows.
+
+    :param process: The subprocess just started.
+    """
+    if not _WINDOWS:
+        return
+    # Deferred: only Windows needs it, and it loads pywin32.
+    from mcp.os.win32 import utilities as win32
+
+    win32._maybe_assign_process_to_job(process, win32._create_job_object())
+
+
+def _end_job(process: Any) -> None:
+    """Close the job of a finished command, if it has one.
+
+    The SDK's jobs kill their members when closed, so a process the command
+    left running in the background on Windows ends here (a POSIX background
+    process outlives the command).  No-op off Windows.
+
+    :param process: The finished subprocess.
+    """
+    if not _WINDOWS:
+        return
+    # Deferred: see _start_job.
+    from mcp.os.win32 import utilities as win32
+
+    win32.close_process_job(process)
+
+
 async def _terminate_process_group(process: asyncio.subprocess.Process) -> None:
     """Terminate a process and its children (its process group).
 
@@ -226,15 +267,17 @@ async def _terminate_process_group(process: asyncio.subprocess.Process) -> None:
     if process.returncode is not None:
         return
 
-    killpg = getattr(os, "killpg", None)
-    if killpg is None:  # pragma: no cover - non-POSIX fallback
-        process.terminate()
-        try:
-            await asyncio.wait_for(process.wait(), timeout=KILL_GRACE_SECONDS)
-        except TimeoutError:
-            process.kill()
-            await process.wait()
+    if _WINDOWS:
+        # Kills every process in the job at once, or only the process when it
+        # has no job.  Windows has no SIGTERM to send the tree first.
+        from mcp.os.win32 import utilities as win32
+
+        # Typed for anyio's Process, but only uses pid and terminate().
+        await win32.terminate_windows_process_tree(cast(Any, process))
+        await process.wait()
         return
+
+    killpg = os.killpg
 
     # Capture the group id before signalling: once the leader is reaped,
     # ``getpgid(pid)`` is no longer usable, but the group id stays valid while
@@ -287,7 +330,10 @@ async def run_command(
     group on timeout, with stdin closed so an interactive command cannot
     hang.  Timeout and cancellation terminate the whole process group, but a
     command that detaches its children (``setsid``/daemonising) can leave
-    processes running that the group signal cannot reach.
+    processes running that the group signal cannot reach.  On Windows the
+    process runs in a job object instead, and terminating the job kills every
+    descendant; the job is also closed when the command finishes, which ends
+    any process it left running in the background.
 
     :param command: Shell command string to run.
     :param working_directory: Directory to run in.  Defaults to *project_root*
@@ -370,6 +416,7 @@ async def run_command(
     except OSError as exc:
         logger.warning(f"Could not use working directory or start command: {exc}")
         return _result(command, str(cwd), error=f"Could not start command: {exc}")
+    _start_job(process)
 
     try:
         stdout_b, stderr_b = await asyncio.wait_for(
@@ -393,6 +440,7 @@ async def run_command(
         logger.warning(f"Command cancelled; terminating process group: {command}")
         await asyncio.shield(_terminate_process_group(process))
         raise
+    _end_job(process)
 
     from .text_limits import cap_lines
 
