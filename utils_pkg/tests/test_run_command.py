@@ -286,24 +286,40 @@ async def test_cancellation_kills_process_tree(tmp_path):
 def fake_jobs(monkeypatch):
     """Take the Windows path with the SDK's job helpers faked.
 
-    The fake terminate kills the process group, so nothing leaks on POSIX.
+    A suspended start is faked with SIGSTOP and resuming with SIGCONT, so a
+    command that is never resumed hangs.  The fake terminate kills the process
+    group, so nothing leaks on POSIX.
     """
     from mcp.os.win32 import utilities as win32
 
     calls: list[tuple[str, object]] = []
     job = object()
+    real_start = run_command_module._start_shell
+
+    async def start(command, cwd, *, suspended=False):
+        process = await real_start(command, cwd)
+        if suspended:
+            os.killpg(process.pid, signal.SIGSTOP)
+        calls.append(("start suspended" if suspended else "start", process))
+        return process
 
     def assign(process, created):
         calls.append(("assign", process))
         assert created is job
+
+    def resume(process):
+        calls.append(("resume", process))
+        os.killpg(process.pid, signal.SIGCONT)
 
     async def terminate(process):
         calls.append(("terminate", process))
         os.killpg(os.getpgid(process.pid), signal.SIGKILL)
 
     monkeypatch.setattr(run_command_module, "_WINDOWS", True)
+    monkeypatch.setattr(run_command_module, "_start_shell", start)
     monkeypatch.setattr(win32, "_create_job_object", lambda: job)
     monkeypatch.setattr(win32, "_maybe_assign_process_to_job", assign)
+    monkeypatch.setattr(win32, "_resume_process", resume)
     monkeypatch.setattr(win32, "terminate_windows_process_tree", terminate)
     monkeypatch.setattr(
         win32, "close_process_job", lambda process: calls.append(("close", process))
@@ -312,19 +328,30 @@ def fake_jobs(monkeypatch):
 
 
 posix_only = pytest.mark.skipif(
-    sys.platform == "win32", reason="fakes the Windows path with POSIX kills"
+    sys.platform == "win32", reason="fakes the Windows path with POSIX signals"
 )
 
 
+def _names(calls) -> list[str]:
+    return [name for name, _ in calls]
+
+
 @posix_only
-async def test_windows_finished_command_closes_its_job(tmp_path, fake_jobs):
-    """On Windows the command runs in a job, closed once it finishes."""
+async def test_windows_command_joins_its_job_before_it_runs(tmp_path, fake_jobs):
+    """On Windows the shell starts suspended, joins a job, then resumes.
+
+    The job is closed once the command finishes.
+    """
     result = await run_command(
-        "echo hi", working_directory=str(tmp_path), project_root=str(tmp_path)
+        "echo hi",
+        working_directory=str(tmp_path),
+        project_root=str(tmp_path),
+        timeout_seconds=5.0,
     )
     assert result["returncode"] == 0
-    assert [name for name, _ in fake_jobs] == ["assign", "close"]
-    assert fake_jobs[0][1] is fake_jobs[1][1]
+    assert "hi" in result["stdout"]
+    assert _names(fake_jobs) == ["start suspended", "assign", "resume", "close"]
+    assert len({id(process) for _, process in fake_jobs}) == 1
 
 
 @posix_only
@@ -337,8 +364,66 @@ async def test_windows_timeout_terminates_the_job(tmp_path, fake_jobs):
         timeout_seconds=0.5,
     )
     assert "timed out" in result["error"]
-    assert [name for name, _ in fake_jobs] == ["assign", "terminate"]
-    assert fake_jobs[0][1] is fake_jobs[1][1]
+    assert _names(fake_jobs) == ["start suspended", "assign", "resume", "terminate"]
+    assert len({id(process) for _, process in fake_jobs}) == 1
+
+
+@posix_only
+async def test_windows_failed_resume_runs_the_command_once(
+    tmp_path, fake_jobs, monkeypatch, caplog
+):
+    """If Windows will not resume the shell, it is killed and started again.
+
+    The killed shell never ran, so the command runs exactly once, in a job.
+    """
+    from mcp.os.win32 import utilities as win32
+
+    def refuse(process):
+        fake_jobs.append(("resume", process))
+        raise PermissionError("resume refused")
+
+    monkeypatch.setattr(win32, "_resume_process", refuse)
+    ran = tmp_path / "ran"
+    command = _python_command(
+        f"import time; time.sleep(1); open(r'{ran}', 'a').write('x')"
+    )
+    with caplog.at_level(logging.WARNING):
+        result = await run_command(
+            command,
+            working_directory=str(tmp_path),
+            project_root=str(tmp_path),
+            timeout_seconds=10.0,
+        )
+    assert result["returncode"] == 0
+    assert ran.read_text() == "x"
+    assert _names(fake_jobs) == [
+        "start suspended",
+        "assign",
+        "resume",
+        "terminate",
+        "start",
+        "assign",
+        "close",
+    ]
+    first, second = fake_jobs[0][1], fake_jobs[4][1]
+    assert first is not second
+    assert all(process is first for _, process in fake_jobs[:4])
+    assert all(process is second for _, process in fake_jobs[4:])
+    assert "starting it again unsuspended" in caplog.text
+
+
+async def test_suspended_start_passes_the_windows_flag(tmp_path, monkeypatch):
+    """Only a suspended start asks for CREATE_SUSPENDED."""
+    seen: list[dict] = []
+
+    async def fake_shell(command, **kwargs):
+        seen.append(kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_shell", fake_shell)
+    await run_command_module._start_shell("x", tmp_path, suspended=True)
+    await run_command_module._start_shell("x", tmp_path)
+    assert seen[0]["creationflags"] == 0x00000004
+    assert seen[1]["creationflags"] == 0
 
 
 async def test_output_truncated(tmp_path):
