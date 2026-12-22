@@ -60,6 +60,12 @@ NO_CLAIM_DISPUTE = (
     "so the exemption is disputed"
 )
 
+#: The fallback reason for a requirement dispute when the verifier's audit
+#: entry disagreed with the recorded requirement but gave no reason.
+AUDIT_DISPUTE_REASON = (
+    "the evidence-requirement audit disagreed with the recorded requirement"
+)
+
 
 def _claim_notice_lines(
     round_records: dict[int, list[ClaimVerification]],
@@ -658,6 +664,13 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         removed and the step stays absent from ``claim_verification``.  A step
         with no audit entry keeps the fail-closed path above.
 
+        A disagreeing audit entry (``evidence_required`` differing from the
+        step's recorded ``required`` flag) writes the audit's reason as the
+        ``requirement_dispute`` on that step's stored records in either
+        direction, and on the synthesised ``NO_CLAIM`` record when the step
+        returned no claim, so the flag is never lost.  An agreeing or absent
+        audit entry writes no dispute.
+
         When a step's claims stay ``unverified`` after its evidence lookup
         spent the ``MAX_RETRIEVALS`` cap, :meth:`_cannot_ground_ask` raises the
         ask in code: the blocked step gains its question and the plan becomes
@@ -689,6 +702,15 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                 continue
             audits.setdefault(audit_number, audit)
 
+        disputes: dict[int, str] = {}
+        for step_number, audit in sorted(audits.items()):
+            recorded_required = bool(
+                getattr(step_records.get(step_number), "required", True)
+            )
+            if bool(getattr(audit, "evidence_required", True)) == recorded_required:
+                continue
+            reason = str(getattr(audit, "reason", "") or "").strip()
+            disputes[step_number] = reason or AUDIT_DISPUTE_REASON
         agreed_exempt: set[int] = set()
         for step_number, audit in sorted(audits.items()):
             recorded_required = bool(
@@ -733,6 +755,13 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
 
         records = dict(state.claim_verification)
         records.update(per_step)
+        for step_number, dispute in sorted(disputes.items()):
+            existing = records.get(step_number) or []
+            if existing:
+                records[step_number] = [
+                    record.model_copy(update={"requirement_dispute": dispute})
+                    for record in existing
+                ]
         for step_number in sorted(agreed_exempt):
             records.pop(step_number, None)
         missing = sorted(
@@ -752,7 +781,8 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                     origin="store",
                     verdict="unverified",
                     reason=NO_CLAIM_REASON,
-                    requirement_dispute=NO_CLAIM_DISPUTE if exempt else "",
+                    requirement_dispute=disputes.get(step_number)
+                    or (NO_CLAIM_DISPUTE if exempt else ""),
                 )
             ]
         self.logger.debug(

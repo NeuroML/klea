@@ -235,6 +235,65 @@ def test_a_dispute_forces_a_lookup_for_an_exempt_step() -> None:
     assert cleared.origin == "store"
 
 
+def test_a_verifier_audit_dispute_reaches_the_retriever() -> None:
+    """The verifier's audit-driven dispute is the flag the retriever flips."""
+    import logging
+    from typing import cast
+
+    from klea_agent.nodes.verifying_claims import (
+        ClaimVerificationSchema,
+        RequirementAudit,
+        VerifyingClaims,
+    )
+
+    verifier = VerifyingClaims(
+        logger=logging.getLogger("test"),
+        label="Verifying claims",
+        llm_models=cast(Any, {"chat": object()}),
+    )
+    state = _disputed_state(required=False)
+    verified = state.model_copy(
+        update=verifier._update_state(
+            ClaimVerificationSchema(
+                claims=[_dispute_record("")],
+                requirement_audit=[
+                    RequirementAudit(
+                        step_number=1,
+                        evidence_required=True,
+                        reason="asserts a measured property",
+                    )
+                ],
+            ),
+            state,
+            None,
+        )
+    )
+    assert (
+        verified.claim_verification[1][0].requirement_dispute
+        == "asserts a measured property"
+    )
+
+    calls: list[tuple[str, str]] = []
+
+    def lookup(*, query: str, domain: str) -> list[dict[str, Any]]:
+        calls.append((domain, query))
+        return []
+
+    node = _agent_node(lookup=lookup)
+    update = node.retrieve(
+        verified,
+        _decision(node, _step(1, evidence_required=False, domain="papers", query="")),
+    )
+
+    summary = next(
+        step.summary for step in verified.plan.step_list if step.step_number == 1
+    )
+    assert calls == [("papers", summary)]
+    assert update["step_evidence"][1].required is True
+    assert update["step_evidence"][1].attempts == 1
+    assert update["claim_verification"][1][0].requirement_dispute == ""
+
+
 def test_a_dispute_exempts_a_required_step() -> None:
     """A flagged required step records an exemption and runs no lookup."""
     lookup = _RecordingLookup()

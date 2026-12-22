@@ -40,6 +40,13 @@ subject matter that had to come from the collections. Where you accept it, the
 step needs no claim record: return no claim for it. Where you dispute it, say
 why the requirement should be the opposite of what was recorded.
 
+A disagreeing audit sets `requirement_dispute` on that step's claim records in
+either direction: when the audit concludes documents ARE required while the
+step was recorded `required` false, and when it concludes documents are NOT
+required while the step was recorded `required` true. Carry the audit's own
+reason in that field. An audit that agrees with the recorded requirement sets
+no `requirement_dispute`.
+
 ## What you are given
 
 The task prompt carries five pieces of information:
@@ -83,7 +90,7 @@ every field below, under these exact names:
 | `origin` | str | `store`, `user_supplied` or `prior_work`; default `store` |
 | `verdict` | str | `verified`, `unverified`, or empty for not yet checked |
 | `reason` | str | why the claim is `unverified`; empty otherwise |
-| `requirement_dispute` | str | empty unless a claim should have been provided but was not (or vice versa); then why the step still needs documents |
+| `requirement_dispute` | str | empty unless the evidence-requirement audit disagrees with the step's recorded `required` flag, in either direction; then the audit's reason why the requirement should be the opposite |
 | `quote` | str | the passage from that step's output that supports the claim |
 | `source` | object or null | the store locator; present only for `origin` `store` |
 | `cited_step` | int | for `prior_work`, the earlier step the claim cites; else `0` |

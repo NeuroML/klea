@@ -1275,3 +1275,92 @@ def test_an_agreed_exempt_step_leaves_a_verified_assurance_reachable():
     )
 
     assert assurance_from_run(state.model_copy(update=update)) == "verified"
+
+
+def test_an_audit_disputing_an_exemption_flags_the_step():
+    """An audit concluding documents ARE required disputes a recorded exemption."""
+    from klea_agent.nodes.verifying_claims import RequirementAudit
+
+    state = _batch_state([1, 2])
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, domain="docs"),
+        2: StepEvidenceRecord(required=False),
+    }
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1), _store_claim(2)],
+            requirement_audit=[
+                RequirementAudit(step_number=1, evidence_required=True),
+                RequirementAudit(
+                    step_number=2,
+                    evidence_required=True,
+                    reason="asserts a measured property",
+                ),
+            ],
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    record = update["claim_verification"][2][0]
+    assert record.requirement_dispute == "asserts a measured property"
+    assert update["claim_verification"][1][0].requirement_dispute == ""
+
+
+def test_an_audit_disputing_a_requirement_flags_the_step():
+    """An audit concluding no documents are needed disputes a requirement."""
+    from klea_agent.nodes.verifying_claims import RequirementAudit
+
+    state = _batch_state([1])
+    state.step_evidence = {1: StepEvidenceRecord(required=True, domain="docs")}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1)],
+            requirement_audit=[
+                RequirementAudit(
+                    step_number=1,
+                    evidence_required=False,
+                    reason="reshapes data the user supplied",
+                )
+            ],
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    record = update["claim_verification"][1][0]
+    assert record.verdict == "verified"
+    assert record.requirement_dispute == "reshapes data the user supplied"
+
+
+def test_an_audit_dispute_without_a_reason_flags_the_no_claim_record():
+    """A disagreeing audit with no reason still flags the NO_CLAIM record."""
+    from klea_agent.nodes.verifying_claims import (
+        AUDIT_DISPUTE_REASON,
+        NO_CLAIM_REASON,
+        RequirementAudit,
+    )
+
+    state = _batch_state([1, 2])
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, domain="docs"),
+        2: StepEvidenceRecord(required=False),
+    }
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1)],
+            requirement_audit=[
+                RequirementAudit(step_number=2, evidence_required=True, reason="")
+            ],
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    record = update["claim_verification"][2][0]
+    assert record.verdict == "unverified"
+    assert record.reason == NO_CLAIM_REASON
+    assert record.requirement_dispute == AUDIT_DISPUTE_REASON
