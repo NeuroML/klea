@@ -208,6 +208,23 @@ step.  Both are separate follow-ups.
   ``setsid``/``setpgid`` out of the group are not reachable by a portable
   group kill.
 
+### Update (2026-12-21)
+
+* Windows has no process groups, so before this a timeout or cancellation
+  killed only the shell there and its children kept running (#203).  The
+  command now runs in a Windows job object, created and terminated with the
+  MCP SDK's own helpers (`mcp.os.win32.utilities`, the same code that runs the
+  bundled server in a job), so Klea keeps no Windows-specific process code.
+  Terminating the job kills every descendant, including ones that detach.
+* The job is closed when the command finishes, and the SDK's jobs kill their
+  members on close, so on Windows a process the command left running in the
+  background ends with it.  On POSIX it outlives the command, as before.
+* A child the shell starts before the process is assigned to the job is not
+  in it.  The assignment runs right after the spawn, so this window is small.
+* Two of the helpers are private to the SDK (`_create_job_object`,
+  `_maybe_assign_process_to_job`); they exist with the same signatures in
+  mcp 2.3.0 and 2.4.0.
+
 ## More Information
 
 * Related: ADR-0003 (`isError` contract), ADR-0007 (path permissions and the
