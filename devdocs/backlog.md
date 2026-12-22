@@ -139,7 +139,9 @@ Last updated: 2026-12-08.
   platform-specific mechanism (cgroup v2 or `PR_SET_CHILD_SUBREAPER` on Linux,
   Job Objects on Windows) or a `psutil`-style recursive walk, which adds a
   dependency and stays racy.  Both callers work without it: a timeout is
-  reported and never halts the run.  See ADR-0038 and ADR-0062.
+  reported and never halts the run.  See ADR-0038 and ADR-0062.  On Windows
+  `run_command` now runs the command in a job object, so the whole tree is
+  killed there (#203, ADR-0038 update 2026-12-21).
 - FastMCP task-based API for tool-call cancellation, **deferred** (investigated
   but not adopted): adopting the MCP tasks extension as the cancellation
   mechanism is deferred because `fastmcp_tasks` is not importable on the

@@ -995,7 +995,8 @@ async def run_command(
     A timed-out or cancelled command has its process group killed, but a
     command that detaches its children (for example daemonises or calls
     ``setsid``) may leave processes running; check with ``ps``/``pgrep`` and
-    clean up if needed.
+    clean up if needed.  On Windows the whole process tree is killed, and
+    processes left running in the background end when the command finishes.
 
     Example: run_command(command="pwd && ls", working_directory=".")
 

@@ -11,11 +11,12 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 import asyncio
 import logging
 import os
-import shlex
 import signal
 import sys
+from pathlib import Path
 
 import pytest
+from klea_utils.mcp.tool_impls import run_command as run_command_module
 from klea_utils.mcp.tool_impls.run_command import (
     DEFAULT_MAX_TIMEOUT_SECONDS,
     MAX_TIMEOUT_ENV_VAR,
@@ -176,72 +177,94 @@ async def test_timeout_kills_command(tmp_path):
     assert "timed out" in result["error"]
 
 
-async def _wait_for_death(pid: int, *, attempts: int = 40) -> bool:
-    """Return whether *pid* exits within a short grace, then force-clean it.
+#: Grandchild that ignores SIGTERM and appends a byte to a file every 50 ms
+#: for up to 30 s, so a test can tell whether it is still alive on any OS.
+_HEARTBEAT = """\
+import signal, sys, time
 
-    :param pid: Process id to poll with signal 0.
-    :param attempts: Number of 50 ms polls before giving up.
-    :returns: ``True`` when the process is gone, ``False`` otherwise (the
-        process is SIGKILLed before returning so a failure does not leak).
-    """
-    for _ in range(attempts):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        await asyncio.sleep(0.05)
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
-    return False
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+end = time.monotonic() + 30
+while time.monotonic() < end:
+    with open(sys.argv[1], "ab") as f:
+        f.write(b".")
+    time.sleep(0.05)
+"""
 
+#: Child that starts the heartbeat grandchild, then waits.  The grandchild
+#: gets no pipes: holding the command's stdout would keep ``run_command``
+#: waiting until it exits by itself, hiding a grandchild that was not killed.
+_PARENT = """\
+import subprocess, sys, time
 
-# https://github.com/NeuroML/klea/issues/203
-windows_child_kill = pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="child processes are not killed on Windows (#203)",
+subprocess.Popen(
+    [sys.executable, sys.argv[1], sys.argv[2]],
+    stdin=subprocess.DEVNULL,
+    stdout=subprocess.DEVNULL,
+    stderr=subprocess.DEVNULL,
 )
+time.sleep(30)
+"""
 
 
-@windows_child_kill
+def _tree_command(tmp_path) -> tuple[str, Path]:
+    """Return a command that starts a shell, a child and a grandchild.
+
+    :returns: the command and the file the grandchild keeps writing to.
+    """
+    heartbeat = tmp_path / "heartbeat.py"
+    heartbeat.write_text(_HEARTBEAT)
+    parent = tmp_path / "parent.py"
+    parent.write_text(_PARENT)
+    beat = tmp_path / "beat"
+    command = f'"{sys.executable}" "{parent}" "{heartbeat}" "{beat}"'
+    return command, beat
+
+
+async def _wait_for_beat(beat: Path) -> None:
+    """Wait until the grandchild has started writing."""
+    for _ in range(400):
+        if beat.exists() and beat.stat().st_size:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("grandchild never started")
+
+
+async def _stopped(beat: Path) -> bool:
+    """Return whether the grandchild has stopped writing, so it is dead."""
+    await asyncio.sleep(0.3)
+    size = beat.stat().st_size
+    await asyncio.sleep(0.5)
+    return beat.stat().st_size == size
+
+
 async def test_timeout_kills_sigterm_ignoring_grandchild(tmp_path):
     """A grandchild that ignores SIGTERM is still killed on timeout.
 
-    The direct child (the shell) exits on SIGTERM, but the backgrounded
-    grandchild ignores it.  The tool must not return as soon as the direct
-    child is reaped; it has to escalate to SIGKILL for the whole process
-    group, or the grandchild leaks.
+    The child exits on SIGTERM but the grandchild ignores it, so on POSIX the
+    tool has to escalate to SIGKILL for the whole process group.  On Windows
+    the grandchild is in the command's job object (#203).
     """
-    pidfile = tmp_path / "grandchild.pid"
-    command = (
-        f"sh -c 'trap \"\" TERM; sleep 30' "
-        f"& echo $! > {shlex.quote(str(pidfile))}; sleep 30"
-    )
+    command, beat = _tree_command(tmp_path)
     result = await run_command(
         command,
         working_directory=str(tmp_path),
         project_root=str(tmp_path),
-        timeout_seconds=1.0,
+        timeout_seconds=5.0,
     )
     assert result["returncode"] is None
     assert "timed out" in result["error"]
+    assert beat.exists(), "grandchild never started"
+    assert await _stopped(beat), "grandchild survived the timeout kill"
 
-    pid = int(pidfile.read_text().strip())
-    assert await _wait_for_death(pid), f"grandchild {pid} survived the timeout kill"
 
-
-@windows_child_kill
-async def test_cancellation_kills_process_group(tmp_path):
-    """Cancelling ``run_command`` kills the spawned process group.
+async def test_cancellation_kills_process_tree(tmp_path):
+    """Cancelling ``run_command`` kills the command and its children.
 
     A client-side call timeout (or graph cancellation) cancels the coroutine
-    while it is awaiting the child; the process group must still be
-    terminated instead of leaking.
+    while it is awaiting the child; the whole tree must still be terminated
+    instead of leaking.
     """
-    pidfile = tmp_path / "shell.pid"
-    command = f"echo $$ > {shlex.quote(str(pidfile))}; sleep 30"
-
+    command, beat = _tree_command(tmp_path)
     task = asyncio.create_task(
         run_command(
             command,
@@ -250,17 +273,72 @@ async def test_cancellation_kills_process_group(tmp_path):
             timeout_seconds=30.0,
         )
     )
-    for _ in range(200):
-        if pidfile.exists() and pidfile.read_text().strip():
-            break
-        await asyncio.sleep(0.02)
-    pid = int(pidfile.read_text().strip())
+    await _wait_for_beat(beat)
 
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
 
-    assert await _wait_for_death(pid), f"process {pid} survived cancellation"
+    assert await _stopped(beat), "grandchild survived cancellation"
+
+
+@pytest.fixture
+def fake_jobs(monkeypatch):
+    """Take the Windows path with the SDK's job helpers faked.
+
+    The fake terminate kills the process group, so nothing leaks on POSIX.
+    """
+    from mcp.os.win32 import utilities as win32
+
+    calls: list[tuple[str, object]] = []
+    job = object()
+
+    def assign(process, created):
+        calls.append(("assign", process))
+        assert created is job
+
+    async def terminate(process):
+        calls.append(("terminate", process))
+        os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+
+    monkeypatch.setattr(run_command_module, "_WINDOWS", True)
+    monkeypatch.setattr(win32, "_create_job_object", lambda: job)
+    monkeypatch.setattr(win32, "_maybe_assign_process_to_job", assign)
+    monkeypatch.setattr(win32, "terminate_windows_process_tree", terminate)
+    monkeypatch.setattr(
+        win32, "close_process_job", lambda process: calls.append(("close", process))
+    )
+    return calls
+
+
+posix_only = pytest.mark.skipif(
+    sys.platform == "win32", reason="fakes the Windows path with POSIX kills"
+)
+
+
+@posix_only
+async def test_windows_finished_command_closes_its_job(tmp_path, fake_jobs):
+    """On Windows the command runs in a job, closed once it finishes."""
+    result = await run_command(
+        "echo hi", working_directory=str(tmp_path), project_root=str(tmp_path)
+    )
+    assert result["returncode"] == 0
+    assert [name for name, _ in fake_jobs] == ["assign", "close"]
+    assert fake_jobs[0][1] is fake_jobs[1][1]
+
+
+@posix_only
+async def test_windows_timeout_terminates_the_job(tmp_path, fake_jobs):
+    """On Windows a timeout terminates the job instead of a process group."""
+    result = await run_command(
+        "sleep 30",
+        working_directory=str(tmp_path),
+        project_root=str(tmp_path),
+        timeout_seconds=0.5,
+    )
+    assert "timed out" in result["error"]
+    assert [name for name, _ in fake_jobs] == ["assign", "terminate"]
+    assert fake_jobs[0][1] is fake_jobs[1][1]
 
 
 async def test_output_truncated(tmp_path):
