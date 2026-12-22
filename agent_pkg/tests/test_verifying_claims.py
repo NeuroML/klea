@@ -674,7 +674,9 @@ def test_update_state_fails_closed_on_an_invalid_record():
 # --- _get_prompt_variables: conditional sections ----------------------
 
 
-def _prompt_state(*, evidence=None, outputs=None, domain=None):
+def _prompt_state(
+    *, evidence=None, outputs=None, domain=None, required=None, reason=None
+):
     """Build a state whose plan is a real, one-step round for the hook.
 
     ``_get_prompt_variables`` selects the round through ``PlanSchema.next_batch``
@@ -692,11 +694,19 @@ def _prompt_state(*, evidence=None, outputs=None, domain=None):
         kind="tool",
         status="pending",
     )
+
+    def _per_step(number: int, value: Any, default: Any) -> Any:
+        """Resolve a dict-or-scalar override for one step number."""
+        if isinstance(value, dict):
+            return value.get(number, default)
+        return default if value is None else value
+
     return SimpleNamespace(
         plan=PlanSchema(step_list=[step]),
         step_evidence={
             number: SimpleNamespace(
-                required=True,
+                required=bool(_per_step(number, required, True)),
+                reason=str(_per_step(number, reason, "") or ""),
                 domain=(
                     (domain or {}).get(number, "")
                     if isinstance(domain, dict)
@@ -1071,3 +1081,58 @@ def test_evaluation_schema_gains_no_groundedness_field():
     assert not (
         {"groundedness", "coverage", "confidence"} & set(EvaluationSchema.model_fields)
     )
+
+
+def test_prompt_renders_the_recorded_requirement_reason():
+    """The evidence block renders the recorded reason for an exempt step."""
+    state = _prompt_state(
+        evidence={1: []},
+        required={1: False},
+        reason={1: "reshapes data the user supplied"},
+    )
+
+    variables = _node()._get_prompt_variables(cast(Any, state), LLMNodeContext())
+
+    assert (
+        "Requirement reason: reshapes data the user supplied"
+        in variables["evidence_block"]
+    )
+
+
+def test_prompt_renders_the_recorded_requirement_reason_for_a_required_step():
+    """A required step renders its recorded reason beside its evidence."""
+    record = SimpleNamespace(
+        domain="neuro", file_name="paper.md", headings=[], failed=False
+    )
+    output = SimpleNamespace(render=lambda: "Found that X causes Y.")
+    state = _prompt_state(
+        evidence={1: [record]},
+        outputs={1: [output]},
+        domain={1: "neuro"},
+        required={1: True},
+        reason={1: "reports a measured property"},
+    )
+
+    variables = _node()._get_prompt_variables(cast(Any, state), LLMNodeContext())
+
+    assert (
+        "Requirement reason: reports a measured property" in variables["evidence_block"]
+    )
+
+
+def test_the_verifier_prompt_names_the_evidence_requirement_audit():
+    """The system prompt states the evidence-requirement audit judgement."""
+    from pathlib import Path
+
+    prompt = (
+        Path(__file__).resolve().parent.parent
+        / "klea_agent"
+        / "nodes"
+        / "prompts"
+        / "VerifyingClaims_system.md"
+    )
+    text = prompt.read_text(encoding="utf-8")
+
+    assert "evidence-requirement audit" in text
+    assert "You judge three things" in text
+    assert "Accept the recorded exemption" in text

@@ -378,6 +378,10 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                 record_lines.append(
                     "Evidence not required: no lookup was run for this step."
                 )
+            raw_reason = getattr(step_record, "reason", "")
+            requirement_reason = str(raw_reason or "").strip()
+            if requirement_reason:
+                record_lines.append(f"Requirement reason: {requirement_reason}")
             for record in getattr(step_record, "evidence", None) or []:
                 record_domain = str(getattr(record, "domain", "") or "")
                 if record_domain:
