@@ -279,7 +279,7 @@ def test_a_verifier_audit_dispute_reaches_the_retriever() -> None:
         calls.append((domain, query))
         return []
 
-    node = _agent_node(lookup=lookup)
+    node = _agent_node(lookup=cast(Any, lookup))
     update = node.retrieve(
         verified,
         _decision(node, _step(1, evidence_required=False, domain="papers", query="")),
