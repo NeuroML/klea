@@ -32,6 +32,10 @@
 - Scientific mode: `Retrieving evidence` now keeps one merged record per plan step stating whether it needed documents, the catalogue domain its lookup was confined to, its re-retrieval count and the per-attempt lookups, and a plan step with no record is read as needing documents.
 - Scientific mode: a step whose document requirement is disputed by claim verification now sends evidence retrieval back for more material, or exempts it, bounded by the re-retrieval cap.
 - Scientific mode: each `Retrieving evidence` step decision now carries a short `reason`, recorded on the merged per-step evidence record, and the retriever prompt now counts a step whose answer is computed from the document collections as needing evidence.
+- Scientific mode: the `Verifying claims` node now audits each step's recorded document requirement explicitly, beside its claim check.
+- Scientific mode: a step whose recorded exemption from documents the verifier accepts is reported as `no evidence required` rather than as unverified claims.
+- Scientific mode: when the verifier disputes a step's recorded document requirement, evidence retrieval runs again for that step, in either direction and within the re-retrieval cap.
+- Scientific mode: claims that restate what a tool returned now carry their own `tool_output` provenance and are never verified.
 - The agent and RAG chat payloads accept an optional `options` mapping of entry options, validated against the options each app declares: the agent maps `mode` and `access_level`, and an unknown option or a bad value is rejected instead of being ignored, while the RAG chat declares no options and rejects any supplied key.
 - `klea headless` accepts repeatable `--option KEY=VALUE` flags and sends them with the request as its entry-options mapping.
 - `klea-eval run` accepts repeatable `--option KEY=VALUE` flags for suite-wide entry options, recorded in the derived run identity and the run metadata; a case can override them with its own `run_config.options`.
