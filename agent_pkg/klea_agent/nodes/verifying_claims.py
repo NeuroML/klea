@@ -180,6 +180,8 @@ def claim_record_error(
       not as verified).
     * ``prior_work``: no locator, ``cited_step > 0``, and an empty verdict --
       operational verification is left to ``Evaluating``.
+    * ``tool_output``: no locator and never ``verified`` -- a claim about what
+      a tool returned is not a store source.
 
     Store-catalogue membership is deliberately not checked here: no curated
     source is configured today, so only the equality with the step's own
@@ -235,6 +237,13 @@ def claim_record_error(
             return "a prior-work claim must cite a positive earlier plan step"
         if record.verdict != "":
             return "a prior-work claim's verdict is left to Evaluating; keep it empty"
+        return None
+
+    if record.origin == "tool_output":
+        if record.source is not None:
+            return "a tool-output claim must not carry a StoreClaimSource"
+        if record.verdict == "verified":
+            return "a tool-output claim is never verified"
         return None
 
     return None

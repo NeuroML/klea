@@ -87,7 +87,7 @@ every field below, under these exact names:
 | --- | --- | --- |
 | `step_number` | int | the number of the step whose output makes the claim; positive |
 | `claim` | str | the claim itself, short and self-contained |
-| `origin` | str | `store`, `user_supplied` or `prior_work`; default `store` |
+| `origin` | str | `store`, `user_supplied`, `prior_work` or `tool_output` (restates what a tool returned; admitted as attributed but never verified); default `store` |
 | `verdict` | str | `verified`, `unverified`, or empty for not yet checked |
 | `reason` | str | why the claim is `unverified`; empty otherwise |
 | `requirement_dispute` | str | empty unless the evidence-requirement audit disagrees with the step's recorded `required` flag, in either direction; then the audit's reason why the requirement should be the opposite |

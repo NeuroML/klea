@@ -1364,3 +1364,83 @@ def test_an_audit_dispute_without_a_reason_flags_the_no_claim_record():
     assert record.verdict == "unverified"
     assert record.reason == NO_CLAIM_REASON
     assert record.requirement_dispute == AUDIT_DISPUTE_REASON
+
+
+def test_a_tool_output_record_is_admissible():
+    """A tool_output claim with no locator is admissible."""
+    record = ClaimVerification(
+        step_number=2,
+        claim="the tool returned X",
+        origin="tool_output",
+    )
+    assert claim_record_error(record) is None
+
+
+def test_a_tool_output_record_may_be_unverified_with_a_reason():
+    """A tool_output claim may be recorded unverified with a reason."""
+    record = ClaimVerification(
+        step_number=2,
+        claim="the tool returned X",
+        origin="tool_output",
+        verdict="unverified",
+        reason="tool output is not a store source",
+    )
+    assert claim_record_error(record) is None
+
+
+def test_a_tool_output_record_with_a_locator_is_rejected():
+    """A tool_output claim must not carry a store locator."""
+    record = ClaimVerification(
+        step_number=2,
+        claim="the tool returned X",
+        origin="tool_output",
+        source=StoreClaimSource(domain="neuro", file_name="paper.md"),
+    )
+    assert claim_record_error(record) == (
+        "a tool-output claim must not carry a StoreClaimSource"
+    )
+
+
+def test_a_tool_output_record_never_verifies():
+    """A tool_output claim can never reach the verified verdict."""
+    record = ClaimVerification(
+        step_number=2,
+        claim="the tool returned X",
+        origin="tool_output",
+        verdict="verified",
+    )
+    assert claim_record_error(record) == "a tool-output claim is never verified"
+
+
+def test_a_verified_tool_output_claim_is_stored_unverified():
+    """An update_state call fails closed on a verified tool_output claim."""
+    state = _batch_state([1])
+    claim = ClaimVerification(
+        step_number=1,
+        claim="the tool returned X",
+        origin="tool_output",
+        verdict="verified",
+    )
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(claims=[claim]),
+        state,
+        LLMNodeContext(),
+    )
+
+    record = update["claim_verification"][1][0]
+    assert record.verdict == "unverified"
+    assert record.reason == "a tool-output claim is never verified"
+
+
+def test_a_store_record_without_a_locator_is_still_rejected():
+    """The store branch still requires its locator after the new origin."""
+    record = ClaimVerification(
+        step_number=2,
+        claim="X causes Y",
+        origin="store",
+        quote="X causes Y.",
+    )
+    assert claim_record_error(record) == (
+        "a store claim must carry a StoreClaimSource locator"
+    )

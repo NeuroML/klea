@@ -1244,8 +1244,9 @@ class ClaimVerification(BaseModel):
     #: The provenance class of the claim.  ``store`` is a normal admissible
     #: source; ``user_supplied`` is admitted as attributed but not verified;
     #: ``prior_work`` is verified operationally by the Evaluator, never
-    #: epistemically here.
-    origin: Literal["store", "user_supplied", "prior_work"] = "store"
+    #: epistemically here; ``tool_output`` restates what a tool returned and
+    #: is never verified here.
+    origin: Literal["store", "user_supplied", "prior_work", "tool_output"] = "store"
 
 
 class KleaAgentState(BaseGraphSchema):
