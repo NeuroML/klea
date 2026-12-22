@@ -105,8 +105,11 @@ record present, rather than being retried indefinitely or treated as grounded.
 
 **Single verdict writer.** `Verifying claims` is the sole writer of
 `claim_verification`; its `_update_state` is the only code that sets a verdict.
-Its two duties are domain correctness (the source belongs to the approved
-catalogue domain for the step) and claim validity (the source actually
+Its three duties are an evidence-requirement audit (a recorded exemption the
+audit accepts stores no record, while a disagreement writes a
+`requirement_dispute` flag for `Retrieving evidence`), domain correctness (the
+source belongs to the approved catalogue domain for the step) and claim
+validity (the source actually
 supports the claim). `Retrieving evidence` writes evidence, the chosen domain
 and the query only. `OperationalEvaluator._update_state` keeps writing step
 statuses and attempt counts only. `EvaluationSchema` gains no groundedness,
@@ -123,7 +126,7 @@ whose `origin` is `"store"` may reach `verified`.
 **Labelled exceptions.** Exactly two categories of non-store source are
 admitted, and they are recorded on the verdict record rather than on
 `StoreClaimSource`: `ClaimVerification` keeps
-`origin: Literal["store", "user_supplied", "prior_work"] = "store"` and gains
+`origin: Literal["store", "user_supplied", "prior_work", "tool_output"] = "store"` (a `tool_output` claim is never verified) and gains
 two readable provenance fields, `cited_step: int = 0` (the earlier plan step a
 `prior_work` claim cites) and `user_attribution: str = ""` (names the user turn
 or the document that supplies a `user_supplied` claim), while

@@ -690,8 +690,9 @@ words only in this sense.
 - **Citation** -- a record -> source pair plus its `step_number`, authored by
   `Verifying claims`.
 - **Verdict** -- the `ClaimVerification` status, `reason` and provenance
-  fields (`origin` -- `store`, `user_supplied` or `prior_work` -- plus
-  `cited_step` and `user_attribution`), whose sole writer is `Verifying
+  fields (`origin` -- `store`, `user_supplied`, `prior_work` or `tool_output`
+  (a `tool_output` claim restates what a tool returned and is never verified)
+  -- plus `cited_step` and `user_attribution`), whose sole writer is `Verifying
   claims`.
 
 `Verifying claims` is therefore the sole claim and citation author as well as
@@ -852,8 +853,11 @@ and when the run-level assurance may become `verified`.
 
 - **Single verdict writer.** Only the planned `Verifying claims` node writes
   `claim_verification` verdicts: its `_update_state` is the sole writer of that
-  state key, and it has two duties -- it attests the claim's validity against
-  the quote, and it attests that the domain recorded in
+  state key. It has three duties: it audits each step's recorded document
+  requirement (`requirement_audit`; an agreed exemption stores no record and a
+  disagreement writes a `requirement_dispute` flag for `Retrieving evidence`, or
+  blocks the step once the `MAX_RETRIEVALS` cap is spent), it attests the
+  claim's validity against the quote, and it attests that the domain recorded in
   `StoreClaimSource.domain` is the domain the step's retrieval actually chose.
   `Retrieving evidence` writes only the evidence, the chosen domain and the
   query, never a verdict.
