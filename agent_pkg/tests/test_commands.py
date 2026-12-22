@@ -1197,6 +1197,108 @@ class TestPlanExports:
     def test_mermaid_reports_a_missing_plan(self):
         assert "no plan" in plan_mermaid(None).lower()
 
+    def test_markdown_renders_evidence_and_claims_for_a_step(self):
+        evidence = {
+            1: SimpleNamespace(
+                required=True,
+                reason="The step cites a source",
+                domain="papers",
+                attempts=1,
+                evidence=[
+                    SimpleNamespace(
+                        query="collect inputs",
+                        domain="papers",
+                        file_name="paper.md",
+                        headings=["Intro", "Methods"],
+                        failed=False,
+                    )
+                ],
+            )
+        }
+        claims = {
+            1: [
+                SimpleNamespace(
+                    step_number=1,
+                    claim="Inputs are listed",
+                    cited_step=0,
+                    user_attribution="",
+                    source=SimpleNamespace(
+                        domain="papers", file_name="paper.md", headings=["Results"]
+                    ),
+                    quote="The inputs are listed",
+                    verdict="verified",
+                    reason="",
+                    origin="store",
+                )
+            ]
+        }
+        markdown = plan_markdown(
+            _plan(),
+            step_evidence=evidence,
+            claim_verification=claims,
+            exported_at="",
+        )
+        assert "- Evidence: required=true, domain=papers, attempts=1" in markdown
+        assert "  - Requirement reason: The step cites a source" in markdown
+        assert (
+            "  - Attempt: query=collect inputs; domain=papers; file=paper.md; "
+            "headings=Intro > Methods; failed=false" in markdown
+        )
+        assert "- Claims:" in markdown
+        assert "  - Claim: Inputs are listed [verified; origin=store]" in markdown
+        assert "    - Source: domain=papers, file=paper.md" in markdown
+        assert "headings=Results" in markdown
+        assert "    - Quote: The inputs are listed" in markdown
+
+    def test_markdown_omits_evidence_and_claims_when_absent(self):
+        baseline = plan_markdown(_plan(), exported_at="")
+        empty = plan_markdown(
+            _plan(), step_evidence={}, claim_verification={}, exported_at=""
+        )
+        absent = plan_markdown(
+            _plan(), step_evidence=None, claim_verification=None, exported_at=""
+        )
+        assert empty == baseline
+        assert absent == baseline
+        assert "Evidence:" not in baseline
+        assert "Claims:" not in baseline
+        assert "not tied to a current step" not in baseline
+
+    def test_markdown_renders_records_for_an_absent_step(self):
+        evidence = {
+            7: SimpleNamespace(
+                required=False, reason="", domain="", attempts=0, evidence=[]
+            )
+        }
+        markdown = plan_markdown(_plan(), step_evidence=evidence, exported_at="")
+        assert "## Evidence and claims not tied to a current step" in markdown
+        assert "### Step 7 (not in the current plan)" in markdown
+        assert "- Evidence: required=false, domain=(none), attempts=0" in markdown
+
+    def test_markdown_truncates_a_long_quote_and_reason(self):
+        long_quote = " ".join(["evidence"] * 100)
+        long_reason = " ".join(["reason"] * 100)
+        claims = {
+            1: [
+                SimpleNamespace(
+                    step_number=1,
+                    claim="X holds",
+                    cited_step=0,
+                    user_attribution="",
+                    source=None,
+                    quote=long_quote,
+                    verdict="unverified",
+                    reason=long_reason,
+                    origin="store",
+                )
+            ]
+        }
+        markdown = plan_markdown(_plan(), claim_verification=claims, exported_at="")
+        assert long_quote not in markdown
+        assert long_quote[:100] in markdown
+        assert long_reason not in markdown
+        assert long_reason[:60] in markdown
+
 
 class TestPlanCommand:
     """The ``/plan`` command writes its exports and reports the error paths."""
@@ -1215,6 +1317,42 @@ class TestPlanCommand:
         assert target.exists()
         assert "Collect the inputs" in target.read_text()
         assert str(target) in updates["message_for_user"]
+
+    @pytest.mark.asyncio
+    async def test_markdown_export_forwards_evidence_and_claims(self, tmp_path):
+        from klea_agent.schemas import (
+            ClaimVerification,
+            StepEvidence,
+            StepEvidenceRecord,
+            StoreClaimSource,
+        )
+
+        target = tmp_path / "chat-1-plan.md"
+        state = _plan_state(f"/plan markdown {target}")
+        cast(Any, state).step_evidence = {
+            1: StepEvidenceRecord(
+                required=True,
+                domain="papers",
+                attempts=1,
+                evidence=[StepEvidence(query="q", domain="papers", file_name="p.md")],
+            )
+        }
+        cast(Any, state).claim_verification = {
+            1: [
+                ClaimVerification(
+                    step_number=1,
+                    claim="X holds",
+                    source=StoreClaimSource(domain="papers", file_name="p.md"),
+                    quote="The quote",
+                    verdict="verified",
+                )
+            ]
+        }
+        node = _agent_node([])
+        await node.execute(state)
+        rendered = target.read_text()
+        assert "- Evidence: required=true, domain=papers, attempts=1" in rendered
+        assert "  - Claim: X holds [verified; origin=store]" in rendered
 
     @pytest.mark.asyncio
     async def test_mermaid_verb_writes_a_mmd_file(self, tmp_path):

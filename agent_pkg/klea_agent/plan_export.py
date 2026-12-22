@@ -138,15 +138,251 @@ def _plan_section(plan: Any) -> list[str]:
     return lines
 
 
-def _step_lines(step: Any) -> list[str]:
+#: Maximum number of characters of a claim's assertion rendered in the Markdown
+#: step block.
+EVIDENCE_CLAIM_MAX_CHARS = 200
+
+#: Maximum number of characters of a verbatim supporting quote rendered in the
+#: Markdown step block.
+EVIDENCE_QUOTE_MAX_CHARS = 300
+
+#: Maximum number of characters of an evidence ``reason`` or a claim ``reason``
+#: rendered in the Markdown step block.
+EVIDENCE_REASON_MAX_CHARS = 200
+
+#: Maximum number of characters of a retrieval ``query`` rendered in the
+#: Markdown step block.
+EVIDENCE_QUERY_MAX_CHARS = 200
+
+#: Maximum number of characters of one rendered store locator line (the
+#: ``domain``, ``file_name`` and joined ``headings``) in the Markdown step
+#: block.
+EVIDENCE_LOCATOR_MAX_CHARS = 120
+
+#: Maximum number of lookup attempts rendered per step; further attempts are
+#: reported as a single count line instead of one row each.
+EVIDENCE_MAX_ATTEMPTS = 5
+
+#: Maximum number of claims rendered per step; further claims are reported as a
+#: single count line instead of one row each.
+EVIDENCE_MAX_CLAIMS = 10
+
+
+def _bounded_text(value: Any, max_chars: int) -> str:
+    """Return *value* as one collapsed line bounded by *max_chars*.
+
+    Reuses :func:`klea_agent.schemas.truncate_plan_goal`, so the export shows
+    the same truncation marker the Mermaid export and the status pane use.
+
+    :param value: The raw value.
+    :param max_chars: Maximum number of visible characters to keep.
+    :returns: The collapsed, bounded text (``""`` when empty).
+    """
+    return truncate_plan_goal(_one_line(value), max_chars=max_chars)
+
+
+def _headings_text(headings: Any) -> str:
+    """Return the joined ``headings`` locator text, or ``(none)``.
+
+    :param headings: The headings sequence, outermost first.
+    :returns: The headings joined by `` > `` (``(none)`` when empty).
+    """
+    joined = " > ".join(
+        text for text in (_one_line(item) for item in (headings or [])) if text
+    )
+    return joined or "(none)"
+
+
+def _locator_text(domain: Any, file_name: Any, headings: Any, sep: str) -> str:
+    """Return the bounded ``domain``/``file``/``headings`` locator text.
+
+    :param domain: The catalogue domain.
+    :param file_name: The file name inside that domain.
+    :param headings: The headings locating the passage, outermost first.
+    :param sep: The separator between the three locator fields.
+    :returns: The bounded locator text.
+    """
+    text = sep.join(
+        (
+            f"domain={_one_line(domain) or '(none)'}",
+            f"file={_one_line(file_name) or '(none)'}",
+            f"headings={_headings_text(headings)}",
+        )
+    )
+    return truncate_plan_goal(text, max_chars=EVIDENCE_LOCATOR_MAX_CHARS)
+
+
+def _attempt_lines(attempt: Any) -> list[str]:
+    """Return the ``Attempt:`` bullet for one retrieval attempt.
+
+    :param attempt: A :class:`~klea_agent.schemas.StepEvidence` (or mapping).
+    :returns: One rendered line.
+    """
+    query = _bounded_text(_field(attempt, "query", ""), EVIDENCE_QUERY_MAX_CHARS)
+    locator = _locator_text(
+        _field(attempt, "domain", ""),
+        _field(attempt, "file_name", ""),
+        _field(attempt, "headings", []),
+        "; ",
+    )
+    failed = "true" if bool(_field(attempt, "failed", False)) else "false"
+    return [f"  - Attempt: query={query or '(none)'}; {locator}; failed={failed}"]
+
+
+def _evidence_lines(step_number: int, record: Any) -> list[str]:
+    """Return the ``- Evidence:`` block for one step, or ``[]`` when absent.
+
+    An entry is rendered whenever the state holds a record for the step, even
+    with every field at its default, so a recorded exemption
+    (``required=false``) stays distinguishable from an absent record.
+
+    :param step_number: The plan step number the record belongs to (logging
+        only).
+    :param record: A :class:`~klea_agent.schemas.StepEvidenceRecord` (or
+        mapping), or ``None``.
+    :returns: The rendered lines, or ``[]`` when there is no record.
+    """
+    if record is None:
+        return []
+    required = "true" if bool(_field(record, "required", True)) else "false"
+    domain = _one_line(_field(record, "domain", "")) or "(none)"
+    attempts = int(_field(record, "attempts", 0) or 0)
+    lines = [f"- Evidence: required={required}, domain={domain}, attempts={attempts}"]
+    reason = _bounded_text(_field(record, "reason", ""), EVIDENCE_REASON_MAX_CHARS)
+    if reason:
+        lines.append(f"  - Requirement reason: {reason}")
+    rows = list(_field(record, "evidence", []) or [])
+    for attempt in rows[:EVIDENCE_MAX_ATTEMPTS]:
+        lines += _attempt_lines(attempt)
+    hidden = len(rows) - EVIDENCE_MAX_ATTEMPTS
+    if hidden > 0:
+        lines.append(f"  - ({hidden} more attempts not shown)")
+    logger.debug(f"evidence block: {step_number = } {len(rows) = } {len(lines) = }")
+    return lines
+
+
+def _claim_block(claim: Any) -> list[str]:
+    """Return the bullets for one claim record.
+
+    ``verdict == ""`` (not yet checked) renders as ``(unchecked)``, mirroring
+    ``Mode.assurance``.  ``requirement_dispute`` is deliberately not rendered:
+    it is a routing flag cleared on consume, and the explanation stays in
+    ``reason``.
+
+    :param claim: A :class:`~klea_agent.schemas.ClaimVerification` (or mapping).
+    :returns: The rendered lines.
+    """
+    text = _bounded_text(_field(claim, "claim", ""), EVIDENCE_CLAIM_MAX_CHARS)
+    verdict = _one_line(_field(claim, "verdict", "")) or "(unchecked)"
+    origin = _one_line(_field(claim, "origin", "")) or "(none)"
+    lines = [f"  - Claim: {text or '(no claim)'} [{verdict}; origin={origin}]"]
+    source = _field(claim, "source", None)
+    if source is not None:
+        locator = _locator_text(
+            _field(source, "domain", ""),
+            _field(source, "file_name", ""),
+            _field(source, "headings", []),
+            ", ",
+        )
+        lines.append(f"    - Source: {locator}")
+    quote = _bounded_text(_field(claim, "quote", ""), EVIDENCE_QUOTE_MAX_CHARS)
+    if quote:
+        lines.append(f"    - Quote: {quote}")
+    reason = _bounded_text(_field(claim, "reason", ""), EVIDENCE_REASON_MAX_CHARS)
+    if reason:
+        lines.append(f"    - Reason: {reason}")
+    cited_step = int(_field(claim, "cited_step", 0) or 0)
+    if cited_step:
+        lines.append(f"    - Cites step: {cited_step}")
+    attribution = _one_line(_field(claim, "user_attribution", ""))
+    if attribution:
+        lines.append(f"    - Attribution: {attribution}")
+    return lines
+
+
+def _claim_lines(step_number: int, claims: Sequence[Any] | None) -> list[str]:
+    """Return the ``- Claims:`` block for one step, or ``[]`` when absent.
+
+    :param step_number: The plan step number the claims belong to (logging
+        only).
+    :param claims: The :class:`~klea_agent.schemas.ClaimVerification` records
+        (or mappings) for the step, or ``None``.
+    :returns: The rendered lines, or ``[]`` when the claim list is empty.
+    """
+    rows = list(claims or [])
+    if not rows:
+        return []
+    lines = ["- Claims:"]
+    for claim in rows[:EVIDENCE_MAX_CLAIMS]:
+        lines += _claim_block(claim)
+    hidden = len(rows) - EVIDENCE_MAX_CLAIMS
+    if hidden > 0:
+        lines.append(f"  - ({hidden} more claims not shown)")
+    logger.debug(f"claim block: {step_number = } {len(rows) = } {len(lines) = }")
+    return lines
+
+
+def _unmatched_records_section(
+    step_evidence: Mapping[Any, Any] | None,
+    claim_verification: Mapping[Any, Any] | None,
+    current_numbers: set[Any],
+) -> list[str]:
+    """Return the section for records whose step is not in the current plan.
+
+    A replan can leave a ``step_evidence`` or ``claim_verification`` entry for a
+    step number the current plan no longer holds.  Such records are rendered
+    rather than dropped, under their own heading (never the live
+    ``### Step N - summary  [MARKER]`` form), one sub-block per step number in
+    ascending order.  A non-integer key is rendered as-is rather than mis-joined
+    to a step number.
+
+    :param step_evidence: The ``step_evidence`` mapping, or ``None``.
+    :param claim_verification: The ``claim_verification`` mapping, or ``None``.
+    :param current_numbers: The step numbers the current plan holds.
+    :returns: The rendered lines, or ``[]`` when every record is matched.
+    """
+    evidence = dict(step_evidence or {})
+    claims = dict(claim_verification or {})
+    unmatched = {
+        key for key in set(evidence) | set(claims) if key not in current_numbers
+    }
+    if not unmatched:
+        return []
+
+    def _order(key: Any) -> tuple[int, int, str]:
+        """Return a sort key: integers first and ascending, other keys after."""
+        if isinstance(key, int):
+            return (0, key, "")
+        return (1, 0, str(key))
+
+    ordered = sorted(unmatched, key=_order)
+    lines = ["## Evidence and claims not tied to a current step", ""]
+    for key in ordered:
+        lines += [f"### Step {key} (not in the current plan)", ""]
+        lines += _evidence_lines(key, evidence.get(key))
+        lines += _claim_lines(key, claims.get(key))
+        lines.append("")
+    logger.debug(f"unmatched records section: {len(ordered) = }")
+    return lines
+
+
+def _step_lines(
+    step: Any,
+    *,
+    step_evidence: Mapping[Any, Any] | None = None,
+    claim_verification: Mapping[Any, Any] | None = None,
+) -> list[str]:
     """Return the full block for one plan step.
 
     Every field a user needs to audit the plan is rendered: number, summary,
     status, kind, dependencies, success criteria, suggested tools, outstanding
-    questions and the internal execution details.  Empty optional fields are
+    questions, the internal execution details, and -- when the caller supplies
+    them -- the step's evidence and claim records.  Empty optional fields are
     omitted.
 
     :param step: A :class:`StepSchema` (or mapping).
+    :param step_evidence: The ``step_evidence`` mapping, or ``None``.
+    :param claim_verification: The ``claim_verification`` mapping, or ``None``.
     :returns: The rendered lines, ending in a blank line.
     """
     number = _field(step, "step_number", 0)
@@ -179,14 +415,25 @@ def _step_lines(step: Any) -> list[str]:
     details = _one_line(_field(step, "details", ""))
     if details:
         lines.append(f"- Details: {details}")
+    if step_evidence:
+        lines += _evidence_lines(number, step_evidence.get(number))
+    if claim_verification:
+        lines += _claim_lines(number, claim_verification.get(number))
     lines.append("")
     return lines
 
 
-def _steps_section(plan: Any) -> list[str]:
+def _steps_section(
+    plan: Any,
+    *,
+    step_evidence: Mapping[Any, Any] | None = None,
+    claim_verification: Mapping[Any, Any] | None = None,
+) -> list[str]:
     """Return the ``## Steps`` section for every step in the plan.
 
     :param plan: The runtime :class:`PlanSchema` (or mapping).
+    :param step_evidence: The ``step_evidence`` mapping, or ``None``.
+    :param claim_verification: The ``claim_verification`` mapping, or ``None``.
     :returns: The rendered lines, ending in a blank line.
     """
     steps = list(_field(plan, "step_list", []) or [])
@@ -195,7 +442,11 @@ def _steps_section(plan: Any) -> list[str]:
         return ["## Steps", "", "(no steps)", ""]
     lines = ["## Steps", ""]
     for step in steps:
-        lines += _step_lines(step)
+        lines += _step_lines(
+            step,
+            step_evidence=step_evidence,
+            claim_verification=claim_verification,
+        )
     return lines
 
 
@@ -241,6 +492,8 @@ def plan_markdown(
     *,
     goal: Any = None,
     history: Sequence[Any] | None = None,
+    step_evidence: Mapping[Any, Any] | None = None,
+    claim_verification: Mapping[Any, Any] | None = None,
     title: str = "",
     exported_at: str | None = None,
 ) -> str:
@@ -265,6 +518,10 @@ def plan_markdown(
     :param history: The superseded plan versions to render, typically
         ``state.plan_history``; ``None`` falls back to ``plan.plan_history``
         when present.
+    :param step_evidence: The ``step_evidence`` mapping keyed by plan step
+        number; ``None`` or empty renders no evidence bullets.
+    :param claim_verification: The ``claim_verification`` mapping keyed by plan
+        step number; ``None`` or empty renders no claim bullets.
     :param title: The session title; whitespace is collapsed and an empty
         title leaves the bare ``# Plan`` heading.
     :param exported_at: The timestamp line; ``None`` (default) stamps the
@@ -275,7 +532,8 @@ def plan_markdown(
     logger.debug(
         f"plan_markdown: {title = } {exported_at = } "
         f"{goal is not None = } {plan is not None = } "
-        f"{history is not None = }"
+        f"{history is not None = } {step_evidence is not None = } "
+        f"{claim_verification is not None = }"
     )
     cleaned_title = _one_line(title)
     heading = f"# Plan - {cleaned_title}" if cleaned_title else "# Plan"
@@ -291,10 +549,21 @@ def plan_markdown(
     # object only for a pre-flattened mapping that happens to carry it.
     revisions = history if history is not None else _field(plan, "plan_history", None)
 
+    current_numbers = {
+        _field(step, "step_number", 0) for step in (_field(plan, "step_list", []) or [])
+    }
+
     lines += _goal_section(goal)
     lines += _plan_section(plan)
-    lines += _steps_section(plan)
+    lines += _steps_section(
+        plan,
+        step_evidence=step_evidence,
+        claim_verification=claim_verification,
+    )
     lines += _history_section(revisions)
+    lines += _unmatched_records_section(
+        step_evidence, claim_verification, current_numbers
+    )
 
     document = "\n".join(lines).rstrip() + "\n"
     logger.debug(f"plan_markdown: rendered {len(document) = }")

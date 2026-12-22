@@ -831,6 +831,8 @@ def _handle_plan(state: BaseModel, parsed: ParsedCommand) -> GraphCommandResult:
             plan,
             goal=getattr(state, "goal", None),
             history=list(getattr(state, "plan_history", []) or []),
+            step_evidence=dict(getattr(state, "step_evidence", {}) or {}),
+            claim_verification=dict(getattr(state, "claim_verification", {}) or {}),
             title=title,
         )
     else:
