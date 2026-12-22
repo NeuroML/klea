@@ -408,3 +408,19 @@ characters, a step's kind is encoded by its shape, and its status by a class
 plus a visible text tag, so the diagram stays readable.  It cross-references the
 authoritative Markdown export, which carries the full step text; the Mermaid
 diagram is a summary view of that document.
+
+## Update (2026-12-22): /plan markdown carries step evidence and claims
+
+The `/plan markdown` export is extended to render the scientific-mode per-step
+`step_evidence` and `claim_verification` records beside each step: the evidence
+record (required flag, requirement reason, domain, attempt count and the bounded
+attempt rows) and the claim records (claim, origin and verdict, source locator,
+quote, reason, cited step and user attribution).  Long text is bounded with the
+same truncation marker the Mermaid export uses, both blocks are omitted when the
+records are absent so general mode and every existing caller render unchanged,
+and records keyed to a plan step the current plan no longer holds are listed
+under a trailing `## Evidence and claims not tied to a current step` heading.
+
+This is a read-only rendering of state the scientific-mode nodes already write:
+it adds no schema field, no state key and no writer, and `plan_mermaid` is
+unchanged.

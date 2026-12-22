@@ -195,7 +195,15 @@ missing or empty plan is reported instead of writing an empty file, an unknown
 verb is rejected with a usage message, and an unwritable path is reported
 rather than raised.  The Markdown export is authoritative: it carries the goal,
 every step's number, status and success criteria, the dependencies and the plan
-history.  The Mermaid export is a concise, cross-referenced overview of the same
+history.  In scientific mode the file also carries each step's evidence record
+(whether documents were required, the requirement reason, the catalogue domain,
+the attempt count and the bounded attempt rows) and its claim-verification
+records (the claim, origin and verdict, source locator, quote, reason, cited
+step and user attribution); long text is truncated, both blocks are omitted when
+absent, so general-mode output is unchanged, and any records keyed to no current
+plan step are listed under a trailing `## Evidence and claims not tied to a
+current step` heading.  The Mermaid export is unchanged: a concise,
+cross-referenced overview of the same
 plan -- one node per step, an edge per `depends_on` entry, status `classDef`
 classes and node summaries truncated to 60 characters -- and names the Markdown
 file in a `%%` comment, so the two are read together.

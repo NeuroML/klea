@@ -150,7 +150,10 @@ These are sent to the graph and run there.
      - Write the plan as Markdown -- the goal, every step's number, status and
        success criteria, the dependencies and the plan history -- to
        ``<slug>-plan.md`` in the session project root (the directory ``/export``
-       writes to), or to ``path``.
+       writes to), or to ``path``.  In scientific mode the file also carries
+       each step's evidence and claim-verification records, bounded and omitted
+       when absent, with any records not tied to a current plan step listed at
+       the end.
    * - ``/plan mermaid``
      - ``/plan mermaid [path]``
      - Write the plan as a Mermaid diagram of its steps and dependencies to

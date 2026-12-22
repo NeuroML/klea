@@ -412,6 +412,12 @@ The scientific topology is still the already-agreed two new registered labels,
 `Retrieving evidence` and `Verifying claims`; the Planner adds no label and the
 general path keeps every node it has today.
 
+- The per-step `step_evidence` and `claim_verification` records a run accumulates
+  are rendered offline by the `/plan markdown` export
+  (`agent_pkg/klea_agent/plan_export.py`), the counterpart of `/export`, so a run
+  can be traced outside the frontends.  The export is read-only and the Mermaid
+  export is unchanged.
+
 ### 9.1 Claim marking rule and its checker
 
 - The marking rule is the retrieval-side decision that routing guarantees, not a
