@@ -482,6 +482,8 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         round_records: dict[int, list[ClaimVerification]],
         missing: list[int],
         update: dict[str, Any],
+        ctx: Any = None,
+        result: ClaimVerificationSchema | None = None,
     ) -> Any:
         """Build this round's inspection payload from the final records.
 
@@ -498,6 +500,10 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         :param update: The state update :meth:`_update_state` is returning.
         :returns: The ``inspect`` payload.
         """
+        from klea_utils.llm import (
+            extract_llm_output_content,
+            prompt_value_to_messages,
+        )
         from klea_utils.nodes.abstract import NodeStreamData
 
         rows: list[dict[str, Any]] = []
@@ -530,19 +536,44 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
             f"{len(verified_steps) = } {len(unverified_steps) = } "
             f"{plan_blocked = } {assurance = }"
         )
+        audit_rows: list[dict[str, Any]] = []
+        if result is not None:
+            for audit in getattr(result, "requirement_audit", None) or []:
+                audit_rows.append(
+                    {
+                        "step_number": int(getattr(audit, "step_number", 0) or 0),
+                        "evidence_required": bool(
+                            getattr(audit, "evidence_required", True)
+                        ),
+                        "reason": str(getattr(audit, "reason", "") or ""),
+                    }
+                )
+        details: dict[str, Any] = {}
+        if ctx is not None:
+            prompt = getattr(ctx, "prompt", None)
+            if prompt is not None:
+                details["input_prompt"] = prompt_value_to_messages(prompt)
+            output = getattr(ctx, "output", None)
+            if output is not None:
+                details["unprocessed_output"] = extract_llm_output_content(output)
+        details["requirement_audit"] = audit_rows
+        details.update(
+            {
+                "claims": rows,
+                "unverified_steps": unverified_steps,
+                "missing_steps": sorted(missing),
+                "plan_blocked": plan_blocked,
+                "assurance": assurance,
+            }
+        )
+        self.logger.debug(f"{len(audit_rows) = } {len(details) = }")
         return NodeStreamData(
             heading="Claim Verification",
             summary=(
                 f"{len(round_records)} step(s); {len(verified_steps)} verified, "
                 f"{len(unverified_steps)} unverified"
             ),
-            details={
-                "claims": rows,
-                "unverified_steps": unverified_steps,
-                "missing_steps": sorted(missing),
-                "plan_blocked": plan_blocked,
-                "assurance": assurance,
-            },
+            details=details,
         )
 
     @override
@@ -804,7 +835,9 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         update: dict[str, Any] = {"claim_verification": records}
         update.update(self._cannot_ground_ask(state, round_records))
         self.logger.debug(f"{'plan' in update = }")
-        payload = self._inspect_payload(state, round_records, missing, update)
+        payload = self._inspect_payload(
+            state, round_records, missing, update, ctx, result
+        )
         if ctx is not None:
             try:
                 ctx.inspect_payload = payload

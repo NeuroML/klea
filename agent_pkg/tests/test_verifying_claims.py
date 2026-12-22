@@ -42,6 +42,41 @@ def _node() -> VerifyingClaims:
     )
 
 
+def test_inspect_details_include_prompt_output_and_audit():
+    """The round inspect details include the prompt, raw output and audit."""
+    from klea_agent.nodes.verifying_claims import RequirementAudit
+    from klea_utils.nodes.context import LLMNodeContext
+    from langchain_core.messages import AIMessage
+    from langchain_core.prompt_values import StringPromptValue
+
+    node = _node()
+    ctx = LLMNodeContext()
+    ctx.prompt = StringPromptValue(text="the verifier prompt")
+    ctx.output = AIMessage(content="the raw verifier output")
+    result = ClaimVerificationSchema(
+        requirement_audit=[
+            RequirementAudit(
+                step_number=1,
+                evidence_required=True,
+                reason="needs a source",
+            )
+        ]
+    )
+
+    payload = node._inspect_payload(_state(), {}, [], {}, ctx, result)
+
+    details = payload.details or {}
+    assert details["input_prompt"]
+    assert "the raw verifier output" in details["unprocessed_output"]
+    assert details["requirement_audit"] == [
+        {
+            "step_number": 1,
+            "evidence_required": True,
+            "reason": "needs a source",
+        }
+    ]
+
+
 def _state() -> KleaAgentState:
     """Build a checkpoint state with a two-step in-progress plan."""
     state = KleaAgentState(query="verify the claims")

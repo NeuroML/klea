@@ -782,7 +782,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         return schema(decisions=[])
 
     def _inspect_payload(
-        self, state: Any, decision: Any, update: dict[str, Any]
+        self, state: Any, decision: Any, update: dict[str, Any], ctx: Any = None
     ) -> Any:
         """Build this round's inspection payload from the fresh state update.
 
@@ -799,6 +799,10 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         :returns: The ``inspect`` payload, or ``None`` when the round decided
             nothing.
         """
+        from klea_utils.llm import (
+            extract_llm_output_content,
+            prompt_value_to_messages,
+        )
         from klea_utils.nodes.abstract import NodeStreamData
 
         decisions = list(_field(decision, "decisions", []) or [])
@@ -864,6 +868,23 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         self.logger.debug(
             f"{len(rows) = } {required_count = } {len(blocked) = } {len(missing) = }"
         )
+        details: dict[str, Any] = {}
+        if ctx is not None:
+            prompt = getattr(ctx, "prompt", None)
+            if prompt is not None:
+                details["input_prompt"] = prompt_value_to_messages(prompt)
+            output = getattr(ctx, "output", None)
+            if output is not None:
+                details["unprocessed_output"] = extract_llm_output_content(output)
+        details.update(
+            {
+                "decisions": rows,
+                "step_evidence": records,
+                "blocked_steps": blocked,
+                "missing_decisions": missing,
+            }
+        )
+        self.logger.debug(f"{len(details) = }")
         return NodeStreamData(
             heading="Evidence Retrieval",
             summary=(
@@ -871,12 +892,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 f"{required_count} step(s) require evidence; "
                 f"{len(blocked)} blocked"
             ),
-            details={
-                "decisions": rows,
-                "step_evidence": records,
-                "blocked_steps": blocked,
-                "missing_decisions": missing,
-            },
+            details=details,
         )
 
     def _get_inspect(self, state: Any, ctx: Any) -> Any:
@@ -1159,7 +1175,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         if result is None:
             return {}
         update = self.retrieve(state, result)
-        payload = self._inspect_payload(state, result, update)
+        payload = self._inspect_payload(state, result, update, ctx)
         if payload is not None and ctx is not None:
             try:
                 ctx.inspect_payload = payload

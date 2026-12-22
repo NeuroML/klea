@@ -53,13 +53,19 @@ model call via `_get_inspect()` (wrapped by the inherited
 `_post_exec_stream()`).  The payload is built in `_update_state()` from the
 update the round is returning and left on the per-run node context: the state
 `_get_inspect()` sees is the round's *input* state, so reading its records
-there would report the stale copies carried in.  `Retrieving evidence` reports
+there would report the stale copies carried in.  Both nodes list the Planner's
+prompt fields first in `details` -- `input_prompt` (via
+`prompt_value_to_messages()`) and `unprocessed_output` (via
+`extract_llm_output_content()`) -- while the pre-plan coverage branch, which
+makes no model call, emits neither.  `Retrieving evidence` then reports
 `decisions`, the merged `step_evidence` records the round wrote,
 `blocked_steps` (the re-retrieval cap is spent) and `missing_decisions`
 (selected steps the model returned no decision for) in `details`;
-`Verifying claims` reports the final round `claims` (after
-`claim_record_error()` validation and the `NO_CLAIM` synthesis),
-`unverified_steps`, `missing_steps` (selected steps the model returned no
+`Verifying claims` reports, after the prompt fields, `requirement_audit` (the
+per-step `step_number`, `evidence_required` and `reason` audit entries), the
+final round `claims` (after `claim_record_error()` validation and the
+`NO_CLAIM` synthesis), `unverified_steps`, `missing_steps` (selected steps
+the model returned no
 claim for, excluding verifier-agreed exemptions, whose notice reads
 `no evidence required`), `plan_blocked` (the deterministic
 cannot-ground `needs_input` ask was raised) and `assurance` (computed from
@@ -829,7 +835,7 @@ streamed and persisted user-visible reply, remains the bare answer.
 | Lookup succeeds | Deterministic RRF-fused retrieval (reuses the `search_stores` pattern) records per-attempt evidence. | Writes the step's `step_evidence` record. | `nodes/retrieving_evidence.py`; ADR-0066 |
 | No runnable batch (scientific pre-plan) | Deterministic pre-plan coverage branch (`RetrievingEvidence.execute`); makes no LLM call and no lookup. | Returns `corpus_coverage` to `Planning`. | `nodes/retrieving_evidence.py`; ADR-0065 |
 
-The node is registered once as `Retrieving evidence` (ADR-0065) and serves two entries: a deterministic pre-plan coverage branch right after `Resetting state` and the scientific-mode gates on the planner, review and evaluation edges, which precede the tool binder or the reasoning node. The pre-plan graph edge is now wired: `_reset_router` routes a scientific run from `Resetting state` to `Retrieving evidence`, and `_evidence_router` returns the pre-plan coverage call (scientific mode, no runnable batch) to `Planning`, while general mode keeps the direct `Resetting state -> Planning` edge; the Planner renders the `corpus_coverage` block as its project-context coverage section. The pre-plan build reads only `render_catalogue` (per-domain description, vector and BM25 store names, filter field names and types; no manifest, `lint_store` or per-document read). A round's per-step lookups run sequentially inside the one invocation (`manager.retrieve` and `BaseLLMNode._update_state` are synchronous), which is bounded by `MAX_BATCH_STEPS` (8) local store queries and tracked as a deferred limitation in the backlog. The tracked topology artifacts (`agent_pkg/example-configs/klea-agent-lang-graph.mmd` and the C4 agent component diagram) were left stale in this change: they already predate the scientific nodes and no test enforces them, so regenerating them is a separate documentation refresh.
+The node is registered once as `Retrieving evidence` (ADR-0065) and serves two entries: a deterministic pre-plan coverage branch right after `Resetting state` and the scientific-mode gates on the planner, review and evaluation edges, which precede the tool binder or the reasoning node. The pre-plan graph edge is now wired: `_reset_router` routes a scientific run from `Resetting state` to `Retrieving evidence`, and `_evidence_router` returns the pre-plan coverage call (scientific mode, no runnable batch) to `Planning`, while general mode keeps the direct `Resetting state -> Planning` edge; the Planner renders the `corpus_coverage` block as its project-context coverage section. The pre-plan build reads only `render_catalogue` (per-domain description, vector and BM25 store names, filter field names and types; no manifest, `lint_store` or per-document read). A round's per-step lookups run sequentially inside the one invocation (`manager.retrieve` and `BaseLLMNode._update_state` are synchronous), which is bounded by `MAX_BATCH_STEPS` (8) local store queries and tracked as a deferred limitation in the backlog. The tracked topology artifacts (`agent_pkg/example-configs/klea-agent-lang-graph.mmd` and the C4 agent component diagram) were left stale in this change: they already predate the scientific nodes and no test enforces them, so regenerating them is a separate documentation refresh.  Its `inspect` round payload carries, in `details` order, the Planner-format `input_prompt` and `unprocessed_output` first (none on the pre-plan coverage branch, which makes no model call), then `decisions`, `step_evidence`, `blocked_steps` and `missing_decisions`.
 
 ### 5.23 `Verifying claims`
 
@@ -863,7 +869,7 @@ The node is registered once as `Retrieving evidence` (ADR-0065) and serves two e
 | Claim with `origin` `tool_output` | Restates what a tool returned; never verified. | Recorded with `origin` `tool_output`. | `schemas.py`; `nodes/verifying_claims.py`; ADR-0065 |
 | Claims stay `unverified` at the `MAX_RETRIEVALS` cap | Deterministic cannot-ground ask. | `needs_input` question; `plan.status = "needs_input"`; one ask raised for every capped step of the round. | `nodes/verifying_claims.py`; ADR-0065 |
 
-`Verifying claims` is registered once in the agent graph (ADR-0065), sitting between execution and `Evaluating` so it writes the verdicts before the evaluator judges the step. The guarded `Verifying claims` -> `Retrieving evidence` edge (`_claims_router`) fires only while a disputed step of the round still has a re-retrieval left, that is its merged `step_evidence` record's `attempts` is below `MAX_RETRIEVALS`; otherwise -- at the cap, with no dispute, or when the plan is already `needs_input` because the deterministic cannot-ground ask blocked it -- control falls through to `Evaluating`. `Retrieving evidence` consumes the dispute flag by blanking it on the stored records it read, so the edge cannot refire on a stale flag, and reclassification is bounded by `MAX_RETRIEVALS` and the round's single combined ask. The run-level assurance aggregate (`Mode.assurance`) is derived at answer delivery by `assurance_from_run` from the run's own recorded claim and evidence results; the full rule is in the `mode` glossary row.
+`Verifying claims` is registered once in the agent graph (ADR-0065), sitting between execution and `Evaluating` so it writes the verdicts before the evaluator judges the step. The guarded `Verifying claims` -> `Retrieving evidence` edge (`_claims_router`) fires only while a disputed step of the round still has a re-retrieval left, that is its merged `step_evidence` record's `attempts` is below `MAX_RETRIEVALS`; otherwise -- at the cap, with no dispute, or when the plan is already `needs_input` because the deterministic cannot-ground ask blocked it -- control falls through to `Evaluating`. `Retrieving evidence` consumes the dispute flag by blanking it on the stored records it read, so the edge cannot refire on a stale flag, and reclassification is bounded by `MAX_RETRIEVALS` and the round's single combined ask. The run-level assurance aggregate (`Mode.assurance`) is derived at answer delivery by `assurance_from_run` from the run's own recorded claim and evidence results; the full rule is in the `mode` glossary row.  Its `inspect` payload carries, in `details` order, the Planner-format `input_prompt` and `unprocessed_output` first, then `requirement_audit` (the per-step audit entries), `claims`, `unverified_steps`, `missing_steps`, `plan_blocked` and `assurance`.
 
 ## 6. Decision and failure contracts
 

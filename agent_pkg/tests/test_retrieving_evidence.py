@@ -350,6 +350,48 @@ def test_an_empty_dispute_leaves_the_claim_records_untouched() -> None:
     assert "claim_verification" not in update
 
 
+def test_round_inspect_details_include_prompt_and_raw_output():
+    """The round details include the prompt and raw output; pre-plan has none."""
+    from klea_utils.nodes.context import LLMNodeContext
+    from langchain_core.messages import AIMessage
+    from langchain_core.prompt_values import StringPromptValue
+
+    node = RetrievingEvidence(
+        logger=LOGGER,
+        label="Retrieving evidence",
+        llm_models={"chat": object()},
+        retriever_config=_catalogue(),
+    )
+    decision = {
+        "decisions": [
+            {
+                "step_number": 1,
+                "evidence_required": False,
+                "domain": "books",
+                "query": "",
+                "reason": "no lookup was run",
+            }
+        ]
+    }
+    ctx = LLMNodeContext()
+    ctx.prompt = StringPromptValue(text="the retriever prompt")
+    ctx.output = AIMessage(content="the raw retriever output")
+
+    payload = node._inspect_payload(_state(), decision, {}, ctx)
+    details = payload.details or {}
+    assert details["input_prompt"]
+    assert "the raw retriever output" in details["unprocessed_output"]
+
+    without_ctx = node._inspect_payload(_state(), decision, {})
+    without_details = without_ctx.details or {}
+    assert "input_prompt" not in without_details
+    assert "unprocessed_output" not in without_details
+
+    coverage = build_corpus_coverage(_catalogue())
+    assert "input_prompt" not in coverage
+    assert "unprocessed_output" not in coverage
+
+
 def _decision(node: RetrievingEvidence, *steps: dict[str, Any]) -> Any:
     """Build a round decision (one item per listed step) for the node's schema."""
     schema: Any = node._get_output_schema(_state(), None)
