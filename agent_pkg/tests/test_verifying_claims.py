@@ -1136,3 +1136,142 @@ def test_the_verifier_prompt_names_the_evidence_requirement_audit():
     assert "evidence-requirement audit" in text
     assert "You judge three things" in text
     assert "Accept the recorded exemption" in text
+
+
+def test_an_agreed_exempt_step_stores_no_claim_record(monkeypatch):
+    """An accepted exemption drops the step's claims and stores no record."""
+    from klea_agent.nodes.verifying_claims import RequirementAudit
+
+    state = _batch_state([1, 2])
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, domain="docs"),
+        2: StepEvidenceRecord(required=False, reason="reshapes data"),
+    }
+    state.claim_verification = {2: [_store_claim(2, domain="code")]}
+    notices: list[str] = []
+    monkeypatch.setattr(
+        VerifyingClaims,
+        "_emit_notice",
+        lambda self, text: notices.append(text),
+        raising=False,
+    )
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1), _store_claim(2, domain="mismatch")],
+            requirement_audit=[
+                RequirementAudit(step_number=1, evidence_required=True),
+                RequirementAudit(
+                    step_number=2,
+                    evidence_required=False,
+                    reason="reshapes data",
+                ),
+            ],
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    records = update["claim_verification"]
+    assert sorted(records) == [1]
+    assert [record.verdict for record in records[1]] == ["verified"]
+    assert any("Step 2: no evidence required" in text for text in notices)
+
+
+def test_an_agreed_exempt_step_synthesises_no_no_claim_record():
+    """An accepted exemption writes no NO_CLAIM record and no dispute flag."""
+    from klea_agent.nodes.verifying_claims import RequirementAudit
+
+    state = _batch_state([1, 2])
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, domain="docs"),
+        2: StepEvidenceRecord(required=False),
+    }
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1)],
+            requirement_audit=[
+                RequirementAudit(step_number=2, evidence_required=False)
+            ],
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    records = update["claim_verification"]
+    assert sorted(records) == [1]
+    assert records[1][0].requirement_dispute == ""
+
+
+def test_an_exempt_step_without_an_audit_entry_keeps_the_no_claim_dispute():
+    """Silence from the audit keeps the fail-closed NO_CLAIM dispute."""
+    from klea_agent.nodes.verifying_claims import NO_CLAIM_DISPUTE, RequirementAudit
+
+    state = _batch_state([1, 2])
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, domain="docs"),
+        2: StepEvidenceRecord(required=False),
+    }
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1)],
+            requirement_audit=[RequirementAudit(step_number=1, evidence_required=True)],
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    record = update["claim_verification"][2][0]
+    assert record.verdict == "unverified"
+    assert record.requirement_dispute == NO_CLAIM_DISPUTE
+
+
+def test_an_audit_entry_for_a_required_step_leaves_its_records_unchanged():
+    """A required step keeps its validated claim records and verdicts."""
+    from klea_agent.nodes.verifying_claims import RequirementAudit
+
+    state = _batch_state([1])
+    state.step_evidence = {1: StepEvidenceRecord(required=True, domain="docs")}
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1)],
+            requirement_audit=[RequirementAudit(step_number=1, evidence_required=True)],
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    records = update["claim_verification"]
+    assert sorted(records) == [1]
+    assert [record.verdict for record in records[1]] == ["verified"]
+    assert records[1][0].requirement_dispute == ""
+
+
+def test_an_agreed_exempt_step_leaves_a_verified_assurance_reachable():
+    """The agreed-exempt step is skipped, so a verified round stays verified."""
+    from klea_agent.nodes.verifying_claims import (
+        RequirementAudit,
+        assurance_from_run,
+    )
+
+    state = _batch_state([1, 2])
+    state.step_evidence = {
+        1: StepEvidenceRecord(required=True, domain="docs"),
+        2: StepEvidenceRecord(required=False),
+    }
+
+    update = _node()._update_state(
+        ClaimVerificationSchema(
+            claims=[_store_claim(1)],
+            requirement_audit=[
+                RequirementAudit(step_number=2, evidence_required=False)
+            ],
+        ),
+        state,
+        LLMNodeContext(),
+    )
+
+    assert assurance_from_run(state.model_copy(update=update)) == "verified"

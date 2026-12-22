@@ -64,11 +64,20 @@ NO_CLAIM_DISPUTE = (
 def _claim_notice_lines(
     round_records: dict[int, list[ClaimVerification]],
     update: dict[str, Any],
+    exempt_steps: set[int] | None = None,
 ) -> list[str]:
-    """Return the per-step notice lines for one claim-verification round."""
+    """Return the per-step notice lines for one claim-verification round.
+
+    ``exempt_steps`` are the verifier-agreed exemptions: selected steps with
+    no claim record because the audit accepted their recorded exemption.
+    """
+    exempt = set(exempt_steps or ())
     lines: list[str] = []
-    for step_number in sorted(round_records):
-        records = round_records[step_number]
+    for step_number in sorted(set(round_records) | exempt):
+        records = round_records.get(step_number) or []
+        if not records and step_number in exempt:
+            lines.append(f"Step {step_number}: no evidence required")
+            continue
         unverified = [record for record in records if record.verdict == "unverified"]
         verified = [record for record in records if record.verdict == "verified"]
         if unverified:
@@ -114,6 +123,19 @@ def _selected_steps(state: KleaAgentState) -> list[Any]:
     return list(plan.next_batch(MAX_BATCH_STEPS))
 
 
+# Per-step evidence-requirement audit returned by the verifier: one entry per
+# listed step, naming the step it audits and the verifier's own conclusion
+# about whether that step needs documents.  It is a per-call output model and
+# is never stored in the checkpoint state.
+class RequirementAudit(BaseModel):
+    #: The plan-step number this audit entry judges.
+    step_number: int = 0
+    #: The verifier's conclusion: ``True`` when the step needs documents.
+    evidence_required: bool = True
+    #: One short reason for that conclusion.
+    reason: str = ""
+
+
 # The LLM output schema for this node (Rule 6 applies to it directly).
 # Identity is positional -- a claim is identified by its position in
 # ``claim_verification[step_number]`` -- so the records carry no id (ADR-0065).
@@ -125,6 +147,9 @@ class ClaimVerificationSchema(BaseModel):
     #: with its provenance (``origin`` plus ``source`` / ``cited_step`` /
     #: ``user_attribution``) and its supporting ``quote``.
     claims: list[ClaimVerification] = Field(default_factory=list)
+    #: One entry per listed step carrying the verifier's evidence-requirement
+    #: audit: the step's number, whether it needs documents, and why.
+    requirement_audit: list[RequirementAudit] = Field(default_factory=list)
 
 
 def claim_record_error(
@@ -614,7 +639,8 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         earlier step's records survive.  The deterministic cannot-ground ask
         adds a ``plan`` update too; no other channel is written (ADR-0065).
 
-        Every selected step of the round ends with at least one record.  Each
+        Every selected step of the round ends with at least one record, unless
+        its recorded exemption is agreed (see below).  Each
         returned record passes :func:`claim_record_error` first, with the
         step's merged ``step_evidence`` record ``domain`` as ``expected_domain``; an
         inadmissible record is replaced by an explicit ``unverified`` record
@@ -624,6 +650,13 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         and that carries no earlier record -- gets one explicit
         ``unverified`` record (:data:`NO_CLAIM_REASON`), so a missing record
         never reads as a silent success.
+
+        A verifier-agreed exemption is the one exception: an audit entry
+        concluding ``evidence_required`` false for a step recorded
+        ``required`` false stores no claim record at all.  Its claims are
+        dropped, no ``NO_CLAIM`` record is synthesised, any stale record is
+        removed and the step stays absent from ``claim_verification``.  A step
+        with no audit entry keeps the fail-closed path above.
 
         When a step's claims stay ``unverified`` after its evidence lookup
         spent the ``MAX_RETRIEVALS`` cap, :meth:`_cannot_ground_ask` raises the
@@ -640,12 +673,44 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
         }
         step_records = dict(getattr(state, "step_evidence", None) or {})
 
+        # Join the verifier's requirement audit with the recorded requirement
+        # before any claim is validated: an audit entry that agrees with a
+        # recorded exemption (``evidence_required`` false and the step's merged
+        # record ``required`` false) exempts the step from a claim record
+        # altogether, so its claims are dropped instead of validated.
+        audits: dict[int, RequirementAudit] = {}
+        for audit in getattr(result, "requirement_audit", None) or []:
+            audit_number = int(getattr(audit, "step_number", 0) or 0)
+            if audit_number <= 0:
+                self.logger.warning(f"ignoring audit with {audit_number = }")
+                continue
+            if selected_numbers and audit_number not in selected_numbers:
+                self.logger.warning(f"ignoring audit for unselected {audit_number = }")
+                continue
+            audits.setdefault(audit_number, audit)
+
+        agreed_exempt: set[int] = set()
+        for step_number, audit in sorted(audits.items()):
+            recorded_required = bool(
+                getattr(step_records.get(step_number), "required", True)
+            )
+            audit_required = bool(getattr(audit, "evidence_required", True))
+            if not audit_required and not recorded_required:
+                agreed_exempt.add(step_number)
+        self.logger.debug(f"{sorted(audits) = } {sorted(agreed_exempt) = }")
+
         per_step: dict[int, list[ClaimVerification]] = {}
         for record in result.claims:
             if selected_numbers and record.step_number not in selected_numbers:
                 self.logger.warning(
                     f"ignoring {record.origin = } "
                     f"claim for unselected {record.step_number = }"
+                )
+                continue
+            if record.step_number in agreed_exempt:
+                self.logger.warning(
+                    f"dropping {record.origin = } claim for agreed-exempt "
+                    f"{record.step_number = }"
                 )
                 continue
             step_record = step_records.get(record.step_number)
@@ -668,7 +733,13 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
 
         records = dict(state.claim_verification)
         records.update(per_step)
-        missing = sorted(number for number in selected_numbers if number not in records)
+        for step_number in sorted(agreed_exempt):
+            records.pop(step_number, None)
+        missing = sorted(
+            number
+            for number in selected_numbers
+            if number not in records and number not in agreed_exempt
+        )
         for step_number in missing:
             # A step the verifier exempted from documents that supplied no
             # claim is disputed the other way: it owed the run a claim.  A
@@ -700,7 +771,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                 ctx.inspect_payload = payload
             except (AttributeError, ValueError):
                 self.logger.debug("per-run context refused the inspection payload")
-        notice_lines = _claim_notice_lines(round_records, update)
+        notice_lines = _claim_notice_lines(round_records, update, agreed_exempt)
         if notice_lines:
             self._emit_notice("\n".join(notice_lines))
         return update
