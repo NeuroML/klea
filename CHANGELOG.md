@@ -21,6 +21,7 @@
 
 ### Added
 
+- `/plan markdown` exports now include each step's evidence and claims when running in scientific mode.
 <<<<<<< HEAD
 <<<<<<< HEAD
 - Scientific mode: the claim-verification state groundwork now exists, with claim records per plan step and their reset at a task boundary.
