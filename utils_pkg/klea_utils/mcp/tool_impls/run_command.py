@@ -51,8 +51,16 @@ KILL_GRACE_SECONDS = 3.0
 #: Poll interval while waiting for a signalled process group to drain.
 _GROUP_POLL_SECONDS = 0.05
 
-#: Whether to use a job object instead of a process group (see _start_job).
+#: Whether to use a job object instead of a process group (see _spawn).
 _WINDOWS = sys.platform == "win32"
+
+#: Windows ``CREATE_SUSPENDED`` process creation flag, which ``subprocess``
+#: does not export.
+_CREATE_SUSPENDED = 0x00000004
+
+#: Seconds to wait for a command process that could not be resumed to die
+#: once killed (see _spawn).
+_DISCARD_TIMEOUT_SECONDS = 2.0
 
 
 def _shell_display(
@@ -213,23 +221,73 @@ async def _drain_process_group(pgid: int, timeout: float) -> bool:
     return True
 
 
-def _start_job(process: Any) -> None:
-    """Put *process* in a Windows job object so its children die with it.
+async def _start_shell(
+    command: str, cwd: Path, *, suspended: bool = False
+) -> asyncio.subprocess.Process:
+    """Start *command* in a shell, with stdin closed and output captured.
+
+    :param command: Shell command string to run.
+    :param cwd: Directory to run in.
+    :param suspended: Start it suspended (Windows only, see _spawn).
+    :returns: The started subprocess.
+    """
+    return await asyncio.create_subprocess_shell(
+        command,
+        cwd=str(cwd),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=True,
+        # 0 is the default, and the only value POSIX accepts.
+        creationflags=_CREATE_SUSPENDED if suspended else 0,
+    )
+
+
+async def _spawn(command: str, cwd: Path) -> asyncio.subprocess.Process:
+    """Start *command*, on Windows inside a job object so its children die with it.
 
     Children join the job when they start, so terminating the job kills the
-    whole tree, including descendants that detach.  Uses the MCP SDK's
-    helpers, which run the bundled server in a job the same way.  A child the
-    command starts before the assignment lands is not in the job.  No-op off
-    Windows.
+    whole tree, including descendants that detach.  The shell starts
+    suspended and runs only once it is in the job, so no child starts outside
+    it.  Uses the MCP SDK's helpers, which start the bundled server the same
+    way.  If Windows will not resume the shell, it is killed and the command
+    started again running, so a child it starts before the assignment lands
+    can miss the job.  Off Windows this only starts the shell.
 
-    :param process: The subprocess just started.
+    :param command: Shell command string to run.
+    :param cwd: Directory to run in.
+    :returns: The started subprocess.
+    :raises OSError: The command could not be started.
     """
     if not _WINDOWS:
-        return
+        return await _start_shell(command, cwd)
     # Deferred: only Windows needs it, and it loads pywin32.
     from mcp.os.win32 import utilities as win32
 
-    win32._maybe_assign_process_to_job(process, win32._create_job_object())
+    process = await _start_shell(command, cwd, suspended=True)
+    # The helpers are typed for anyio's Process, but only use pid and
+    # terminate().  Assign before resuming: a child joins the job only when it
+    # starts.
+    win32._maybe_assign_process_to_job(cast(Any, process), win32._create_job_object())
+    try:
+        win32._resume_process(cast(Any, process))
+        return process
+    except OSError:
+        logger.warning(
+            "Could not resume the command process; starting it again unsuspended",
+            exc_info=True,
+        )
+
+    # A suspended process never exits by itself.
+    await win32.terminate_windows_process_tree(cast(Any, process))
+    try:
+        await asyncio.wait_for(process.wait(), timeout=_DISCARD_TIMEOUT_SECONDS)
+    except TimeoutError:
+        logger.warning(f"Suspended command process {process.pid} did not exit")
+    # The killed process never ran, so the command still runs only once.
+    process = await _start_shell(command, cwd)
+    win32._maybe_assign_process_to_job(cast(Any, process), win32._create_job_object())
+    return process
 
 
 def _end_job(process: Any) -> None:
@@ -243,7 +301,7 @@ def _end_job(process: Any) -> None:
     """
     if not _WINDOWS:
         return
-    # Deferred: see _start_job.
+    # Deferred: see _spawn.
     from mcp.os.win32 import utilities as win32
 
     win32.close_process_job(process)
@@ -405,18 +463,10 @@ async def run_command(
                 str(cwd),
                 error=f"Working directory is not a directory: {cwd}",
             )
-        process = await asyncio.create_subprocess_shell(
-            command,
-            cwd=str(cwd),
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
-        )
+        process = await _spawn(command, cwd)
     except OSError as exc:
         logger.warning(f"Could not use working directory or start command: {exc}")
         return _result(command, str(cwd), error=f"Could not start command: {exc}")
-    _start_job(process)
 
     try:
         stdout_b, stderr_b = await asyncio.wait_for(
