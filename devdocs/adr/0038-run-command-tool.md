@@ -225,6 +225,18 @@ step.  Both are separate follow-ups.
   `_maybe_assign_process_to_job`); they exist with the same signatures in
   mcp 2.3.0 and 2.4.0.
 
+### Update (2026-12-22)
+
+* `klea_utils` now requires mcp 2.4.0, whose helpers start a process
+  suspended.  The shell starts suspended, joins the job and only then resumes
+  (the SDK's `_resume_process`), so no child starts outside the job.  This
+  closes the window noted in the previous update.
+* If Windows will not resume the shell, it is killed and the command started
+  again running, then assigned as before, so the window remains only in that
+  fallback.  The killed shell never ran, so the command still runs once.
+* The private SDK helpers used are now `_create_job_object`,
+  `_maybe_assign_process_to_job` and `_resume_process`.
+
 ## More Information
 
 * Related: ADR-0003 (`isError` contract), ADR-0007 (path permissions and the

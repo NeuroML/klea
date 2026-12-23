@@ -16,6 +16,7 @@
 ### Dependencies
 
 - `klea_utils` now requires `fastmcp>=4`, resolving the MCP SDK v2 stack (`mcp` 2.3.0); Klea reads and constructs MCP tool schemas, resource and image `mime_type` and the `ToolAnnotations` hints (`read_only_hint` / `destructive_hint` / `idempotent_hint` / `open_world_hint`) in snake_case, so tool parameter schemas and embedded media keep rendering unchanged and Klea does not rely on the SDK's camelCase deprecation shim.
+- `klea_utils` now requires `mcp>=2.4.0`, so on Windows `run_command` puts the command in its job object before it runs and none of its child processes are missed.
 - `klea_utils`: new optional `ocr` extra (`rapidocr`, `onnxruntime`), included in `full`.
 - `klea_utils`: new `bibtexparser>=2.1,<3` runtime dependency in the `ingest` extra, used to parse `.bib` files for `map-bib` (ADR-0065).
 
