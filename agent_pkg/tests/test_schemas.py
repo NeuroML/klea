@@ -32,6 +32,7 @@ from klea_agent.schemas import (
     RouteSchema,
     StepEvaluation,
     StepEvidence,
+    StepEvidenceHit,
     StepEvidenceRecord,
     StepOutput,
     StepSchema,
@@ -508,6 +509,30 @@ class TestEvidenceAndClaimRender:
         attempt = StepEvidence()
         assert attempt.render(1) == (
             "- attempt 1: query: (none); file: (none); headings: (none); failed: False"
+        )
+
+    def test_step_evidence_hit_defaults_and_render(self):
+        assert StepEvidence().hits == []
+        default_hit = StepEvidenceHit()
+        assert default_hit.file_name == ""
+        assert default_hit.headings == []
+        assert default_hit.text == ""
+        attempt = StepEvidence(
+            query="q",
+            file_name="a.md",
+            headings=["Intro"],
+            hits=[
+                StepEvidenceHit(
+                    file_name="a.md",
+                    headings=["Intro", "Methods"],
+                    text="the passage",
+                )
+            ],
+        )
+        assert attempt.render(1) == (
+            "- attempt 1: query: q; file: a.md; headings: Intro; failed: False\n"
+            "  - Hit 1: file: a.md; headings: Intro > Methods\n"
+            "    text: the passage"
         )
 
     def test_step_evidence_record_render_without_attempts(self):
@@ -1006,7 +1031,20 @@ class TestCheckpointMsgpack:
             reason="compute-from-store step",
             domain="docs",
             attempts=1,
-            evidence=[StepEvidence(query="q", domain="docs", file_name="a.md")],
+            evidence=[
+                StepEvidence(
+                    query="q",
+                    domain="docs",
+                    file_name="a.md",
+                    hits=[
+                        StepEvidenceHit(
+                            file_name="a.md",
+                            headings=["Intro"],
+                            text="passage",
+                        )
+                    ],
+                )
+            ],
         )
         restored = KleaAgentState.model_validate({"step_evidence": {1: record}})
         restored_record = restored.step_evidence[1]
@@ -1015,6 +1053,9 @@ class TestCheckpointMsgpack:
         assert restored_record.domain == "docs"
         assert restored_record.attempts == 1
         assert restored_record.evidence[0].file_name == "a.md"
+        assert restored_record.evidence[0].hits[0].file_name == "a.md"
+        assert restored_record.evidence[0].hits[0].headings == ["Intro"]
+        assert restored_record.evidence[0].hits[0].text == "passage"
 
         defaults = StepEvidenceRecord()
         assert defaults.required is True

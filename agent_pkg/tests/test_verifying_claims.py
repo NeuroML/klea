@@ -400,6 +400,43 @@ def test_prompt_variables_render_every_step_of_the_round():
     assert "Step 2: code" in variables["domain_line"]
 
 
+def test_prompt_variables_render_hit_text_in_evidence_block():
+    from klea_agent.schemas import StepEvidence, StepEvidenceHit
+
+    state = _batch_state([1])
+    state.step_evidence = {
+        1: StepEvidenceRecord(
+            required=True,
+            domain="docs",
+            evidence=[
+                StepEvidence(
+                    query="q",
+                    domain="docs",
+                    file_name="a.md",
+                    headings=["Results", "Mechanism"],
+                    hits=[
+                        StepEvidenceHit(
+                            file_name="a.md",
+                            headings=["Results", "Mechanism"],
+                            text="the passage",
+                        )
+                    ],
+                )
+            ],
+        )
+    }
+
+    variables = _node()._get_prompt_variables(state, None)
+    evidence_block = variables["evidence_block"]
+
+    assert "- a.md (Results / Mechanism)" in evidence_block
+    assert "  - Hit 1: file: a.md; headings: Results / Mechanism" in evidence_block
+    assert "    Text: the passage" in evidence_block
+    assert evidence_block.index("- a.md (Results / Mechanism)") < evidence_block.index(
+        "  - Hit 1: file: a.md; headings: Results / Mechanism"
+    )
+
+
 def test_update_state_stores_records_for_every_step_of_the_round():
     """A two-step round ends with records for both steps, not only the first."""
     state = _batch_state([1, 2])
@@ -1167,6 +1204,10 @@ def test_the_verifier_prompt_names_the_evidence_requirement_audit():
         / "VerifyingClaims_system.md"
     )
     text = prompt.read_text(encoding="utf-8")
+
+    assert "copied verbatim from the step output" not in text
+    lowered = text.lower()
+    assert "hit" in lowered or "passage text" in lowered
 
     assert "evidence-requirement audit" in text
     assert "You judge three things" in text

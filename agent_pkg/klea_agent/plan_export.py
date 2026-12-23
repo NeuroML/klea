@@ -269,6 +269,9 @@ def _headings_markdown(headings: Any) -> str:
 def _attempt_lines(index: int, attempt: Any) -> list[str]:
     """Return the numbered ``Attempt`` block for one retrieval attempt.
 
+    When the attempt carries retrieved hits, each hit's file, headings and
+    bounded passage text are rendered under a ``**Hits:**`` bullet.
+
     :param index: The one-based attempt number.
     :param attempt: A :class:`~klea_agent.schemas.StepEvidence` (or mapping).
     :returns: The rendered lines.
@@ -278,13 +281,23 @@ def _attempt_lines(index: int, attempt: Any) -> list[str]:
     file_name = _markdown_inline(_field(attempt, "file_name", ""))
     headings = _headings_markdown(_field(attempt, "headings", []))
     failed = "yes" if bool(_field(attempt, "failed", False)) else "no"
-    return [
+    lines = [
         f"{index}. **Query:** {query}",
         f"   - **Domain:** {domain}",
         f"   - **File:** {file_name}",
         f"   - **Headings:** {headings}",
         f"   - **Failed:** {failed}",
     ]
+    hits = list(_field(attempt, "hits", []) or [])
+    if hits:
+        lines.append("   - **Hits:**")
+        for hit_index, hit in enumerate(hits, start=1):
+            hit_file = _markdown_inline(_field(hit, "file_name", ""))
+            hit_headings = _headings_markdown(_field(hit, "headings", []))
+            hit_text = _markdown_inline(_field(hit, "text", ""))
+            lines.append(f"     - **Hit {hit_index}:** {hit_file} ({hit_headings})")
+            lines.append(f"       - **Text:** {hit_text}")
+    return lines
 
 
 def _evidence_lines(step_number: int, record: Any) -> list[str]:

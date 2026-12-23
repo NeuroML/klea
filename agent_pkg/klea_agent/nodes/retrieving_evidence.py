@@ -36,6 +36,8 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 from collections.abc import Callable
 from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar, override
@@ -47,7 +49,7 @@ from klea_utils.stores.config import RetrieverConfig
 from klea_utils.stores.utils import rrf_merge
 from pydantic import BaseModel, Field, create_model
 
-from ..schemas import KleaAgentState, StepEvidence, StepEvidenceRecord
+from ..schemas import KleaAgentState, StepEvidence, StepEvidenceHit, StepEvidenceRecord
 
 if TYPE_CHECKING:
     from klea_utils.stores.retrieval.bm25 import BM25RetrieverManager
@@ -60,6 +62,8 @@ __all__ = [
     "CORPUS_COVERAGE_DOMAIN_MAX_CHARS",
     "CORPUS_COVERAGE_TOTAL_MAX_CHARS",
     "CORPUS_COVERAGE_UNKNOWN",
+    "EVIDENCE_HIT_TEXT_MAX_CHARS",
+    "MAX_EVIDENCE_HITS",
     "MAX_RETRIEVALS",
     "RetrievingEvidence",
     "build_corpus_coverage",
@@ -69,6 +73,13 @@ __all__ = [
 #: evidence failure.  The node advances the record's ``attempts`` on every
 #: failed lookup and never records a pass once this cap is reached (ADR-0065).
 MAX_RETRIEVALS = 2
+
+#: Maximum retrieved hits stored per ``StepEvidence`` attempt.
+MAX_EVIDENCE_HITS = 3
+
+#: Maximum characters of one hit's normalized text included in prompts,
+#: including the `` [truncated]`` marker.
+EVIDENCE_HIT_TEXT_MAX_CHARS = 600
 
 #: Maximum characters rendered for one catalogue domain in the pre-plan corpus
 #: coverage block.
@@ -104,6 +115,26 @@ def _field(obj: Any, name: str, default: Any = None) -> Any:
     if isinstance(obj, dict):
         return obj.get(name, default)
     return getattr(obj, name, default)
+
+
+def _bounded_hit_text(raw: Any) -> str:
+    """Normalize and bound one retrieved hit's passage text.
+
+    The text is Unicode NFKC-normalized, every run of whitespace or control
+    characters is collapsed to one ASCII space, surrounding whitespace is
+    stripped, and text longer than ``EVIDENCE_HIT_TEXT_MAX_CHARS`` is clipped
+    so the body plus its `` [truncated]`` marker fits the cap.
+
+    :param raw: The retrieved passage text, or any value coercible to text.
+    :returns: The normalized, bounded text.
+    """
+    normalized = unicodedata.normalize("NFKC", str(raw or ""))
+    normalized = re.sub(r"[\s\x00-\x1f\x7f]+", " ", normalized).strip()
+    if len(normalized) <= EVIDENCE_HIT_TEXT_MAX_CHARS:
+        return normalized
+    marker = " [truncated]"
+    body_limit = EVIDENCE_HIT_TEXT_MAX_CHARS - len(marker)
+    return f"{normalized[:body_limit].rstrip()}{marker}"
 
 
 def _catalogue_domains(
@@ -366,7 +397,8 @@ def _default_lookup(
     :param domain: The catalogue domain to search.
     :param stores: Vector-store retriever manager, when configured.
     :param bm25_stores: BM25 retriever manager, when configured.
-    :returns: One ``{"file_name", "headings"}`` dict per hit, in fused order.
+    :returns: Up to ``MAX_EVIDENCE_HITS`` ``{"file_name", "headings", "text"}``
+        dicts in fused order.
     """
     result_sets: list[tuple[str, list[tuple[Any, float]]]] = []
     for manager in (stores, bm25_stores):
@@ -393,8 +425,9 @@ def _default_lookup(
         {
             "file_name": str(_field(_field(doc, "metadata", {}), "file_name", "")),
             "headings": _headings_of(doc),
+            "text": _bounded_hit_text(_field(doc, "page_content", "") or ""),
         }
-        for doc, _score in merged
+        for doc, _score in merged[:MAX_EVIDENCE_HITS]
     ]
 
 
@@ -1075,7 +1108,7 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         *,
         reason: str = "",
     ) -> dict[str, Any]:
-        """Record a successful lookup (the first hit's locator).
+        """Record a successful lookup (first-hit locator and bounded hits).
 
         :param state: The graph state.
         :param step_number: The routed step number.
@@ -1087,11 +1120,20 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
         :returns: The state update.
         """
         top = hits[0] if hits else {}
+        evidence_hits = [
+            StepEvidenceHit(
+                file_name=str(_field(hit, "file_name", "") or ""),
+                headings=[str(item) for item in (_field(hit, "headings", []) or [])],
+                text=str(_field(hit, "text", "") or ""),
+            )
+            for hit in hits[:MAX_EVIDENCE_HITS]
+        ]
         record = StepEvidence(
             query=query,
             domain=domain,
             file_name=str(_field(top, "file_name", "") or ""),
             headings=[str(item) for item in (_field(top, "headings", []) or [])],
+            hits=evidence_hits,
             failed=False,
         )
         return {

@@ -1258,6 +1258,41 @@ class TestPlanExports:
         assert "**Quotes:**" in markdown
         assert "> The inputs are listed" in markdown
 
+    def test_markdown_renders_hit_text(self):
+        from klea_agent.schemas import (
+            StepEvidence,
+            StepEvidenceHit,
+            StepEvidenceRecord,
+        )
+
+        evidence = {
+            1: StepEvidenceRecord(
+                required=True,
+                domain="papers",
+                attempts=1,
+                evidence=[
+                    StepEvidence(
+                        query="q",
+                        domain="papers",
+                        file_name="paper.md",
+                        headings=["Intro"],
+                        hits=[
+                            StepEvidenceHit(
+                                file_name="paper.md",
+                                headings=["Intro"],
+                                text="quoted passage",
+                            )
+                        ],
+                    )
+                ],
+            )
+        }
+        markdown = plan_markdown(_plan(), step_evidence=evidence, exported_at="")
+
+        assert "   - **Hits:**" in markdown
+        assert "     - **Hit 1:** paper.md (Intro)" in markdown
+        assert "       - **Text:** quoted passage" in markdown
+
     def test_markdown_omits_evidence_and_claims_when_absent(self):
         baseline = plan_markdown(_plan(), exported_at="")
         empty = plan_markdown(

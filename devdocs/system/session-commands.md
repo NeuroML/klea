@@ -213,7 +213,9 @@ bullets (`Kind`, `Status`, `Depends on`, `Suggested tools`), an optional
 `Needs input` list, a collapsed `<details>` block for `details`, and a
 `#### Success criteria` section.  In scientific mode the step also carries a
 `#### Evidence` block (required flag, requirement reason, domain, attempt count
-and numbered attempts, capped at five with an overflow line) and a
+and numbered attempts, capped at five with an overflow line; each attempt also
+renders its bounded retrieved hits with file name, headings and bounded passage
+text, up to 3 hits at 600 characters each including the truncation marker) and a
 `#### Claims` block (one numbered claim sub-block with domain/file/headings,
 verdict, origin, optional cited step and user attribution, reason and a
 blockquoted quote; capped at ten with an overflow line).  Interpolated values

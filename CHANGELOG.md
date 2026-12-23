@@ -9,6 +9,7 @@
 - Chats running in another session are now marked active and cannot be deleted until the run stops, in both the TUI and the web UI.
 - Chats open in another TUI or web session are now marked as in use and cannot be deleted from a different session, even when no run is active.
 - The TUI no longer crashes when `/new` resets the transcript while older messages are still loading.
+- Claim verification now receives the retrieved passage text: `StepEvidence` carries bounded hit text (`StepEvidence.hits`) alongside its locators, so claim checks can be judged against the actual passage.
 
 ### Breaking changes
 

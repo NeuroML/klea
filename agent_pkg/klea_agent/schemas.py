@@ -1131,13 +1131,30 @@ class StepOutput(BaseModel):
         return self._compact(detailed=True)
 
 
+class StepEvidenceHit(BaseModel):
+    """One bounded retrieved hit passed to claim verification.
+
+    Carries only the hit's ``file_name``, its ``headings`` and the bounded
+    passage ``text``; per-query ``rank``, ``score`` and per-hit ``domain`` are
+    excluded because they are unstable or inherited from the attempt record.
+    """
+
+    #: The file name of the retrieved hit inside the attempt's domain.
+    file_name: str = ""
+    #: The headings locating the passage inside the file, outermost first.
+    headings: list[str] = []
+    #: The bounded retrieved passage text supplied for claim checking.
+    text: str = ""
+
+
 class StepEvidence(BaseModel):
     """One retrieval outcome recorded against a plan step.
 
     Holds exactly what the ``Retrieving evidence`` node observes when it looks
     up a step's supporting material: the ``query`` it ran, the catalogue
     ``domain`` the lookup was confined to, the admissible locator fields of the
-    hit (``file_name`` and ``headings``), and whether the attempt ``failed``.
+    hit (``file_name`` and ``headings``), the bounded passage ``text`` of each
+    retrieved hit (``hits``), and whether the attempt ``failed``.
     ``rank`` and ``score`` are deliberately excluded because they are per-query
     and unstable, so they are not provenance (mirroring
     :class:`StoreClaimSource`).
@@ -1154,6 +1171,8 @@ class StepEvidence(BaseModel):
     file_name: str = ""
     #: The headings locating the passage inside the file, outermost first.
     headings: list[str] = []
+    #: Bounded retrieved hits (top N) carrying their locators and passage text.
+    hits: list[StepEvidenceHit] = []
     #: True when the attempt was recorded as an evidence failure (no
     #: candidate, lookup error, ...) and never as a pass.
     failed: bool = False
@@ -1162,7 +1181,7 @@ class StepEvidence(BaseModel):
         """Render one evidence attempt as a prompt-ready list line.
 
         :param index: The 1-based position of this attempt in its step record.
-        :returns: The rendered attempt line.
+        :returns: The rendered attempt line, plus one line pair per stored hit.
         """
         query = str(self.query or "").strip() or "(none)"
         file_name = str(self.file_name or "").strip() or "(none)"
@@ -1173,10 +1192,26 @@ class StepEvidence(BaseModel):
         ]
         heading_text = " > ".join(headings) if headings else "(none)"
         failed = bool(self.failed)
-        return (
-            f"- attempt {index}: query: {query}; file: {file_name}; "
-            f"headings: {heading_text}; failed: {failed}"
-        )
+        lines = [
+            (
+                f"- attempt {index}: query: {query}; file: {file_name}; "
+                f"headings: {heading_text}; failed: {failed}"
+            )
+        ]
+        for hit_index, hit in enumerate(self.hits or [], start=1):
+            hit_file = str(getattr(hit, "file_name", "") or "").strip() or "(none)"
+            hit_headings = [
+                str(heading).strip()
+                for heading in (getattr(hit, "headings", None) or [])
+                if str(heading).strip()
+            ]
+            hit_heading_text = " > ".join(hit_headings) if hit_headings else "(none)"
+            hit_text = str(getattr(hit, "text", "") or "").strip() or "(none)"
+            lines.append(
+                f"  - Hit {hit_index}: file: {hit_file}; headings: {hit_heading_text}"
+            )
+            lines.append(f"    text: {hit_text}")
+        return "\n".join(lines)
 
 
 class StepEvidenceRecord(BaseModel):

@@ -434,6 +434,19 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                     if headings:
                         line = f"{line} ({headings})"
                     record_lines.append(line)
+                for hit_index, hit in enumerate(
+                    getattr(record, "hits", None) or [], start=1
+                ):
+                    hit_file = str(getattr(hit, "file_name", "") or "") or "(none)"
+                    raw_hit_headings = getattr(hit, "headings", None) or []
+                    hit_headings = " / ".join(str(item) for item in raw_hit_headings)
+                    hit_headings = hit_headings or "(none)"
+                    record_lines.append(
+                        f"  - Hit {hit_index}: file: {hit_file}; "
+                        f"headings: {hit_headings}"
+                    )
+                    hit_text = str(getattr(hit, "text", "") or "") or "(none)"
+                    record_lines.append(f"    Text: {hit_text}")
                 if getattr(record, "failed", False):
                     record_lines.append("The lookup failed; no source was retrieved.")
             if not exempt and len(record_lines) == 1:

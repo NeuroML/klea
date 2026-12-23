@@ -23,8 +23,11 @@ from klea_agent.nodes.retrieving_evidence import (
     CORPUS_COVERAGE_DOMAIN_MAX_CHARS,
     CORPUS_COVERAGE_TOTAL_MAX_CHARS,
     CORPUS_COVERAGE_UNKNOWN,
+    EVIDENCE_HIT_TEXT_MAX_CHARS,
+    MAX_EVIDENCE_HITS,
     MAX_RETRIEVALS,
     RetrievingEvidence,
+    _bounded_hit_text,
     build_corpus_coverage,
 )
 from klea_agent.nodes.verifying_claims import CANNOT_GROUND_QUESTION
@@ -506,7 +509,13 @@ def test_not_required_skips_lookup() -> None:
 def test_required_lookup_records_evidence() -> None:
     """One lookup with the chosen domain/query is recorded as evidence."""
     lookup = _RecordingLookup(
-        hits=[{"file_name": "fig1.md", "headings": ["Methods", "Results"]}]
+        hits=[
+            {
+                "file_name": "fig1.md",
+                "headings": ["Methods", "Results"],
+                "text": "the passage",
+            }
+        ]
     )
     node = _agent_node(lookup=lookup)
 
@@ -536,6 +545,8 @@ def test_required_lookup_records_evidence() -> None:
     assert record.file_name == "fig1.md"
     assert list(record.headings) == ["Methods", "Results"]
     assert record.failed is False
+    assert record.hits[0].file_name == "fig1.md"
+    assert record.hits[0].text == "the passage"
 
     assert update["step_evidence"][1].domain == "papers"
     # A success keeps the attempt count at zero.
@@ -604,7 +615,7 @@ def test_cap_exhaustion_skips_lookup() -> None:
 
 
 def test_default_lookup_fuses_backends() -> None:
-    """Both backends are queried and fused into ``{file_name, headings}`` hits."""
+    """Both backends are queried and fused into bounded hits with text."""
     vector = _FakeManager(
         "vector",
         hits=[
@@ -629,9 +640,41 @@ def test_default_lookup_fuses_backends() -> None:
     assert bm25.calls == [("docs", "morphology")]
     assert hits
     for hit in hits:
-        assert set(hit) == {"file_name", "headings"}
+        assert set(hit) == {"file_name", "headings", "text"}
         assert isinstance(hit["headings"], list)
+        assert hit["text"] == f"Content of {hit['file_name']}"
     assert {hit["file_name"] for hit in hits} == {"a.md", "b.md", "c.md"}
+
+
+def test_default_lookup_caps_returned_hits() -> None:
+    """At most ``MAX_EVIDENCE_HITS`` hits are returned."""
+    vector = _FakeManager(
+        "vector",
+        hits=[
+            (_Doc("a.md", ["Intro"]), 0.9),
+            (_Doc("b.md", ["Intro"]), 0.8),
+            (_Doc("c.md", ["Intro"]), 0.7),
+            (_Doc("d.md", ["Intro"]), 0.6),
+        ],
+    )
+    node = _agent_node()
+    node._stores = cast(Any, vector)
+    node._bm25_stores = cast(Any, None)
+
+    hits = node._default_lookup(query="q", domain="docs")
+
+    assert len(hits) == MAX_EVIDENCE_HITS == 3
+    assert [hit["file_name"] for hit in hits] == ["a.md", "b.md", "c.md"]
+
+
+def test_bounded_hit_text_collapses_whitespace_and_truncates() -> None:
+    assert _bounded_hit_text("  a\t\nb\x00c  ") == "a b c"
+    assert _bounded_hit_text("ＡＢＣ") == "ABC"
+    too_long = "a" * (EVIDENCE_HIT_TEXT_MAX_CHARS + 10)
+    clipped = _bounded_hit_text(too_long)
+    marker = " [truncated]"
+    assert len(clipped) <= EVIDENCE_HIT_TEXT_MAX_CHARS
+    assert clipped == "a" * (EVIDENCE_HIT_TEXT_MAX_CHARS - len(marker)) + marker
 
 
 # ---------------------------------------------------------------------------
@@ -651,7 +694,13 @@ def test_backend_fault_is_swallowed() -> None:
 
     assert failing.calls == [("papers", "q")]
     assert healthy.calls == [("papers", "q")]
-    assert hits == [{"file_name": "ok.md", "headings": ["Results"]}]
+    assert hits == [
+        {
+            "file_name": "ok.md",
+            "headings": ["Results"],
+            "text": "Content of ok.md",
+        }
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -389,6 +389,10 @@ general path keeps every node it has today.
   (`agent_pkg/klea_agent/plan_export.py`), the counterpart of `/export`, so a run
   can be traced outside the frontends.  The export is read-only and the Mermaid
   export is unchanged.
+- Each `StepEvidence` attempt also carries bounded top-N retrieved passage text
+  (`MAX_EVIDENCE_HITS = 3`, `EVIDENCE_HIT_TEXT_MAX_CHARS = 600` per hit), passed
+  to `Verifying claims` so claim validity is checked against the retrieved
+  passages, and rendered by the same `/plan markdown` export.
 
 ### 9.1 Claim marking rule and its checker
 
@@ -655,11 +659,13 @@ One term, one definition, one authoring node; everything below uses these
 words only in this sense.
 
 - **Record** -- a single `search_stores` result entry (domain, file name,
-  headings), stored by `Retrieving evidence`.  A record need not carry a
-  source: its locator defaults are empty strings, and a hit below the
-  similarity floor never becomes a record.
-- **Evidence** -- the chosen domain, the query and the records for a step,
-  authored by `Retrieving evidence`.
+  headings and bounded retrieved passage `text`), stored by
+  `Retrieving evidence` and passed to `Verifying claims` for claim checking.  A
+  record need not carry a source: its locator defaults are empty strings, and a
+  hit below the similarity floor never becomes a record.
+- **Evidence** -- the chosen domain, the query, the records for a step and the
+  bounded passage text of each retrieved hit, authored by
+  `Retrieving evidence`.
 - **Source** -- the admissible `StoreClaimSource` locator triple (domain, file
   name, headings) that a claim is checked against, authored by `Verifying
   claims`.

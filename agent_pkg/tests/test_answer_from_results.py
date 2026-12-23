@@ -333,6 +333,8 @@ class TestAnswerFromResults(unittest.TestCase):
         self.assertEqual(variables["claim_verification_block"], "")
 
     def test_scientific_mode_renders_step_evidence(self):
+        from klea_agent.schemas import StepEvidenceHit
+
         state = self._scientific_state()
         state.step_evidence = {
             1: StepEvidenceRecord(
@@ -345,6 +347,13 @@ class TestAnswerFromResults(unittest.TestCase):
                         query="voltage clamp",
                         file_name="pmc123.txt",
                         headings=["Intro", "Methods"],
+                        hits=[
+                            StepEvidenceHit(
+                                file_name="pmc123.txt",
+                                headings=["Methods"],
+                                text="the measured passage",
+                            )
+                        ],
                         failed=False,
                     )
                 ],
@@ -368,6 +377,8 @@ class TestAnswerFromResults(unittest.TestCase):
             "headings: Intro > Methods; failed: False",
             block,
         )
+        self.assertIn("  - Hit 1: file: pmc123.txt; headings: Methods", block)
+        self.assertIn("    text: the measured passage", block)
         self.assertIn("### Step 2", block)
         self.assertIn("required: False; domain: (none); attempts: 0", block)
         self.assertIn("- no lookup attempts recorded", block)

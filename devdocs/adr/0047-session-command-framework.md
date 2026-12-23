@@ -416,12 +416,14 @@ diagram is a summary view of that document.
 The `/plan markdown` export is extended to render the scientific-mode per-step
 `step_evidence` and `claim_verification` records beside each step: the evidence
 record (required flag, requirement reason, domain, attempt count and the bounded
-attempt rows) and the claim records (claim, origin and verdict, source locator,
-quote, reason, cited step and user attribution).  Long text is bounded with the
-same truncation marker the Mermaid export uses, both blocks are omitted when the
-records are absent so general mode and every existing caller render unchanged,
-and records keyed to a plan step the current plan no longer holds are listed
-under a trailing `## Evidence and claims not tied to a current step` heading.
+attempt rows, each rendering its bounded retrieved hits with file name, headings
+and bounded passage text) and the claim records (claim, origin and verdict,
+source locator, quote, reason, cited step and user attribution).  Long text is
+bounded with the same truncation marker the Mermaid export uses, both blocks are
+omitted when the records are absent so general mode and every existing caller
+render unchanged, and records keyed to a plan step the current plan no longer
+holds are listed under a trailing `## Evidence and claims not tied to a current
+step` heading.
 
 Each step renders from a `### Step N: summary` heading with metadata bullets, an
 optional `Needs input` list, a collapsed `<details>` block, a `#### Success
