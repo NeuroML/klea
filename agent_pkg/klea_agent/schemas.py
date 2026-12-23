@@ -1158,6 +1158,26 @@ class StepEvidence(BaseModel):
     #: candidate, lookup error, ...) and never as a pass.
     failed: bool = False
 
+    def render(self, index: int) -> str:
+        """Render one evidence attempt as a prompt-ready list line.
+
+        :param index: The 1-based position of this attempt in its step record.
+        :returns: The rendered attempt line.
+        """
+        query = str(self.query or "").strip() or "(none)"
+        file_name = str(self.file_name or "").strip() or "(none)"
+        headings = [
+            str(heading).strip()
+            for heading in (self.headings or [])
+            if str(heading).strip()
+        ]
+        heading_text = " > ".join(headings) if headings else "(none)"
+        failed = bool(self.failed)
+        return (
+            f"- attempt {index}: query: {query}; file: {file_name}; "
+            f"headings: {heading_text}; failed: {failed}"
+        )
+
 
 class StepEvidenceRecord(BaseModel):
     """One plan step's merged evidence record (ADR-0065).
@@ -1192,6 +1212,30 @@ class StepEvidenceRecord(BaseModel):
     #: One entry per lookup attempt, oldest first.
     evidence: list[StepEvidence] = []
 
+    def render(self, step_number: int) -> str:
+        """Render one step's evidence record as prompt-ready text.
+
+        :param step_number: The plan step number this record belongs to.
+        :returns: The rendered step block.
+        """
+        required = bool(self.required)
+        reason = str(self.reason or "").strip() or "(none)"
+        domain = str(self.domain or "").strip() or "(none)"
+        attempts = int(self.attempts or 0)
+        lines = [
+            f"### Step {step_number}",
+            (
+                f"required: {required}; domain: {domain}; "
+                f"attempts: {attempts}; reason: {reason}"
+            ),
+        ]
+        evidence = list(self.evidence or [])
+        if not evidence:
+            lines.append("- no lookup attempts recorded")
+        for index, attempt in enumerate(evidence, start=1):
+            lines.append(attempt.render(index))
+        return "\n".join(lines)
+
 
 # Holds exactly the locators ``search_stores`` exposes on a hit: the
 # ``domain``, the ``file_name`` within it and the ``headings`` that locate the
@@ -1205,6 +1249,21 @@ class StoreClaimSource(BaseModel):
     file_name: str = ""
     #: The headings locating the passage inside the file, outermost first.
     headings: list[str] = []
+
+    def render(self) -> str:
+        """Render the store locator as a prompt-ready inline line.
+
+        :returns: ``domain: ...; file: ...; headings: ...``.
+        """
+        domain = str(self.domain or "").strip() or "(none)"
+        file_name = str(self.file_name or "").strip() or "(none)"
+        headings = [
+            str(heading).strip()
+            for heading in (self.headings or [])
+            if str(heading).strip()
+        ]
+        heading_text = " > ".join(headings) if headings else "(none)"
+        return f"domain: {domain}; file: {file_name}; headings: {heading_text}"
 
 
 # Identity is positional: a claim's integer identity is its position in
@@ -1247,6 +1306,30 @@ class ClaimVerification(BaseModel):
     #: epistemically here; ``tool_output`` restates what a tool returned and
     #: is never verified here.
     origin: Literal["store", "user_supplied", "prior_work", "tool_output"] = "store"
+
+    def render(self, index: int) -> str:
+        """Render one claim verification record as a prompt-ready block.
+
+        :param index: The 1-based position of this claim in its step list.
+        :returns: The rendered claim block.
+        """
+        claim = str(self.claim or "").strip() or "(none)"
+        verdict = str(self.verdict or "").strip() or "unverified"
+        reason = str(self.reason or "").strip() or "(none)"
+        origin = str(self.origin or "").strip() or "(none)"
+        cited_step = int(self.cited_step or 0)
+        user_attribution = str(self.user_attribution or "").strip() or "(none)"
+        quote = str(self.quote or "").strip() or "(none)"
+        source = self.source
+        source_text = source.render() if source is not None else "(none)"
+        return (
+            f"- claim {index}: {claim}\n"
+            f"  verdict: {verdict}; origin: {origin}; "
+            f"cited_step: {cited_step}; "
+            f"user_attribution: {user_attribution}\n"
+            f"  source: {source_text}\n"
+            f"  reason: {reason}; quote: {quote}"
+        )
 
 
 class KleaAgentState(BaseGraphSchema):
@@ -1370,6 +1453,41 @@ class KleaAgentState(BaseGraphSchema):
         return "\n\n".join(
             revision.render() for revision in trim_plan_history(self.plan_history)
         )
+
+    def step_evidence_text(self) -> str:
+        """Render per-step retrieved evidence records as prompt-ready text.
+
+        :returns: The rendered records, or ``""`` when there are none.
+        """
+        if not self.step_evidence:
+            return ""
+        blocks: list[str] = []
+        for step_number in sorted(self.step_evidence):
+            record = self.step_evidence[step_number]
+            blocks.append(record.render(step_number))
+        return "\n\n".join(blocks)
+
+    def claim_verification_text(self) -> str:
+        """Render per-step claim verification records as prompt-ready text.
+
+        :returns: The rendered records, or ``""`` when there are none.
+        """
+        if not self.claim_verification:
+            return ""
+        blocks: list[str] = []
+        for step_number in sorted(self.claim_verification):
+            records = list(self.claim_verification.get(step_number) or [])
+            if not records:
+                continue
+            lines = [f"### Step {step_number}"]
+            for index, record in enumerate(records, start=1):
+                lines.append(record.render(index))
+            blocks.append("\n".join(lines))
+        return "\n\n".join(blocks)
+
+    def corpus_coverage_text(self) -> str:
+        """Return the pre-plan corpus coverage payload, stripped."""
+        return str(self.corpus_coverage or "").strip()
 
     def plan_history_sections(
         self, *, include_current: bool = True

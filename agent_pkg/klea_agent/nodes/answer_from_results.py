@@ -43,102 +43,6 @@ def _slug(text: str, max_len: int = 60) -> str:
     return slug[:max_len].strip("-")
 
 
-def _render_step_evidence(step_evidence: dict[int, Any]) -> str:
-    """Render per-step retrieved evidence records as prompt-ready text.
-
-    :param step_evidence: The state's ``step_evidence`` mapping.
-    :returns: The rendered records, or ``""`` when there are none.
-    """
-    if not step_evidence:
-        return ""
-    blocks: list[str] = []
-    for step_number in sorted(step_evidence):
-        record = step_evidence[step_number]
-        required = bool(getattr(record, "required", True))
-        reason = str(getattr(record, "reason", "") or "").strip() or "(none)"
-        domain = str(getattr(record, "domain", "") or "").strip() or "(none)"
-        attempts = int(getattr(record, "attempts", 0) or 0)
-        lines = [
-            f"### Step {step_number}",
-            (
-                f"required: {required}; domain: {domain}; "
-                f"attempts: {attempts}; reason: {reason}"
-            ),
-        ]
-        evidence = list(getattr(record, "evidence", None) or [])
-        if not evidence:
-            lines.append("- no lookup attempts recorded")
-        for index, attempt in enumerate(evidence, start=1):
-            query = str(getattr(attempt, "query", "") or "").strip() or "(none)"
-            file_name = str(getattr(attempt, "file_name", "") or "").strip() or "(none)"
-            headings = [
-                str(heading).strip()
-                for heading in (getattr(attempt, "headings", None) or [])
-                if str(heading).strip()
-            ]
-            heading_text = " > ".join(headings) if headings else "(none)"
-            failed = bool(getattr(attempt, "failed", False))
-            lines.append(
-                f"- attempt {index}: query: {query}; file: {file_name}; "
-                f"headings: {heading_text}; failed: {failed}"
-            )
-        blocks.append("\n".join(lines))
-    return "\n\n".join(blocks)
-
-
-def _render_claim_verification(claim_verification: dict[int, Any]) -> str:
-    """Render per-step claim verification records as prompt-ready text.
-
-    :param claim_verification: The state's ``claim_verification`` mapping.
-    :returns: The rendered records, or ``""`` when there are none.
-    """
-    if not claim_verification:
-        return ""
-    blocks: list[str] = []
-    for step_number in sorted(claim_verification):
-        records = list(claim_verification.get(step_number) or [])
-        if not records:
-            continue
-        lines = [f"### Step {step_number}"]
-        for index, record in enumerate(records, start=1):
-            claim = str(getattr(record, "claim", "") or "").strip() or "(none)"
-            verdict = str(getattr(record, "verdict", "") or "").strip() or "unverified"
-            reason = str(getattr(record, "reason", "") or "").strip() or "(none)"
-            origin = str(getattr(record, "origin", "") or "").strip() or "(none)"
-            cited_step = int(getattr(record, "cited_step", 0) or 0)
-            user_attribution = (
-                str(getattr(record, "user_attribution", "") or "").strip() or "(none)"
-            )
-            quote = str(getattr(record, "quote", "") or "").strip() or "(none)"
-            source = getattr(record, "source", None)
-            if source is None:
-                source_text = "(none)"
-            else:
-                domain = str(getattr(source, "domain", "") or "").strip() or "(none)"
-                file_name = (
-                    str(getattr(source, "file_name", "") or "").strip() or "(none)"
-                )
-                headings = [
-                    str(heading).strip()
-                    for heading in (getattr(source, "headings", None) or [])
-                    if str(heading).strip()
-                ]
-                heading_text = " > ".join(headings) if headings else "(none)"
-                source_text = (
-                    f"domain: {domain}; file: {file_name}; headings: {heading_text}"
-                )
-            lines.append(
-                f"- claim {index}: {claim}\n"
-                f"  verdict: {verdict}; origin: {origin}; "
-                f"cited_step: {cited_step}; "
-                f"user_attribution: {user_attribution}\n"
-                f"  source: {source_text}\n"
-                f"  reason: {reason}; quote: {quote}"
-            )
-        blocks.append("\n".join(lines))
-    return "\n\n".join(blocks)
-
-
 class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
     """Synthesise the final user-facing reply (ADR-0035).
 
@@ -225,6 +129,7 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
         goal_text = state.goal.goal or "(none)"
         if state.goal.success_criteria:
             goal_text += f"\nSuccess criteria: {state.goal.success_criteria}"
+        scientific = state.mode.resolved == "scientific"
         variables = {
             "query": state.query,
             "outcome": self._outcome(state),
@@ -241,13 +146,16 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
                 "Scientific mode", self._scientific_mode_details(state)
             ),
             "corpus_coverage_block": self._optional_section(
-                "Corpus coverage", self._corpus_coverage_details(state)
+                "Corpus coverage",
+                state.corpus_coverage_text() if scientific else "",
             ),
             "step_evidence_block": self._optional_section(
-                "Retrieved evidence", self._step_evidence_details(state)
+                "Retrieved evidence",
+                state.step_evidence_text() if scientific else "",
             ),
             "claim_verification_block": self._optional_section(
-                "Claim verification", self._claim_verification_details(state)
+                "Claim verification",
+                state.claim_verification_text() if scientific else "",
             ),
         }
         artefact_keys = sorted((state.artefacts or {}).keys())
@@ -285,29 +193,6 @@ class AnswerFromResults(BaseLLMNode[KleaAgentState, AnswerSchema]):
             "verdict `verified` as verified and every claim with verdict "
             "`unverified` (or with no verdict yet) as unverified; never claim a "
             "result is verified when the record does not say so."
-        )
-
-    @staticmethod
-    def _corpus_coverage_details(state: KleaAgentState) -> str:
-        """Return the pre-plan corpus coverage payload, or ``""``."""
-        if state.mode.resolved != "scientific":
-            return ""
-        return str(getattr(state, "corpus_coverage", "") or "").strip()
-
-    @staticmethod
-    def _step_evidence_details(state: KleaAgentState) -> str:
-        """Return the rendered per-step evidence records, or ``""``."""
-        if state.mode.resolved != "scientific":
-            return ""
-        return _render_step_evidence(getattr(state, "step_evidence", None) or {})
-
-    @staticmethod
-    def _claim_verification_details(state: KleaAgentState) -> str:
-        """Return the rendered per-step claim records, or ``""``."""
-        if state.mode.resolved != "scientific":
-            return ""
-        return _render_claim_verification(
-            getattr(state, "claim_verification", None) or {}
         )
 
     def _outcome_details(self, state: KleaAgentState) -> str:

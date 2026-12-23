@@ -19,6 +19,7 @@ from klea_agent.schemas import (
     MAX_CONTINUATION_STEPS,
     MAX_PREVIOUS_PLANS,
     STEP_VERDICT_LABELS,
+    ClaimVerification,
     ContinuationEvidence,
     EvaluationSchema,
     GoalSchema,
@@ -30,8 +31,11 @@ from klea_agent.schemas import (
     ReasoningSchema,
     RouteSchema,
     StepEvaluation,
+    StepEvidence,
+    StepEvidenceRecord,
     StepOutput,
     StepSchema,
+    StoreClaimSource,
     format_call_signature,
     trim_plan_history,
 )
@@ -483,6 +487,153 @@ class TestStepOutputRender:
         assert "n" * 100 in text
         assert "o" * 100 not in text
         assert "1 older artefact omitted" in text
+
+
+class TestEvidenceAndClaimRender:
+    """Model-owned renderers for evidence and claim verification."""
+
+    def test_step_evidence_render_formats_all_fields(self):
+        attempt = StepEvidence(
+            query=" voltage clamp ",
+            file_name="pmc123.txt",
+            headings=[" Intro ", "", "Methods"],
+            failed=True,
+        )
+        assert attempt.render(2) == (
+            "- attempt 2: query: voltage clamp; file: pmc123.txt; "
+            "headings: Intro > Methods; failed: True"
+        )
+
+    def test_step_evidence_render_empty_fields(self):
+        attempt = StepEvidence()
+        assert attempt.render(1) == (
+            "- attempt 1: query: (none); file: (none); headings: (none); failed: False"
+        )
+
+    def test_step_evidence_record_render_without_attempts(self):
+        record = StepEvidenceRecord(required=False, domain="pmc", attempts=0, reason="")
+        assert record.render(3) == (
+            "### Step 3\n"
+            "required: False; domain: pmc; attempts: 0; reason: (none)\n"
+            "- no lookup attempts recorded"
+        )
+
+    def test_step_evidence_record_render_with_attempts(self):
+        record = StepEvidenceRecord(
+            reason="verify mechanism",
+            domain="",
+            attempts=1,
+            evidence=[StepEvidence(query="q", file_name="f.txt")],
+        )
+        rendered = record.render(1)
+        assert rendered.startswith("### Step 1\n")
+        assert (
+            "required: True; domain: (none); attempts: 1; "
+            "reason: verify mechanism" in rendered
+        )
+        assert rendered.endswith(
+            "- attempt 1: query: q; file: f.txt; headings: (none); failed: False"
+        )
+        assert "- no lookup attempts recorded" not in rendered
+
+    def test_step_evidence_record_render_indexes_attempts(self):
+        record = StepEvidenceRecord(
+            evidence=[
+                StepEvidence(query="first"),
+                StepEvidence(query="second", failed=True),
+            ]
+        )
+        rendered = record.render(2)
+        assert "- attempt 1: query: first;" in rendered
+        assert "- attempt 2: query: second;" in rendered
+        assert "failed: True" in rendered
+
+    def test_store_claim_source_render(self):
+        source = StoreClaimSource(
+            domain="pmc",
+            file_name="pmc123.txt",
+            headings=["Results", "Figure 1"],
+        )
+        assert source.render() == (
+            "domain: pmc; file: pmc123.txt; headings: Results > Figure 1"
+        )
+
+    def test_store_claim_source_render_empty_fields(self):
+        assert StoreClaimSource().render() == (
+            "domain: (none); file: (none); headings: (none)"
+        )
+
+    def test_claim_verification_render_with_source(self):
+        record = ClaimVerification(
+            claim="channel opens at -40 mV",
+            verdict="verified",
+            reason="matches source",
+            origin="store",
+            cited_step=1,
+            user_attribution="none",
+            quote="opened at -40 mV",
+            source=StoreClaimSource(
+                domain="pmc",
+                file_name="pmc123.txt",
+                headings=["Results", "Figure 1"],
+            ),
+        )
+        assert record.render(1) == (
+            "- claim 1: channel opens at -40 mV\n"
+            "  verdict: verified; origin: store; cited_step: 1; "
+            "user_attribution: none\n"
+            "  source: domain: pmc; file: pmc123.txt; "
+            "headings: Results > Figure 1\n"
+            "  reason: matches source; quote: opened at -40 mV"
+        )
+
+    def test_claim_verification_render_defaults_unverified_and_no_source(self):
+        record = ClaimVerification(claim="current is 10 pA")
+        assert record.render(2) == (
+            "- claim 2: current is 10 pA\n"
+            "  verdict: unverified; origin: store; cited_step: 0; "
+            "user_attribution: (none)\n"
+            "  source: (none)\n"
+            "  reason: (none); quote: (none)"
+        )
+
+    def test_step_evidence_text_empty_mapping(self):
+        assert KleaAgentState().step_evidence_text() == ""
+
+    def test_step_evidence_text_sorts_steps_and_separates_blocks(self):
+        state = KleaAgentState(
+            step_evidence={
+                2: StepEvidenceRecord(domain="pmc"),
+                1: StepEvidenceRecord(domain="biorxiv"),
+            }
+        )
+        text = state.step_evidence_text()
+        assert text.startswith(
+            "### Step 1\nrequired: True; domain: biorxiv; attempts: 0; reason: (none)"
+        )
+        assert text.index("### Step 1") < text.index("### Step 2")
+        assert "\n\n### Step 2\n" in text
+
+    def test_claim_verification_text_empty_mapping(self):
+        assert KleaAgentState().claim_verification_text() == ""
+
+    def test_claim_verification_text_uses_mapping_key_for_heading(self):
+        state = KleaAgentState(
+            claim_verification={
+                1: [],
+                2: [ClaimVerification(claim="A", step_number=99)],
+            }
+        )
+        text = state.claim_verification_text()
+        assert text.startswith("### Step 2")
+        assert "### Step 1" not in text
+        assert "### Step 99" not in text
+        assert "- claim 1: A" in text
+
+    def test_corpus_coverage_text_strips_payload(self):
+        state = KleaAgentState(corpus_coverage="  3 domains, 42 files  ")
+        assert state.corpus_coverage_text() == "3 domains, 42 files"
+        assert KleaAgentState().corpus_coverage_text() == ""
 
 
 class TestReviewSections:
