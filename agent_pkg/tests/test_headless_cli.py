@@ -42,7 +42,7 @@ class _FakeGraph:
         """Pretend to initialise the graph."""
         return
 
-    async def run_graph_astream_events(self, query, thread_id):
+    async def run_graph_astream_events(self, query, thread_id, *, configurable=None):
         """Yield a single ``complete`` event carrying the answer."""
         yield {"type": "complete", "message_for_user": type(self).answer}
 

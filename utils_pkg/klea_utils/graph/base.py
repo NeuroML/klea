@@ -1252,6 +1252,7 @@ class BaseLangGraph(ABC):
         *,
         extra_state: dict[str, Any] | None = None,
         context: KleaRunContext | dict[str, Any] | None = None,
+        configurable: dict[str, Any] | None = None,
     ) -> str:
         """Run the graph with a simple string query.
 
@@ -1281,8 +1282,12 @@ class BaseLangGraph(ABC):
             need it should use :meth:`run_graph_astream_events` (``context``
             stream events) or the hydration endpoint
             ``GET /chat/{user_id}/{chat_id}/context`` (ADR-0032).
+        :param configurable: Optional extra ``configurable`` keys merged into
+            the run config (e.g. chat identity for server-side commands).
         """
-        config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+        config: RunnableConfig = {
+            "configurable": {"thread_id": thread_id, **(configurable or {})}
+        }
 
         if self.graph is None:
             raise RuntimeError("Graph not compiled. Call setup() first.")
@@ -1402,6 +1407,7 @@ class BaseLangGraph(ABC):
         *,
         extra_state: dict[str, Any] | None = None,
         context: KleaRunContext | dict[str, Any] | None = None,
+        configurable: dict[str, Any] | None = None,
     ):
         """Run the graph and yield structured streaming events.
 
@@ -1461,9 +1467,13 @@ class BaseLangGraph(ABC):
             request).  Ignored when *query* is ``None`` or a ``Command``.
         :param context: Per-run runtime context (ADR-0033), forwarded
             verbatim to the graph run (see :meth:`run_graph_invoke`).
+        :param configurable: Optional extra ``configurable`` keys merged into
+            the run config (e.g. chat identity for server-side commands).
         :yields: Structured event dicts
         """
-        config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
+        config: RunnableConfig = {
+            "configurable": {"thread_id": thread_id, **(configurable or {})}
+        }
 
         if self.graph is None:
             raise RuntimeError("Graph not compiled. Call setup() first.")

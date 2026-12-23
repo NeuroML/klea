@@ -38,7 +38,9 @@ def app(tmp_path):
     mock_graph = AsyncMock()
     mock_graph.run_graph_invoke.return_value = "mock answer"
 
-    async def _astream_events(query, thread_id, *, extra_state=None, context=None):
+    async def _astream_events(
+        query, thread_id, *, extra_state=None, context=None, configurable=None
+    ):
         yield {"type": "progress", "node": "Mocking"}
         yield {"type": "complete", "message_for_user": "mock answer"}
 
@@ -78,6 +80,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_awaited_once_with(
             "hello",
             "user_test-user:chat_test-chat",
+            configurable={"chat_name": "Test Chat", "chat_id": "test-chat"},
             extra_state=None,
             context={"model_overrides": {}},
         )
@@ -96,6 +99,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_called_once_with(
             "hello",
             "user_test-user:chat_ov-chat",
+            configurable={"chat_name": "Ov Chat", "chat_id": "ov-chat"},
             extra_state=None,
             context={"model_overrides": {"chat": {"model": "ollama:qwen3"}}},
         )
@@ -118,6 +122,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_called_once_with(
             "hello",
             "user_u:chat_c-ctx",
+            configurable={"chat_name": "C Ctx", "chat_id": "c-ctx"},
             extra_state=None,
             context={
                 "model_overrides": {},
@@ -202,7 +207,9 @@ class TestChat:
         """Graph error during streaming yields an error SSE event."""
         self.logger.info("Injecting error into run_graph_astream_events")
 
-        async def _broken_stream(query, thread_id, *, extra_state=None, context=None):
+        async def _broken_stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             raise RuntimeError("stream broken")
             yield  # pragma: no cover
 
@@ -234,7 +241,9 @@ class TestChat:
         """A failed run still records the user turn (retryable), not an answer."""
         self.logger.info("Injecting error into run_graph_astream_events")
 
-        async def _broken_stream(query, thread_id, *, extra_state=None, context=None):
+        async def _broken_stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             raise RuntimeError("stream broken")
             yield  # pragma: no cover
 
@@ -296,6 +305,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_awaited_once_with(
             "hello",
             "user_u:chat_c-no-options",
+            configurable={"chat_name": "C No Options", "chat_id": "c-no-options"},
             extra_state=None,
             context={"model_overrides": {}},
         )
@@ -316,6 +326,7 @@ class TestChat:
         app.state.graph.run_graph_invoke.assert_awaited_once_with(
             "hello",
             "user_u:chat_c-empty-options",
+            configurable={"chat_name": "C Empty Options", "chat_id": "c-empty-options"},
             extra_state=None,
             context={"model_overrides": {}},
         )

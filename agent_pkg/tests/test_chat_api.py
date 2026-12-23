@@ -38,7 +38,9 @@ def app(tmp_path):
     mock_graph = AsyncMock()
     mock_graph.run_graph_invoke.return_value = "mock answer"
 
-    async def _astream_events(query, thread_id, *, extra_state=None, context=None):
+    async def _astream_events(
+        query, thread_id, *, extra_state=None, context=None, configurable=None
+    ):
         yield {"type": "progress", "node": "Mocking"}
         # Emit the same session-context event the real graph's streamer
         # produces from state (ADR-0032), so the endpoint plumbing
@@ -85,6 +87,7 @@ class TestChat:
             "user_test-user:chat_test-chat",
             extra_state={},
             context={"model_overrides": {}},
+            configurable={"chat_name": "Test Chat", "chat_id": "test-chat"},
         )
         self.logger.info("Verified run_graph_invoke was called with correct args")
 
@@ -187,6 +190,7 @@ class TestChat:
             "user_u:chat_c-mode",
             extra_state={"mode": {"requested": "scientific"}},
             context={"model_overrides": {}},
+            configurable={"chat_name": "C Mode", "chat_id": "c-mode"},
         )
 
     async def test_query_passes_client_context(self, client, app, tmp_path):
@@ -218,6 +222,7 @@ class TestChat:
                     "disabled_stores": [],
                 },
             },
+            configurable={"chat_name": "C Ctx", "chat_id": "c-ctx"},
         )
 
     async def test_client_context_rejected_from_non_loopback(self, app, tmp_path):
@@ -257,6 +262,7 @@ class TestChat:
             "user_u:chat_c-access",
             extra_state={"access_level": "read_only"},
             context={"model_overrides": {}},
+            configurable={"chat_name": "C Access", "chat_id": "c-access"},
         )
 
     async def test_query_rejects_unknown_access_level(self, client):
@@ -296,6 +302,7 @@ class TestChat:
                     "chat": {"model": "ollama:qwen3", "temperature": 0.5}
                 }
             },
+            configurable={"chat_name": "Ov Chat", "chat_id": "ov-chat"},
         )
 
     async def test_query_stream_emits_context_event(self, client):
@@ -323,7 +330,9 @@ class TestChat:
         """Graph error during streaming yields an error SSE event."""
         self.logger.info("Injecting error into run_graph_astream_events")
 
-        async def _broken_stream(query, thread_id, *, extra_state=None, context=None):
+        async def _broken_stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             raise RuntimeError("stream broken")
             yield  # pragma: no cover
 
@@ -355,7 +364,9 @@ class TestChat:
         """A failed run still records the user turn (retryable), not an answer."""
         self.logger.info("Injecting error into run_graph_astream_events")
 
-        async def _broken_stream(query, thread_id, *, extra_state=None, context=None):
+        async def _broken_stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             raise RuntimeError("stream broken")
             yield  # pragma: no cover
 
@@ -385,7 +396,9 @@ class TestChat:
         """POST /query/stream with resume=true invokes the graph with None."""
         seen: dict = {}
 
-        async def _capture(query, thread_id, *, extra_state=None, context=None):
+        async def _capture(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             seen["query"] = query
             yield {"type": "complete", "message_for_user": "resumed answer"}
 
@@ -423,6 +436,7 @@ class TestChat:
             "user_u:chat_r1",
             extra_state={},
             context={"model_overrides": {}},
+            configurable={"chat_name": "R1", "chat_id": "r1"},
         )
 
     async def test_query_rejects_query_with_resume(self, client):
@@ -554,6 +568,7 @@ class TestChat:
             "user_u:chat_c-opt-mode",
             extra_state={"mode": {"requested": "scientific"}},
             context={"model_overrides": {}},
+            configurable={"chat_name": "C Opt Mode", "chat_id": "c-opt-mode"},
         )
 
     async def test_query_maps_access_level_option(self, client, app):
@@ -572,6 +587,7 @@ class TestChat:
             "user_u:chat_c-opt-access",
             extra_state={"access_level": "read_only"},
             context={"model_overrides": {}},
+            configurable={"chat_name": "C Opt Access", "chat_id": "c-opt-access"},
         )
 
     async def test_query_options_override_sugar_fields(self, client, app):
@@ -595,6 +611,7 @@ class TestChat:
                 "access_level": "full",
             },
             context={"model_overrides": {}},
+            configurable={"chat_name": "C Opt Override", "chat_id": "c-opt-override"},
         )
 
     async def test_query_rejects_unknown_option(self, client):

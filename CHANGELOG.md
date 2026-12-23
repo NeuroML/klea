@@ -22,6 +22,7 @@
 
 ### Added
 
+- `/plan` markdown and Mermaid exports are now named after the chat (`<chat-name>-plan.md` / `<chat-name>-plan.mmd`) like `/export`, falling back to `klea-session-plan` when the chat has no name.
 - The TUI `/stores` command now lists the configured stores with their descriptions (`/stores list`) and can remove or re-enable individual stores for the session (`/stores remove`, `/stores enable`).
 - `/plan markdown` exports now include each step's evidence and claims when running in scientific mode.
 - Scientific mode: the claim-verification state groundwork now exists, with claim records per plan step and their reset at a task boundary.

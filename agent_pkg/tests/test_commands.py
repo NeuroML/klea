@@ -1391,9 +1391,14 @@ class TestPlanCommand:
         assert not target.exists()
 
     @pytest.mark.asyncio
-    async def test_default_markdown_goes_to_the_project_root(self, tmp_path):
+    async def test_default_markdown_goes_to_the_project_root(
+        self, tmp_path, monkeypatch
+    ):
         # The default location is the session project root (the directory
         # ``/export`` writes to), not the client's working directory.
+        monkeypatch.setattr(
+            "klea_agent.commands._current_chat_name", lambda: "My-session"
+        )
         root = tmp_path / "root"
         root.mkdir()
         state = _plan_state("/plan markdown")
@@ -1401,11 +1406,8 @@ class TestPlanCommand:
         cast(Any, state).goal = _goal()
         node = _agent_node([])
         updates = await node.execute(state)
-        exports = sorted(root.glob("*-plan.md"))
-        assert len(exports) == 1
-        exported = exports[0]
-        assert exported.parent == root
-        assert exported.name.endswith("-plan.md")
+        exported = root / "My-session-plan.md"
+        assert exported.is_file()
         assert "Collect the inputs" in exported.read_text()
         assert str(exported) in updates["message_for_user"]
 
@@ -1416,16 +1418,51 @@ class TestPlanCommand:
         # With no project root in the state the command falls back to the
         # process working directory (the same place the TUI ``/export`` uses).
         monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            "klea_agent.commands._current_chat_name", lambda: "My-session"
+        )
         state = _plan_state("/plan markdown")
         cast(Any, state).goal = _goal()
         node = _agent_node([])
         updates = await node.execute(state)
-        exports = sorted(Path.cwd().glob("*-plan.md"))
-        assert len(exports) == 1
-        exported = exports[0]
-        assert exported.parent == Path.cwd()
-        assert exported.name.endswith("-plan.md")
+        exported = Path.cwd() / "My-session-plan.md"
+        assert exported.is_file()
         assert "Collect the inputs" in exported.read_text()
+        assert str(exported) in updates["message_for_user"]
+
+    @pytest.mark.asyncio
+    async def test_default_filename_falls_back_without_a_chat_name(
+        self, tmp_path, monkeypatch
+    ):
+        # An empty chat name falls back to the ``/export`` stem, so the file
+        # is still named (never a bare ``plan.md``).
+        monkeypatch.setattr("klea_agent.commands._current_chat_name", lambda: "")
+        state = _plan_state("/plan markdown")
+        state.project_root = str(tmp_path)
+        cast(Any, state).goal = _goal()
+        node = _agent_node([])
+        updates = await node.execute(state)
+        exported = tmp_path / "klea-session-plan.md"
+        assert exported.is_file()
+        assert "Collect the inputs" in exported.read_text()
+        assert str(exported) in updates["message_for_user"]
+
+    @pytest.mark.asyncio
+    async def test_default_mermaid_uses_the_chat_name(self, tmp_path, monkeypatch):
+        # The Mermaid export defaults to the chat name and cross-references
+        # the Markdown file of the same name.
+        monkeypatch.setattr(
+            "klea_agent.commands._current_chat_name", lambda: "My-session"
+        )
+        state = _plan_state("/plan mermaid")
+        state.project_root = str(tmp_path)
+        cast(Any, state).goal = _goal()
+        node = _agent_node([])
+        updates = await node.execute(state)
+        exported = tmp_path / "My-session-plan.mmd"
+        assert exported.is_file()
+        content = exported.read_text()
+        assert "My-session-plan.md" in content
         assert str(exported) in updates["message_for_user"]
         exported.unlink()
 

@@ -132,6 +132,37 @@ class TestRunQueryContext:
             "user_u:chat_c",
             extra_state=None,
             context={"model_overrides": {}},
+            configurable={"chat_name": "C", "chat_id": "c"},
+        )
+
+    async def test_configurable_carries_the_chat_title(self, store, graph):
+        """The run config carries the session title and chat id."""
+        store.create_chat("u", "c", "Known Chat")
+
+        await chat_core.run_query(
+            _make_request(store, graph), query="q", user_id="u", chat_id="c"
+        )
+        graph.run_graph_invoke.assert_awaited_once_with(
+            "q",
+            "user_u:chat_c",
+            extra_state=None,
+            context={"model_overrides": {}},
+            configurable={"chat_name": "Known Chat", "chat_id": "c"},
+        )
+
+    async def test_configurable_falls_back_to_chat_id(self, store, graph, monkeypatch):
+        """An empty stored title falls back to the chat id."""
+        monkeypatch.setattr(store, "aget_chat", AsyncMock(return_value={"title": ""}))
+
+        await chat_core.run_query(
+            _make_request(store, graph), query="q", user_id="u", chat_id="c"
+        )
+        graph.run_graph_invoke.assert_awaited_once_with(
+            "q",
+            "user_u:chat_c",
+            extra_state=None,
+            context={"model_overrides": {}},
+            configurable={"chat_name": "c", "chat_id": "c"},
         )
 
     async def test_stored_overrides_ride_context(self, store, graph):
@@ -147,6 +178,7 @@ class TestRunQueryContext:
             "user_u:chat_c",
             extra_state=None,
             context={"model_overrides": {"chat": {"model": "ollama:qwen3"}}},
+            configurable={"chat_name": "C", "chat_id": "c"},
         )
 
     async def test_context_fields_merged_with_overrides(self, store, graph):
@@ -170,6 +202,7 @@ class TestRunQueryContext:
                 "locale": "en",
                 "project_root": "/x",
             },
+            configurable={"chat_name": "C", "chat_id": "c"},
         )
 
     async def test_client_context_rides_runtime_context(self, store, graph, tmp_path):
@@ -190,6 +223,7 @@ class TestRunQueryContext:
             "q",
             "user_u:chat_c",
             extra_state=None,
+            configurable={"chat_name": "C", "chat_id": "c"},
             context={
                 "model_overrides": {},
                 "client_context": {
@@ -236,7 +270,9 @@ class TestRunQueryContext:
         """stream_response forwards the same assembled context to the graph."""
         seen: dict = {}
 
-        async def _capture(query, thread_id, *, extra_state=None, context=None):
+        async def _capture(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             seen["context"] = context
             yield {"type": "complete", "message_for_user": "answer"}
 
@@ -270,7 +306,9 @@ class TestStreamResponseResume:
     async def test_persists_user_row_on_start(self, store, graph):
         """The user turn is recorded when the run starts, even if it fails."""
 
-        async def _boom(query, thread_id, *, extra_state=None, context=None):
+        async def _boom(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             raise RuntimeError("boom")
             yield  # pragma: no cover
 
@@ -289,7 +327,9 @@ class TestStreamResponseResume:
         """A resume run passes ``None`` and writes no user row."""
         seen: dict = {}
 
-        async def _capture(query, thread_id, *, extra_state=None, context=None):
+        async def _capture(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             seen["query"] = query
             yield {"type": "complete", "message_for_user": "answer"}
 
@@ -308,7 +348,9 @@ class TestStreamResponseResume:
         cwd = tmp_path / "project"
         cwd.mkdir()
 
-        async def _capture(query, thread_id, *, extra_state=None, context=None):
+        async def _capture(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             seen["context"] = context
             yield {"type": "complete", "message_for_user": "answer"}
 
@@ -328,7 +370,9 @@ class TestStreamResponseResume:
         """An EmptyInputError on resume yields a non-resumable error frame."""
         from langgraph.errors import EmptyInputError
 
-        async def _empty(query, thread_id, *, extra_state=None, context=None):
+        async def _empty(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             raise EmptyInputError("no input")
             yield  # pragma: no cover
 
@@ -360,7 +404,9 @@ class TestStreamResponseToolBlocks:
 
     @staticmethod
     def _tool_stream(entries: list[dict]):
-        async def _stream(query, thread_id, *, extra_state=None, context=None):
+        async def _stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             yield {"type": "tool", "node": "Running tools", "data": {"tools": entries}}
             yield {"type": "complete", "message_for_user": "done"}
 
@@ -425,7 +471,9 @@ class TestStreamResponseNotices:
 
     @staticmethod
     def _notice_stream():
-        async def _stream(query, thread_id, *, extra_state=None, context=None):
+        async def _stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             yield {
                 "type": "notice",
                 "node": "Evaluating",
@@ -460,7 +508,9 @@ class TestStreamResponseEventPersistence:
     async def test_persists_query_marker_and_pane_events_only(self, store, graph):
         """A new turn stores a query marker then the pane events; others skip."""
 
-        async def _stream(query, thread_id, *, extra_state=None, context=None):
+        async def _stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             yield {"type": "progress", "node": "Plan", "data": {"heading": "Plan"}}
             yield {"type": "inspect", "node": "Plan", "data": {"summary": "s"}}
             yield {"type": "state", "node": "Plan", "data": {"key": "plan"}}
@@ -485,7 +535,9 @@ class TestStreamResponseEventPersistence:
     async def test_resume_writes_no_marker(self, store, graph):
         """A resume/answer run continues the section: no new marker."""
 
-        async def _stream(query, thread_id, *, extra_state=None, context=None):
+        async def _stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             yield {"type": "inspect", "node": "Plan", "data": {"summary": "s"}}
             yield {"type": "complete", "message_for_user": "done"}
 
@@ -501,7 +553,9 @@ class TestStreamResponseEventPersistence:
         """An error mid-run still flushes the pane events collected so far."""
         seen = {"emitted": False}
 
-        async def _stream(query, thread_id, *, extra_state=None, context=None):
+        async def _stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             seen["emitted"] = True
             yield {"type": "inspect", "node": "Plan", "data": {"summary": "s"}}
             raise RuntimeError("boom")
@@ -534,7 +588,9 @@ class TestStreamResponseHeartbeat:
         """A slow node yields pings, then ``complete``; no event is lost."""
         monkeypatch.setattr(chat_core, "HEARTBEAT_INTERVAL_SECONDS", 0.05)
 
-        async def _slow(query, thread_id, *, extra_state=None, context=None):
+        async def _slow(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             yield {
                 "type": "progress",
                 "node": "Running tools",
@@ -559,7 +615,9 @@ class TestStreamResponseHeartbeat:
         """A node that completes quickly emits no heartbeat."""
         monkeypatch.setattr(chat_core, "HEARTBEAT_INTERVAL_SECONDS", 10.0)
 
-        async def _fast(query, thread_id, *, extra_state=None, context=None):
+        async def _fast(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             yield {"type": "complete", "message_for_user": "done"}
 
         graph.run_graph_astream_events = _fast
@@ -740,7 +798,9 @@ class TestHitlInterrupts:
     async def test_stream_interrupt_persists_question(self, store):
         graph, _ = _hitl_graph(before=(), after=[])
 
-        async def _stream(query, thread_id, *, extra_state=None, context=None):
+        async def _stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             yield {
                 "type": "interrupt",
                 "node": "Awaiting input",
@@ -764,7 +824,9 @@ class TestHitlInterrupts:
         graph, _ = _hitl_graph(before=[self._blocked()], after=[])
         seen: dict = {}
 
-        async def _stream(query, thread_id, *, extra_state=None, context=None):
+        async def _stream(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             seen["input"] = query
             yield {"type": "complete", "message_for_user": "done"}
 
@@ -960,7 +1022,9 @@ class TestSingleFlightAndCancel:
         started = asyncio.Event()
         release = asyncio.Event()
 
-        async def _events(query, thread_id, *, extra_state=None, context=None):
+        async def _events(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             started.set()
             await release.wait()
             yield {"type": "complete", "message_for_user": "answer"}
@@ -993,7 +1057,9 @@ class TestSingleFlightAndCancel:
         """A streamed run can be cancelled and the thread reused."""
         started = asyncio.Event()
 
-        async def _events(query, thread_id, *, extra_state=None, context=None):
+        async def _events(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             started.set()
             await asyncio.sleep(10)
             yield {"type": "complete", "message_for_user": "answer"}
@@ -1048,7 +1114,9 @@ class TestStreamResponseStoppedTools:
 
     @staticmethod
     def _stream(events: list[dict], started: asyncio.Event, *, finish: bool):
-        async def _events(query, thread_id, *, extra_state=None, context=None):
+        async def _events(
+            query, thread_id, *, extra_state=None, context=None, configurable=None
+        ):
             for event in events:
                 yield event
             started.set()

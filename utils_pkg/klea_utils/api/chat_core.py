@@ -264,6 +264,27 @@ async def _heartbeat(
 # ---------------------------------------------------------------------------
 
 
+async def _session_chat_name(store: Any, user_id: str, chat_id: str) -> str:
+    """Return the chat's display name for export filenames.
+
+    Reads the stored title from the session store and falls back to *chat_id*
+    when the chat row is missing or untitled.  The lookup is best-effort: a
+    failure must never break a run, so it degrades to the chat id.
+
+    :param store: The session store.
+    :param user_id: Persistent user identifier.
+    :param chat_id: Chat conversation identifier.
+    :returns: A non-empty chat name.
+    """
+    try:
+        chat = await store.aget_chat(user_id, chat_id)
+    except Exception as e:  # noqa: BLE001 - chat identity is best-effort
+        logger.warning("chat name lookup failed for %s:%s: %s", user_id, chat_id, e)
+        chat = None
+    title = str((chat or {}).get("title") or "").strip()
+    return title or chat_id
+
+
 async def run_query(
     request: Request,
     *,
@@ -358,6 +379,9 @@ async def run_query(
     # checkpointed, but no chat rows are written.
     ephemeral_command = _command_persist_mode(graph, query) is False
     await store.acreate_chat(user_id, chat_id)
+    chat_name = await _session_chat_name(store, user_id, chat_id)
+    run_configurable: dict[str, Any] = {"chat_name": chat_name, "chat_id": chat_id}
+    logger.debug(f"run_query: {chat_name = } {chat_id = }")
     if user_turn and not ephemeral_command:
         # Record the user turn when the run starts (not only on success), so
         # a turn that fails mid-run is still visible and retryable.
@@ -397,6 +421,7 @@ async def run_query(
             thread_id,
             extra_state=extra_state,
             context=context,
+            configurable=run_configurable,
         )
         pending = await _pending_interrupts(graph, thread_id)
         if pending:
@@ -543,6 +568,9 @@ async def stream_response(
     # A command turn is ephemeral by default (ADR-0047); see run_query.
     ephemeral_command = _command_persist_mode(graph, query) is False
     await store.acreate_chat(user_id, chat_id)
+    chat_name = await _session_chat_name(store, user_id, chat_id)
+    run_configurable: dict[str, Any] = {"chat_name": chat_name, "chat_id": chat_id}
+    logger.debug(f"stream_response: {chat_name = } {chat_id = }")
     if user_turn and not ephemeral_command:
         # Record the user turn when the run starts (not on completion), so a
         # turn that fails mid-run is still visible and retryable; the
@@ -600,6 +628,7 @@ async def stream_response(
                 thread_id,
                 extra_state=extra_state,
                 context=context,
+                configurable=run_configurable,
             )
             events = raw_events if enrich is None else enrich(raw_events)
             # Keep the SSE connection warm while a long-running node (e.g. a

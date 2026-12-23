@@ -698,11 +698,11 @@ _PLAN_SUFFIXES: dict[str, str] = {"markdown": "md", "mermaid": "mmd"}
 
 
 def _plan_slug(state: BaseModel) -> str:
-    """Return the base name used for a plan export file.
+    """Return the base name used for a plan export title.
 
     The goal is the only user-facing name the graph state carries, so it
-    becomes the filename stem: one line, bounded, and made filesystem-safe by
-    :func:`klea_utils.ui.export.export_filename` in :func:`_plan_filename`.
+    becomes the document title: one line and bounded.  The default filename is
+    derived from the chat name by :func:`_plan_filename` instead.
 
     :param state: The graph state.
     :returns: The bounded goal text (possibly empty).
@@ -711,15 +711,39 @@ def _plan_slug(state: BaseModel) -> str:
     return truncate_plan_goal(getattr(goal, "goal", "") or "", max_chars=40)
 
 
-def _plan_filename(state: BaseModel, verb: str) -> str:
-    """Return the export filename for *verb*, e.g. ``fix-the-bug-plan.md``.
+def _current_chat_name() -> str:
+    """Return the active chat's name from the per-run LangGraph config.
 
-    :param state: The graph state.
+    Mirrors :func:`klea_utils.nodes.base._current_session_id`: the API puts
+    the chat's display title (or its id when untitled) in ``configurable`` for
+    the run so server-side commands can name exports after the session.
+
+    :returns: The chat name/id, or ``""`` outside a run.
+    """
+    try:
+        from langgraph.config import get_config
+
+        config = get_config()
+    except Exception:  # noqa: BLE001 - no run context (e.g. unit tests)
+        return ""
+    configurable = (config or {}).get("configurable", {}) or {}
+    return str(configurable.get("chat_name") or configurable.get("chat_id") or "")
+
+
+def _plan_filename(verb: str, *, chat_name: str = "") -> str:
+    """Return the export filename for *verb*, e.g. ``My-session-plan.md``.
+
+    Mirrors the ``/export`` filename: the stem is the sanitised chat name
+    (falling back to ``klea-session`` when the name is empty or has no usable
+    characters) with a ``-plan`` suffix, and *verb* selects the extension.
+
     :param verb: ``markdown`` or ``mermaid``.
-    :returns: A filesystem-safe ``<slug>-plan.<ext>`` filename.
+    :param chat_name: The active chat's name (empty to fall back).
+    :returns: A filesystem-safe ``<chat-name>-plan.<ext>`` filename.
     """
     suffix = _PLAN_SUFFIXES.get(verb, "md")
-    return export_filename(f"{_plan_slug(state)}-plan", suffix=suffix)
+    stem = export_filename(chat_name).removesuffix(".md")
+    return export_filename(f"{stem}-plan", suffix=suffix)
 
 
 def _plan_output_dir(state: BaseModel) -> Path:
@@ -735,7 +759,7 @@ def _plan_output_dir(state: BaseModel) -> Path:
     return Path(base).expanduser()
 
 
-def _plan_target(state: BaseModel, verb: str, arg: str) -> Path:
+def _plan_target(state: BaseModel, verb: str, arg: str, *, chat_name: str = "") -> Path:
     """Return the file a ``/plan markdown|mermaid`` export writes.
 
     An explicit *arg* overrides the default location: a path that names an
@@ -746,21 +770,23 @@ def _plan_target(state: BaseModel, verb: str, arg: str) -> Path:
     :param state: The graph state.
     :param verb: ``markdown`` or ``mermaid``.
     :param arg: The user-supplied path argument (``""`` for the default).
+    :param chat_name: The active chat's name (used for the generated filename).
     :returns: The target file path.
     """
-    filename = _plan_filename(state, verb)
     if not arg:
-        return _plan_output_dir(state) / filename
+        return _plan_output_dir(state) / _plan_filename(verb, chat_name=chat_name)
     candidate = Path(arg).expanduser()
     if not is_absolute_path(candidate):
         base = getattr(state, "project_root", "") or Path.cwd()
         candidate = Path(base).expanduser() / candidate
     if arg.rstrip().endswith(("/", "\\")) or candidate.is_dir():
-        return candidate / filename
+        return candidate / _plan_filename(verb, chat_name=chat_name)
     return candidate
 
 
-def _handle_plan(state: BaseModel, parsed: ParsedCommand) -> GraphCommandResult:
+def _handle_plan(
+    state: BaseModel, parsed: ParsedCommand, *, chat_name: str = ""
+) -> GraphCommandResult:
     """Handle ``/plan``: report the plan, or export it to a file.
 
     With no verb it reports the plan's status, progress and version, plus the
@@ -769,15 +795,21 @@ def _handle_plan(state: BaseModel, parsed: ParsedCommand) -> GraphCommandResult:
     concise flowchart that cross-references it
     (:func:`klea_agent.plan_export.plan_mermaid`).  Both resolve their target
     via :func:`_plan_target` -- the project root by default, an explicit path
-    argument when given -- write UTF-8, and report the absolute path.
+    argument when given -- write UTF-8, and report the absolute path.  The
+    default filename is derived from the active chat's name, matching
+    ``/export``.
 
     An absent plan, a plan with no steps, an unknown verb and a failed write
     are reported as clean messages rather than raised.
 
     :param state: The graph state.
     :param parsed: The parsed command (its ``verb`` selects the action).
+    :param chat_name: The active chat's name (resolved from the run config
+        when empty).
     :returns: The command result.
     """
+    if not chat_name:
+        chat_name = _current_chat_name()
     verb = parsed.verb
     plan = getattr(state, "plan", None)
     steps = list(getattr(plan, "step_list", []) or [])
@@ -824,7 +856,7 @@ def _handle_plan(state: BaseModel, parsed: ParsedCommand) -> GraphCommandResult:
         )
 
     arg = " ".join(parsed.args).strip()
-    target = _plan_target(state, verb, arg)
+    target = _plan_target(state, verb, arg, chat_name=chat_name)
     title = _plan_slug(state)
     if verb == "markdown":
         document = plan_markdown(
@@ -839,7 +871,7 @@ def _handle_plan(state: BaseModel, parsed: ParsedCommand) -> GraphCommandResult:
         document = plan_mermaid(
             plan,
             title=title,
-            markdown_name=_plan_filename(state, "markdown"),
+            markdown_name=_plan_filename("markdown", chat_name=chat_name),
         )
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
