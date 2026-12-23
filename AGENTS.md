@@ -125,10 +125,12 @@ callers delegate the actual build and test steps to
 and `./eval_pkg[dev]` -> `ollama pull qwen3:0.6b` and `ollama pull bge-m3` ->
 `bash scripts/run_tests.sh` -> `ruff check . --exit-zero` is defined once.
 
-Both callers run a single parallel matrix job over `ubuntu-latest`,
-`macos-latest` and `windows-latest` on Python 3.14 only, with no Ubuntu-first
-ordering and no `needs`-gated OS jobs.  Other pushes do not run these
-workflows.
+Both callers run a single parallel matrix job on Python 3.14 only, with no
+Ubuntu-first ordering and no `needs`-gated OS jobs: `ubuntu-latest` and
+`windows-latest` run for every trigger, while `macos-latest` is added only for
+pushes (including merges) to `refs/heads/main` in `ci.yml`, because hosted
+macOS runners are unreliable.  `ci-development.yml` never sees a push to main,
+so it runs Ubuntu and Windows only.  Other pushes do not run these workflows.
 
 `.github/workflows/ruff.yml`: changed-files lint on PRs, on `ubuntu-latest`
 only.
