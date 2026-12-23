@@ -897,7 +897,7 @@ class TestSessionLabel:
         from klea_utils.ui.tui import app as tui_app
 
         async def _refuse(*args, **kwargs):
-            return False
+            return ui_client.DeleteChatResult(False, "active_run")
 
         monkeypatch.setattr(ui_client, "delete_chat_on_server", _refuse)
         original_chats = dict(ui_state.chats)

@@ -514,16 +514,39 @@ async def create_chat_on_server(server_url: str, user_id: str, chat_id: str) -> 
         logger.warning("Failed to create chat on server: %s", e)
 
 
+class DeleteChatResult:
+    """Outcome of :func:`delete_chat_on_server`.
+
+    Falsy on any failure, so a caller that only tests success/failure keeps
+    working.  ``reason`` reports why a delete was refused so a frontend can
+    show the actual cause instead of guessing from cached chat flags:
+    ``"active_run"`` / ``"open_elsewhere"`` (the server's 409 refusals),
+    ``"refused"`` (another 409) or ``"failed"`` (transport or other error).
+    """
+
+    __slots__ = ("deleted", "reason")
+
+    def __init__(self, deleted: bool, reason: str = "") -> None:
+        self.deleted = deleted
+        self.reason = reason
+
+    def __bool__(self) -> bool:
+        return self.deleted
+
+    def __repr__(self) -> str:
+        return f"DeleteChatResult(deleted={self.deleted!r}, reason={self.reason!r})"
+
+
 async def delete_chat_on_server(
     server_url: str, user_id: str, chat_id: str, *, client_id: str = ""
-) -> bool:
+) -> DeleteChatResult:
     """DELETE the chat on the server.
 
     :param client_id: Optional per-client identity used by the server's
         open-elsewhere presence guard.
-    :return: ``True`` when the server accepted the deletion, else ``False``
-        (including a 409 refusal while a run is active or the chat is open
-        elsewhere).
+    :return: The outcome; truthy when the server accepted the deletion.  A
+        409 refusal carries the server's reason (``"active_run"`` or
+        ``"open_elsewhere"``) so the caller need not guess from local state.
     """
     logger.debug("DELETE /chat/%s/%s", user_id, chat_id)
     try:
@@ -534,8 +557,18 @@ async def delete_chat_on_server(
             )
             logger.debug("status=%d", resp.status_code)
             if 200 <= resp.status_code < 300:
-                return True
+                return DeleteChatResult(True)
             if resp.status_code == 409:
+                try:
+                    detail = str(resp.json().get("detail", "")).lower()
+                except Exception:  # noqa: BLE001
+                    detail = ""
+                if "active run" in detail:
+                    reason = "active_run"
+                elif "another session" in detail:
+                    reason = "open_elsewhere"
+                else:
+                    reason = "refused"
                 logger.warning(
                     "Server refused to delete chat %s for user %s: %s",
                     chat_id,
@@ -543,16 +576,17 @@ async def delete_chat_on_server(
                     resp.text,
                 )
             else:
+                reason = "failed"
                 logger.warning(
                     "Failed to delete chat %s for user %s: HTTP %s",
                     chat_id,
                     user_id,
                     resp.status_code,
                 )
-            return False
+            return DeleteChatResult(False, reason)
     except Exception as e:  # noqa: BLE001
         logger.warning("Failed to delete chat on server: %s", e)
-        return False
+        return DeleteChatResult(False, "failed")
 
 
 async def rename_chat_on_server(

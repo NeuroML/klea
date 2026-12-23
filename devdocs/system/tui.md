@@ -338,11 +338,13 @@ enforcement point for each:
   `[active]` marker, and deleting it is refused.  A chat that is merely open in
   another frontend session (no live run) carries an `[in use]` marker instead;
   when both apply, `[active]` takes precedence over `[in use]`.  The picker
-  keeps the chat and notifies why the delete was refused: "This chat has an
-  active run. Stop it before deleting." when `active` is set, or "This chat is
-  open in another session. Close it there before deleting." when it is open
-  elsewhere.  The server returns `409` from `DELETE /chat/{user_id}/{chat_id}`
-  in both cases.
+  keeps the chat and notifies why the delete was refused from the server's
+  `409` detail (`delete_chat_on_server` returns a `DeleteChatResult` carrying
+  `reason`): `active_run` maps to "This chat has an active run. Stop it before
+  deleting." and `open_elsewhere` to "This chat is open in another session.
+  Close it there before deleting."  Any other failure keeps the chat and warns
+  that deletion failed instead of misreporting an active run.  The server
+  returns `409` from `DELETE /chat/{user_id}/{chat_id}` in both refusal cases.
 
   Open-chat presence is tracked per TUI process: the app mints one client id
   (`uuid.uuid4().hex`) at startup and sends it as the `X-Klea-Client-Id`

@@ -524,7 +524,9 @@ async def test_tui_delete_refused_when_chat_open_elsewhere(
     notes: list[str] = []
 
     async def _refuse(server_url, user_id, chat_id, *, client_id=""):
-        return False
+        from klea_utils.ui.client import DeleteChatResult
+
+        return DeleteChatResult(False, "open_elsewhere")
 
     monkeypatch.setattr("klea_utils.ui.client.delete_chat_on_server", _refuse)
     async with app.run_test() as pilot:

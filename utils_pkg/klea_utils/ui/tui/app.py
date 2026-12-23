@@ -1149,7 +1149,7 @@ class KleaTuiApp(App[None]):
         """
         # Lazy: httpx and the server client are only needed for a live server.
         from klea_utils.ui.client import delete_chat_on_server, fetch_chats
-        from klea_utils.ui.state import chats, ensure_chat
+        from klea_utils.ui.state import chats
 
         deleted = await delete_chat_on_server(
             self.ctx.server_url,
@@ -1158,14 +1158,16 @@ class KleaTuiApp(App[None]):
             client_id=self._client_id,
         )
         if not deleted:
-            chat = ensure_chat(self.ctx.user_id, chat_id)
-            if chat.get("open_elsewhere"):
+            reason = getattr(deleted, "reason", "")
+            if reason == "open_elsewhere":
                 message = (
                     "This chat is open in another session. "
                     "Close it there before deleting."
                 )
-            else:
+            elif reason == "active_run":
                 message = "This chat has an active run. Stop it before deleting."
+            else:
+                message = f"Failed to delete chat {chat_id!r}."
             self.notify(message, severity="warning")
             return
         chats.pop(f"{self.ctx.user_id}:{chat_id}", None)
