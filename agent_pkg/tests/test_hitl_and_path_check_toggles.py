@@ -344,6 +344,34 @@ async def test_init_falls_back_to_documented_defaults(monkeypatch, tmp_path):
     assert update["hitl_enabled"] == parse_hitl_enabled(None)
 
 
+@pytest.mark.parametrize("mode", ["strict", "declared", "off"])
+def test_toggle_handler_accepts_a_parsed_command(monkeypatch, mode):
+    """``/pathcheck`` accepts the ParsedCommand the command node supplies."""
+    from klea_utils.commands.common import ParsedCommand
+
+    _clear_toggle_env(monkeypatch)
+    parsed = ParsedCommand(name="pathcheck", args=[mode], raw_args=mode)
+
+    result = toggles.handle_pathcheck(None, parsed)
+
+    assert result.updates == {"path_check_mode": mode}
+    assert result.message == f"Path-check mode set to {mode}."
+    assert "ParsedCommand(" not in result.message
+
+
+def test_toggle_handler_rejects_an_invalid_parsed_command(monkeypatch):
+    """An invalid value supplied as a ParsedCommand still errors cleanly."""
+    from klea_utils.commands.common import ParsedCommand
+
+    _clear_toggle_env(monkeypatch)
+    parsed = ParsedCommand(name="pathcheck", args=["bogus"], raw_args="bogus")
+
+    result = toggles.handle_pathcheck(None, parsed)
+
+    assert "path_check_mode" not in result.updates
+    assert "Invalid path-check mode" in result.message
+
+
 # ---------------------------------------------------------------------------
 # (f) planner budget-exhaustion guard
 # ---------------------------------------------------------------------------

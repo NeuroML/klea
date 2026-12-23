@@ -528,6 +528,11 @@ this way is a ceiling.
 A session command that tries to loosen a ceiling is rejected and reports the
 conflict rather than overriding it.
 
+The `/pathcheck`, `/pathcheck-stance` and `/hitl` handlers receive the parsed
+command from the command node and pass the bare value word (the first
+positional argument: `strict|declared|off`, `deny|allow`, `on|off`) to the
+parser, not the parsed command's repr.
+
 ### Defaults
 
 The defaults fail closed: mode `strict`, stance `deny`, HITL on.  An operator

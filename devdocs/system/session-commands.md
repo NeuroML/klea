@@ -306,17 +306,29 @@ are canonical (lower-case, without the leading slash).
 
 ## Session commands: path checking and HITL
 
-- `/pathcheck [strict|declared|off]` sets the session field `path_check_mode`.
+- `/pathcheck <strict|declared|off>` sets the session field `path_check_mode`.
   Accepted values: `strict`, `declared`, `off`. Default: `strict`.
-  With no argument it reports the current value.
+  The mode argument is required: with no argument the command replies with a
+  usage error and changes nothing.
 
-- `/pathcheck-stance [deny|allow]` sets the session field `path_check_stance`.
+- `/pathcheck-stance <deny|allow>` sets the session field `path_check_stance`.
   Accepted values: `deny`, `allow`. Default: `deny`.
-  With no argument it reports the current value.
+  The stance argument is required: with no argument the command replies with a
+  usage error and changes nothing.
 
-- `/hitl [on|off]` sets the session field `hitl_enabled`.
+- `/hitl <on|off>` sets the session field `hitl_enabled`.
   Accepted values: `on`, `off`. Default: `on` (HITL enabled).
-  With no argument it reports the current value.
+  The on/off argument is required: with no argument the command replies with a
+  usage error and changes nothing.
+
+### Argument handling
+
+The command node invokes these handlers with the parsed command
+(`ParsedCommand`).  The shared `_argument` helper in
+`utils_pkg/klea_utils/commands/toggles.py` unwraps it and returns the first
+positional argument, so the parser receives the bare value word (`strict`,
+`declared`, `off`, `deny`, `allow`, `on` or `off`), never the command object's
+repr.  Extra tokens after the first are ignored.
 
 ### Both frontends, one catalogue
 

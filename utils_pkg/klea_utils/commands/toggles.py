@@ -20,7 +20,7 @@ import os
 from collections.abc import Callable
 from typing import Any
 
-from klea_utils.commands.common import Command
+from klea_utils.commands.common import Command, ParsedCommand
 from klea_utils.commands.graph import GraphCommandResult
 from klea_utils.mcp.access import (
     parse_hitl_enabled,
@@ -75,6 +75,10 @@ def _argument(args: Any) -> str:
     """Extract the raw argument string from the handler input."""
     if args is None:
         return ""
+    if isinstance(args, ParsedCommand):
+        if args.args:
+            return str(args.args[0]).strip()
+        return args.raw_args.strip()
     if isinstance(args, str):
         return args.strip()
     if isinstance(args, dict):

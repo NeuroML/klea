@@ -130,17 +130,18 @@ These are sent to the graph and run there.
      - Generate project guidance (``AGENTS.md``) for the current project so
        future sessions pick up its conventions (Agent, full access).
    * - ``/pathcheck``
-     - ``/pathcheck [strict|declared|off]``
-     - Show or set the session's path-check mode; with no argument it reports
-       the current mode.
+     - ``/pathcheck <strict|declared|off>``
+     - Set the session's path-check mode.  The mode argument is required; with
+       no argument the command replies with a usage error.
    * - ``/pathcheck-stance``
-     - ``/pathcheck-stance [deny|allow]``
-     - Show or set what happens when a path check cannot be resolved; with no
-       argument it reports the current stance.
+     - ``/pathcheck-stance <deny|allow>``
+     - Set what happens when a path check cannot be resolved.  The stance
+       argument is required; with no argument the command replies with a usage
+       error.
    * - ``/hitl``
-     - ``/hitl [on|off]``
-     - Show or turn human-in-the-loop approvals on or off; with no argument it
-       reports the current setting.
+     - ``/hitl <on|off>``
+     - Turn human-in-the-loop approvals on or off.  The on/off argument is
+       required; with no argument the command replies with a usage error.
    * - ``/plan``
      - ``/plan [markdown|mermaid] [path]``
      - Export the current plan; with no argument it reports whether a plan
