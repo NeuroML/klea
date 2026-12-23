@@ -55,8 +55,9 @@ These only read; they are available at every access level.
      - ``local``, ``files``
    * - ``read_file``
      - Read a file as text (documents such as PDF are converted to Markdown,
-       and the text in images, including images inside office documents and
-       EPUB, is read with OCR via the ``ocr`` extra); large
+       and the text in images, including images inside office documents,
+       EPUB and PDF, and scanned PDF pages, is read with OCR via the ``ocr``
+       extra); large
        files are read a page at a time, or from the end with a negative
        ``offset``.
      - ``local``, ``files``

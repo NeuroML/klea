@@ -16,7 +16,7 @@
 ### Dependencies
 
 - `klea_utils` now requires `fastmcp>=4`, resolving the MCP SDK v2 stack (`mcp` 2.3.0); Klea reads and constructs MCP tool schemas, resource and image `mime_type` and the `ToolAnnotations` hints (`read_only_hint` / `destructive_hint` / `idempotent_hint` / `open_world_hint`) in snake_case, so tool parameter schemas and embedded media keep rendering unchanged and Klea does not rely on the SDK's camelCase deprecation shim.
-- `klea_utils`: new optional `ocr` extra (`rapidocr`, `onnxruntime`), included in `full`.
+- `klea_utils`: new optional `ocr` extra (`rapidocr`, `onnxruntime`, `pypdfium2`), included in `full`.
 - `klea_utils`: new `bibtexparser>=2.1,<3` runtime dependency in the `ingest` extra, used to parse `.bib` files for `map-bib` (ADR-0065).
 
 ### Added
@@ -45,6 +45,7 @@
 - `klea-stores-create map-bib <file.bib> <dir>` merges a BibTeX file into an existing metadata map by citation key, BibTeX `file` basename, DOI or a fuzzy title/author/year match; it writes `DEFAULT` entries only, skips and reports ambiguous matches rather than guessing, keeps and reports a conflicting value unless `--overwrite`, supports `--dry-run`, and labels every imported field `bibtex` in `_provenance`.
 - `read_file` reads the text in image files (PNG, JPEG, TIFF, BMP, WebP) with local OCR, through the new optional `klea_utils[ocr]` extra (also part of `full`) (#277).
 - With the `ocr` extra, `read_file` also reads the text in images embedded in DOCX, EPUB, ODT, PPTX and other office documents, placed after the paragraph each image follows (#277).
+- With the `ocr` extra, `read_file` also reads the text in PDF images and scanned PDF pages, added after the document text by page, so a PDF with scanned pages is read instead of failing (#277).
 - The `read_file` conversion cache is now bounded by a total byte budget (default 128 MiB), configurable with the `KLEA_READ_FILE_CACHE_MB` environment variable.
 - Skills: discover SKILL.md skills from the project, user and system directories, list/load/unload them with /skills, and let the agent activate them with the activate_skill tool.
 - TUI: pressing Tab in the composer completes a `/command` prefix to the full command name.
