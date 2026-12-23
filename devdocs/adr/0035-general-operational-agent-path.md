@@ -165,9 +165,8 @@ Act.
   separate synthesis stage (``AnswerFromResults``) does that on ``plan_done``,
   from the goal, completed plan and observations.  Keeping judgement and
   generation separate keeps each LLM call single-responsibility (robust for
-  small models) and leaves open whether the same evaluator node with
-  mode-conditional behaviour, or a separate epistemic node with its own output
-  schema, serves as the independent scientific verifier (ADR-0029 invariant 7;
+  small models); the separate `Verifying claims` node with its own output
+  schema serves as the independent scientific verifier (ADR-0029 invariant 7;
   see ``devdocs/system/scientific-mode.md``).  The cost is one extra LLM call
   when a task completes; trivial chat is unaffected (RouteDecision answers
   inline).
@@ -212,10 +211,9 @@ entry, for steps that require evidence
 * Good, because the plan is evolvable state, so multi-step tasks adapt to step
   feedback without a DAG scheduler.
 * Good, because evaluation and answer generation are separate stages, so the
-  evaluator stays an independent judge that may be reusable as the scientific
-  verifier (ADR-0029 invariant 7); whether that is this node with
-  mode-conditional behaviour or a separate node is an open choice
-  (``devdocs/system/scientific-mode.md``).
+  evaluator stays an independent judge; the scientific verifier is the separate
+  `Verifying claims` node (ADR-0029 invariant 7;
+  ``devdocs/system/scientific-mode.md``).
 * Bad, because a completed task costs one extra LLM call (the answer synthesis
   stage); trivial chat is unaffected.
 * Good, because the goal and task-level success criteria are set once and

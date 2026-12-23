@@ -399,9 +399,11 @@ lives only in graph state, so it must be rendered where that state is.
 
 The handler writes the rendered document into the session project root (the
 process working directory when the state carries no project root), named
-`<slug>-plan.md` (Markdown) or `<slug>-plan.mmd` (Mermaid), where `<slug>` is
-derived from the session goal.  An optional path argument overrides that
-location, and the handler reports the written path in the inspection pane.
+`<chat-name>-plan.md` (Markdown) or `<chat-name>-plan.mmd` (Mermaid), where
+`<chat-name>` is the chat name used by `/export` (the server chat title,
+falling back to the chat id, then `klea-session`).  An optional path argument
+overrides that location, and the handler reports the written path in the
+inspection pane.
 
 The Mermaid output is deliberately concise: each step summary is capped at 60
 characters, a step's kind is encoded by its shape, and its status by a class

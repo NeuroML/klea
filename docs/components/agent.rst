@@ -24,11 +24,8 @@ General
    and tools.
 
 Scientific
-   Intended for grounded, source-backed research answers over a curated
-   knowledge source.  **Not yet runnable:** the agent has no curated
-   knowledge source wired in (retrieval is deferred to the ADR-0029
-   phase), so a Scientific request is declined with an explanation rather
-   than silently answered without grounding.
+   Grounded, source-backed research answers over a curated knowledge
+   source.  Complete and currently being tested, optimised and evaluated.
 
 A requested mode that cannot run is reported back to the user, and the
 effective mode is surfaced to the web UI through the graph's ``context``
@@ -125,11 +122,8 @@ tools.
 Status
 ------
 
-The agent is unreleased.  Notably still in progress:
-
-* the Scientific mode knowledge source (retrieval, ADR-0029);
-* grounding/assurance enforcement -- answers are labelled ``unverified``
-  until this lands.
+The agent is unreleased.  Scientific mode is complete and currently being
+tested, optimised and evaluated.
 
 .. seealso::
 

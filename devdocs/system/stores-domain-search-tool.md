@@ -2,8 +2,7 @@
 
 Status: **accepted**.  The `search_stores` MCP tool contract below is
 implemented.  The tool call is optional and chosen by the LLM, while the
-retrieval node is a compulsory node in the scientific topology once that
-topology is settled (see `system/scientific-mode.md`).  This is internal
+scientific-mode `Retrieving evidence` node is a compulsory graph node (see `system/scientific-mode.md`).  This is internal
 material: do not link it from `docs/`, and update the public documentation and
 `CHANGELOG.md` when the contract changes (see `devdocs/README.md` and
 `AGENTS.md` for the ASCII-only and one-file-per-topic conventions).
@@ -93,7 +92,7 @@ The first sketch had the general-mode tool take a store path (for example
   name distinct from the per-tool domain grouping in prompts.
 
 A domain key is stable across backends, survives re-indexing, and is the same
-unit the scientific-mode node will use.
+unit the scientific-mode node uses.
 
 ## 3. Domain description ownership
 
@@ -266,7 +265,7 @@ not retrieval semantics.
 ## 6. Scientific-mode prerequisites and open questions
 
 The scientific path needs the same domain retrieval, but as a mandatory node.
-Open items before implementing it:
+Prerequisites (now implemented in the scientific `Retrieving evidence` node):
 
 1. **`source_available` atomicity.**  The flag that records whether evidence
    was retrieved must be set by the retrieval step itself and must not be
@@ -535,9 +534,9 @@ subclass concern and becomes a shared `PerDomainConfig` field consumed by both
 the RAG query-domain classifier and the `search_stores` catalogue, so the two
 cannot diverge.
 
-Still open: the section 6 items (node placement, domain choice for the
-scientific path, failure UX, cross-encoder cost) and the reload trigger for
-long-lived deployments (section 8).
+The section 6 scientific-path items are implemented (scientific mode is
+complete and currently being tested, optimised and evaluated); the reload
+trigger for long-lived deployments (section 8) remains open.
 
 ## 11. Comparison: in-process retrieval node vs shipped MCP tool (decided)
 
@@ -599,8 +598,9 @@ for mandatory scientific-mode retrieval, sharing one resolver.
 - **Scientific mode: an in-process graph node** that holds a
   `RetrieverConfig` in graph state and calls the same shared retrieval layer
   directly, on an unconditional edge, so mandatory retrieval is a structural
-  guarantee rather than a hopeful tool call.  Implementation remains gated on
-  the section 6 items.
+  guarantee rather than a hopeful tool call.  Implementation is complete
+  (scientific mode is complete and currently being tested, optimised and
+  evaluated).
 - **Configuration delivery: one resolver, two carriers.**  The host stores file
   is the validated default; the per-session override rides the MCP request
   metadata (`_meta`) for the tool (section 9) and the state-held

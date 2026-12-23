@@ -1,16 +1,17 @@
 # Scientific mode: phased work plan
 
-Status: working plan.  This file fixes the order, scope, dependencies and
-exit criteria for the remaining work of
-`devdocs/adr/0065-scientific-evidence-and-claim-verification.md` (ADR-0065),
-cited below as ADR-0065.
+Status: implemented.  Scientific mode is complete and currently being tested,
+optimised and evaluated.  This file records the order, scope, dependencies and
+exit criteria for the ADR-0065 work
+(`devdocs/adr/0065-scientific-evidence-and-claim-verification.md`, cited below as
+ADR-0065).
 
-This file is now the single tracker for the remaining ADR-0065 work.  It
-supersedes the former flat list of open ADR-0065 items: no item that list
-carried is tracked anywhere else, and phase status is updated here, in
-place.  The decisions of record stay in the ADR; this plan adds no
-obligation the ADR does not already carry, it only sequences the
-implementation and records what is still open.
+This file is the single tracker for the ADR-0065 work and its implementation
+record.  It supersedes the former flat list of ADR-0065 items: no item that
+list carried is tracked anywhere else, and phase status is updated here, in
+place.  Scientific mode is complete and currently being tested, optimised and
+evaluated.  The decisions of record stay in the ADR; this plan records how the
+work was sequenced.
 
 Last updated: 2026-12-10.
 
@@ -77,11 +78,11 @@ ADR-0030 note and removed the `stated but not enforced` wording.  The same
 closure is recorded in ADR-0065 itself, so its alternatives, open-item and
 status text no longer list the action as open.
 
-**Remaining follow-up (out of scope, tracked).**  This is not pending Phase 0
-work.  `devdocs/adr/0029-agent-correctness-architecture.md:168` still says the
-scientific layer "is not designed" and that every scientific-mode item is
-draft/proposed, which ADR-0065 contradicts.  That sentence lies outside this
-phase's ADR-0036/ADR-0030 scope and is tracked here for a later pass.
+**Follow-up (historical).**  This was not pending Phase 0 work.  The earlier
+stale wording in `devdocs/adr/0029-agent-correctness-architecture.md:168`
+described the scientific layer as "not designed"; ADR-0065 records the
+implemented mechanism, and scientific mode is complete and currently being
+tested, optimised and evaluated.
 
 **Scope.** Ratify or rewrite ADR-0036 so it no longer describes the
 correctness layer as unenforced, and resolve the `stated but not enforced`
@@ -188,8 +189,8 @@ node plus the mode-gated routers in the order `Planning` ->
 
 **Dependency.** Phase 2, because the retrieval hits and the step's
 retrieval domain are the verifier's inputs.  If the verifier authors
-citations, the answer-payload citation shape decided under the second open
-design track below is a second dependency.
+citations, the answer-payload citation shape recorded under the second design
+track below was a second dependency.
 
 **Exit criteria.** The ADR-0065 confirmation at lines 176-182 holds: the
 compiled scientific graph contains exactly one `Retrieving evidence` node
@@ -251,10 +252,9 @@ confidence field.  Verification: 66 targeted tests pass, `ruff` clean, `ty`
 clean for every touched file (the 43 remaining diagnostics are pre-existing in
 untouched files).
 
-**Follow-up.**  This is not pending Phase 4 work.  Nothing writes `verified`
-yet, so `Mode.assurance` stays `unverified` even after every claim of every
-evidence-requiring step verifies: the two-valued aggregate's `verified` half
-is scheduled as Phase 5.
+**Follow-up (historical).**  This was not pending Phase 4 work.  At that point
+nothing wrote `verified`, so `Mode.assurance` stayed `unverified`; the
+two-valued aggregate's `verified` half was then implemented as Phase 5.
 
 **Scope.** Raise the cannot-ground ask in code, not by the model: a blocked
 `needs_input` step plus `plan.status = "needs_input"`, firing once after the
@@ -422,11 +422,12 @@ path running, and the task-path traversal tests are unaffected.
 Phases run in the order above.  A phase starts only when the dependency
 named in its own `Dependency` line is done.
 
-## Open design tracks
+## Design tracks (historical)
 
-These gate no phase but must stay visible; they are recorded here only and
-in ADR-0065 "More Information" (lines 253-258).  None of them blocks
-Phase 0.
+These design tracks were recorded when the plan was drafted and gate no phase.
+Scientific mode is complete and currently being tested, optimised and
+evaluated; the tracks are retained as history and in ADR-0065 "More
+Information".
 
 - Evidence-to-execution provenance and no-bypass enforcement: confirm that
 every claim is bound to an executed step, decide how replayed evidence is

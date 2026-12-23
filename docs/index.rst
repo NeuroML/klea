@@ -57,7 +57,8 @@ Features
 * General-purpose research agent for literature review, hypothesis generation,
   planning, coding, pipeline execution, and analysis
 * General and Scientific operating modes, with chat-versus-task routing and a
-  planner -- Scientific mode awaits a curated knowledge source
+  planner -- Scientific mode is complete and currently being tested,
+  optimised and evaluated
 * Human-in-the-loop: a run can pause for an explicit plan approval/revision,
   a blocked step's questions, or a per-path allow/deny decision before a tool
   touches a file outside the project directory (or a sensitive file inside

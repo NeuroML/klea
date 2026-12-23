@@ -72,9 +72,9 @@ Two consequences frame everything below:
    general path must not contain scientific-only stages, so drift is
    structurally prevented.
 
-Status: this is a design frame for a still-proposed scientific path.  Both the
-epistemic evaluator's shape (a separate node versus a mode-conditional node) and
-the additive-versus-separate topology are open questions, not settled contracts
+Status: this design frame is settled by ADR-0065; the scientific path is
+complete and currently being tested, optimised and evaluated.  The epistemic
+evaluator is the separate `Verifying claims` node and the topology is additive
 (see `system/scientific-mode.md`).
 
 ## Findings

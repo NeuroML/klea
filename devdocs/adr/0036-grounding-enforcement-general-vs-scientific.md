@@ -64,8 +64,8 @@ Chosen option: **C. General mode MAY ground; Scientific mode MUST ground.**
   coverage or confidence field; ADR-0009)
   followed by the existing ``Evaluating`` (``OperationalEvaluator``), routed on
   ``state.mode.resolved``.  Only results satisfying the invariants are labelled
-  **verified**.  Neither node sets ``verified``: the implemented assurance
-  literal stays ``unverified``
+  **verified**.  The delivery node's assurance aggregate derives ``verified`` for a fully verified
+  evidence-requiring run; all other runs stay ``unverified``
   (``devdocs/system/scientific-mode.md``).
 
 The distinction is one of **enforcement**, not capability.  The scientific path
@@ -110,8 +110,8 @@ This ADR refines, and does not weaken, ADR-0029 and ADR-0030.
 
 * The general graph contains no mandatory
   retrieval/evidence/verification/provenance stage; the scientific graph
-  contains them, specified by ADR-0065 and being implemented (the
-  ``VerifyingClaims`` node exists, unwired).
+  contains them, specified by ADR-0065 and implemented (the
+  ``Retrieving evidence`` and ``Verifying claims`` nodes).
 * ``KleaAgentState.mode`` and the graph-level ``context`` event carry the
   resolved mode and note (ADR-0030/0032), and the frontend renders the
   unverified/verified assurance distinction.
@@ -147,7 +147,8 @@ This ADR refines, and does not weaken, ADR-0029 and ADR-0030.
 * Status: **accepted** 2026-12-07.  The scientific mechanism was ratified by
   ADR-0065 (accepted 2026-12-03), which settles sections 9.1-9.3 of
   ``devdocs/system/scientific-mode.md``; the implementation order is tracked in
-  ``devdocs/system/scientific-mode-plan.md``.
+  ``devdocs/system/scientific-mode-plan.md``.  Scientific mode is now complete
+  and currently being tested, optimised and evaluated.
 * Related: ADR-0035 (general topology), ADR-0032 (context events), ADR-0013
   (inspection), ADR-0008/0011/0022/0024 (RAG pipeline used as a general-mode
   tool).
@@ -175,7 +176,8 @@ ratification.  The scientific layer is one compiled graph reached through
 mode-gated routers, with exactly one ``Retrieving evidence`` node and one
 ``Verifying claims`` node (ADR-0065 lines 176-182), replacing the earlier
 two-node description.  ``requires_claim`` is dropped (ADR-0065 lines 90-91).
-Neither node sets ``verified``, so the assurance literal stays ``unverified``,
-as recorded above.  Implementation order is tracked in
+The delivery node's assurance aggregate derives ``verified`` for a
+fully verified evidence-requiring run; all other runs stay ``unverified``.
+Implementation order is tracked in
 ``devdocs/system/scientific-mode-plan.md``.  ADR-0035 keeps its own status;
 that is out of scope for this amendment.

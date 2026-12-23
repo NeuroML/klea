@@ -22,9 +22,9 @@ menu); more are planned in both groups.
 
    Client commands are shared by the web UI and the TUI, except ``/stores``
    which the TUI offers only.  Server commands depend on the app's graph: the
-   agent registers ``/mode``, ``/access``, ``/cwd``, ``/paths``, ``/skills``,
-   ``/init``, ``/compact`` and ``/plan``, while the RAG graphs register none
-   yet.
+   agent registers ``/mode``, ``/access``, ``/cwd``, ``/paths``, ``/mcp``,
+   ``/skills``, ``/compact``, ``/init``, ``/pathcheck``, ``/pathcheck-stance``,
+   ``/hitl`` and ``/plan``, while the RAG graphs register none yet.
 
 UI commands (client)
 --------------------
@@ -96,7 +96,11 @@ These are sent to the graph and run there.
    * - ``/mode``
      - ``/mode [general|scientific]``
      - Show or set the agent's operating mode (see :doc:`agent`); with no
-       argument it reports the current mode.
+       argument it reports the current mode.  Once a session has run a
+       general-mode task turn, upgrading to scientific mode in the same session
+       is refused with ``mode_upgrade_refused``; an explicit downgrade to
+       general is recorded on the mode and leaves earlier scientific records
+       untouched.
    * - ``/access``
      - ``/access [read_only|full]``
      - Show or set the tool access level; with no argument it reports the
@@ -116,6 +120,11 @@ These are sent to the graph and run there.
        the editor; ``add`` requires an existing directory outside the project
        root, and ``remove`` revokes an exact directory or sensitive-file
        approval.  The project root changes with ``/cwd``, not ``/paths``.
+   * - ``/mcp``
+     - ``/mcp [list|enable <server>|disable <server>]``
+     - List the configured MCP servers and their tools, or enable/disable a
+       server for this chat.  A disabled server's tools are hidden from
+       planning and refused if called.
    * - ``/skills``
      - ``/skills`` / ``/skills list`` / ``/skills load <name>`` /
        ``/skills unload <name>`` / ``/skills clear``
@@ -156,7 +165,7 @@ These are sent to the graph and run there.
      - ``/plan markdown [path]``
      - Write the plan as Markdown -- the goal, every step's number, status and
        success criteria, the dependencies and the plan history -- to
-       ``<slug>-plan.md`` in the session project root (the directory ``/export``
+       ``<chat-name>-plan.md`` in the session project root (the directory ``/export``
        writes to), or to ``path``.  In scientific mode the file also carries
        each step's evidence and claim-verification records, bounded and omitted
        when absent, with any records not tied to a current plan step listed at
@@ -164,7 +173,7 @@ These are sent to the graph and run there.
    * - ``/plan mermaid``
      - ``/plan mermaid [path]``
      - Write the plan as a Mermaid diagram of its steps and dependencies to
-       ``<slug>-plan.mmd`` in the session project root (the directory ``/export``
+       ``<chat-name>-plan.mmd`` in the session project root (the directory ``/export``
        writes to), or to ``path``.  The
        diagram is a concise overview that cross-references the Markdown file.
 

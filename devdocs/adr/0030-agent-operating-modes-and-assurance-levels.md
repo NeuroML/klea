@@ -117,17 +117,13 @@ These hold regardless of how the LangGraph is wired. They are the mode-level inv
   ``resolved`` mode and an explanatory ``note``) distinct from ``messages``, included in the
   checkpoint (ADR-0023), surfaced to the frontend via the graph-level ``context`` event
   projected from state by ``context_snapshot`` (ADR-0032, not node ``NodeStreamData``), and
-  never derived from generated text.  Assurance/verification state (invariants 3-4) is
-  deferred to the ADR-0029 verification phase; General vs Scientific mode is distinguishable
-  by ``mode`` alone.
-* Implementation status: the ADR-0029 invariants are accepted requirements without
-  an implementation confirmation, and the scientific workflow is designed and
-  ratified by ADR-0065 (see ``devdocs/system/scientific-mode.md``; phased
-  implementation in ``devdocs/system/scientific-mode-plan.md``).  ``Mode.assurance``
-  defaults to the literal ``unverified`` and nothing sets ``verified``.  The
-  one-way downgrade rule (invariant 5) is settled by ADR-0065 and scheduled as
-  Phase 1 of ``devdocs/system/scientific-mode-plan.md``; until that phase lands
-  the ``/mode`` command still accepts both directions.
+  never derived from generated text.    Assurance/verification state (invariants 3-4) is derived at answer delivery
+  from the run's claim and evidence records; General vs Scientific mode is
+  distinguishable by ``mode`` alone.
+* Implementation status: the scientific workflow is implemented and scientific
+  mode is complete and currently being tested, optimised and evaluated (see
+  ``devdocs/system/scientific-mode.md``).  ``Mode.assurance`` is derived at
+  answer delivery, and the one-way downgrade rule (invariant 5) is enforced.
 * Lint/type/docs gates remain: `ruff check`, `ty`, and `docs: make html` render the ADR.
 
 ## Pros and Cons of the Options
@@ -160,5 +156,5 @@ These hold regardless of how the LangGraph is wired. They are the mode-level inv
 * Supersedes: no prior ADR on operating modes; complements ADR-0029 Agent correctness architecture (which defines the correctness-centred loop that Scientific mode enforces) and the `c4-container.md` forward reference on the agent->RAG knowledge-source lifecycle.
 * Related: ADR-0013 inspection, ADR-0019 shared abstract nodes, ADR-0023 checkpoint, ADR-0008/0011/0022/0024 RAG pipeline, ADR-0026 client-server.
 * Code loci (to be aligned): `agent_pkg/klea_agent/klea_agent.py` mode routing at task entry (including ` --mode` CLI flag and the Scientific-without-source -> inform/downgrade-or-restart branch), `klea_agent/schemas.py` `mode`/`assurance` field on `KleaAgentState` (one-way downgrade only; upgrade requires new session), `klea_agent/ui/cli.py` mode flag, `klea_utils/stores` curated knowledge source lifecycle. Adding a mode does not re-decide ADR-0029; wiring changes that preserve both sets of invariants remain compliant.
-* Relationship: ADR-0029 is not weakened. This ADR defines *when* its 11 invariants apply. Scientific mode = ADR-0029 in force; General mode = explicitly lower assurance. See ADR-0029 `c4-component-agent.md` alignment once mode routing is implemented.
+* Relationship: ADR-0029 is not weakened. This ADR defines *when* its 11 invariants apply. Scientific mode = ADR-0029 in force; General mode = explicitly lower assurance. See ADR-0029 and `c4-component-agent.md` for the aligned architecture.
 * Grounding enforcement boundary: ADR-0036 (General mode MAY ground, Scientific mode MUST). General-path topology: ADR-0035.

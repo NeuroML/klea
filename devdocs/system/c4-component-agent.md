@@ -389,14 +389,15 @@ field-level details.
 
 ## Open items (Level 3+)
 
-* The scientific-mode correctness layer (ADR-0029/0036) is not yet
-  implemented: it inserts grounding, evidence, provenance and an
-  independent verifier additively on this general path, and adds the
-  scientific answer variant.  This diagram shows the general path only.
+* The scientific-mode correctness layer (ADR-0029/0036) is complete and
+  currently being tested, optimised and evaluated: it inserts grounding,
+  evidence, provenance and the independent `Verifying claims` verifier
+  additively on this general path.  This diagram shows the general path only.
 * Parallel step execution (ADR-0041, accepted 2026-09-21) and
   dependency-frontier batching will change the step-entry structure.
-* The retrieval tool (``search_stores``) that wires RAG stores into the
-  agent is deferred per the control-flow note; when added it is a new
-  ``Running tools`` target (an MCP/tool component, not a graph node).
+* The retrieval tool (``search_stores``) supplies the configured stores to
+  the general path as a bundled MCP tool (a ``Running tools`` target, not a
+  graph node); scientific mode's compulsory retrieval is the ``Retrieving
+  evidence`` node.
 * The ``nml-mcp`` tool/sandbox layout and the ``klea_utils`` API/stores
   internals are future code-level views.

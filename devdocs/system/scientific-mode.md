@@ -1,14 +1,8 @@
 # Scientific mode: design status, ADR map and open questions
 
-Status: **draft note (proposal)**.  Scientific mode is not designed as a
-whole.  Section 9 settles the single-graph topology, the retrieval attachment
-points and the step-evidence marking rule, the claim record shape, the
-bounded re-query loop and the verdict writer; what actually remains open is
-evidence-to-execution provenance with no-bypass enforcement and claim and
-citation authorship.  This note records where the design actually stands after
-the general (operational) path landed, so the scientific layer is not mistaken
-for an implemented design: ADR-0065 is ratified, the mode itself is not
-implemented.  The claim-record state groundwork now exists in code -- the
+Status: implemented.  Scientific mode is complete and currently being tested,
+optimised and evaluated.  Section 9 records the settled agreements; ADR-0065
+records the mechanism.  The claim-record state groundwork now exists in code -- the
 `ClaimVerification` model and its optional `StoreClaimSource` locator in
 `agent_pkg/klea_agent/schemas.py`, the `claim_verification` state channel keyed
 by plan step number, its `get_allowed_msgpack_modules` registration and the
@@ -24,11 +18,10 @@ the ASCII-only and one-file-per-topic conventions).
 
 Scientific mode is the correctness-centred operating mode of ADR-0030: the
 general base plus the ADR-0029 correctness layer (grounding, evidence
-inspection, plan gating, independent verification, provenance).  Only the
-general base and the claim-record state groundwork exist today: the correctness
-layer still has no graph nodes, and its only state field is the
-`claim_verification` channel declared on `KleaAgentState`; ADR-0065 now
-ratifies the mechanism, but no node implements it.  A scientific-mode design therefore spans:
+inspection, plan gating, independent verification, provenance).
+Scientific mode is complete and currently being tested, optimised and evaluated;
+the correctness layer is implemented as the `Retrieving evidence` and
+`Verifying claims` graph nodes.  A scientific-mode design therefore spans:
 
 - the agent graph: node set, edges, and the state fields the correctness
   layer needs;
@@ -54,19 +47,18 @@ or provenance stages.
 | ADR-0035 general operational agent path | proposed, 2026-09-19 | Governs the general (operational) path and explicitly excludes the epistemic stages from it.  Its line 14/43-44/51 boundary is normative only for the general path. |
 | ADR-0036 grounding enforcement | proposed, 2026-09-10 | The boundary: General mode MAY ground (optional, operational evaluator, results labelled unverified); Scientific mode MUST ground (mandatory, epistemic evaluator, results labelled verified).  Distinction is enforcement, not capability. |
 
-The three scientific-facing ADRs (0029, 0030, 0036) are not a ratified design:
-0029 and 0030 are accepted as requirements and boundaries, 0036 is still
-proposed, and no ADR describes a scientific graph.
+Scientific mode is complete and currently being tested, optimised and
+evaluated.  ADR-0065 records the implemented mechanism; the correctness layer is
+implemented as the `Retrieving evidence` and `Verifying claims` nodes.
 
 ## 3. Premise corrections recorded from the evidence
 
 Four frequently repeated statements conflict with the files and are corrected
 here:
 
-1. ADR-0029 and ADR-0030 are `accepted`, not proposed.  Only ADR-0035 and
-   ADR-0036 are `proposed`, so "all scientific ADRs stay proposed" is not the
-   current record.  What is missing is an implementation/design ADR, not the
-   acceptance of the two foundational ones.
+1. ADR-0029 and ADR-0030 are `accepted`, not proposed.  When this note was
+   written ADR-0035 and ADR-0036 were `proposed`; ADR-0065 has since supplied
+   the implementation record and the mechanism is implemented.
 2. Mode is not delivered through `client_context`.  The single authority is
    the checkpointed `Mode` in graph state, mutated by the `/mode` graph
    command (the UI selectors dispatch that same command); a run's `mode` in
@@ -94,9 +86,9 @@ concrete actionable defect).
 Dissolved:
 
 - (2) "The epistemic evaluator contradicts the operational one."  ADR-0036
-  names an operational and an epistemic evaluator; only the operational one
-  exists (`OperationalEvaluator`).  The epistemic evaluator is undesigned and
-  ADR-0035 excludes it from the general path, so there is no conflict.
+  names an operational and an epistemic evaluator; the operational evaluator
+  (`OperationalEvaluator`) and the separate epistemic `Verifying claims` node
+  both exist, so there is no conflict.
 - (3) "Refusing without a source contradicts no-silent-downgrade."  ADR-0030
   option A (strict refusal, retained inside Scientific mode), the driver
   "no silent downgrade" and ADR-0036's "MUST ground" agree: stop and ask,
@@ -107,8 +99,8 @@ Dissolved:
    the answer delivery node derives `verified` from the run's own claim and
    evidence records, and every other run keeps `unverified`.
 - (6) "The C4 diagram shows a scientific layer that does not exist."  The
-  layer is draft/proposed, so the depiction is aspirational; a caption or
-  pointer is documentation hygiene, not a design conflict.
+  layer is implemented; the C4 agent diagram still shows the general path only
+  (noted in its open items).
 - (9) "System docs cite proposed ADRs normatively."  A wording issue: 0035 and
   0036 are cited as normative while proposed; 0029 and 0030 are accepted.
   The fix is to state each ADR's status at the citation.
@@ -116,7 +108,7 @@ Dissolved:
   retrieval implementation; scientific mode must retrieve and must decide
   how.  The "RAG/scientific mode" phrasing is the defect; the hybrid (MCP
   tool for general, in-process compulsory node for scientific, one shared
-  resolver) is drafted but unratified.
+  resolver) is ratified by ADR-0065 and implemented.
 - (11) "Accepted correctness invariants without implementation."  ADR-0029
    states invariants as requirements with no confirmation claim; the
    operational evaluator and the claim verifier exist, and assurance stays
@@ -142,7 +134,7 @@ Amended (a real open decision, not a contradiction):
   general path and ADR-0029 the correctness layer that ADR-0030 scopes to
   scientific mode.
 
-Node names in this note are the registered graph labels used in agent_pkg/klea_agent/klea_agent.py (Resetting state, Planning, Evaluating, Binding tool calls, Reasoning); the implementing class is named once in parentheses where it aids reading (Evaluating (OperationalEvaluator)).  Retrieving evidence and Verifying claims are new labels to be registered under those exact names.
+Node names in this note are the registered graph labels used in agent_pkg/klea_agent/klea_agent.py (Resetting state, Planning, Evaluating, Binding tool calls, Reasoning); the implementing class is named once in parentheses where it aids reading (Evaluating (OperationalEvaluator)).  Retrieving evidence and Verifying claims are registered under those exact names.
 
 Retained (actionable defects):
 
@@ -152,20 +144,17 @@ Retained (actionable defects):
   the stable error code and message stated in item 8 below and no `Mode`
   write on refusal.  The downgrade stays explicit and is recorded on `Mode`
   with a reason, retaining the earlier verdicts and scientific labels.
-- (8) The stores domain-search note is stale: its status line still reads
-  "draft reference note ... locked but not yet implemented tool contract"
-  although the tool ships.  It also says "RAG/scientific mode", which is
-  misleading: scientific mode uses the stores-retrieval implementations
-  shared in `klea_utils` (the same retrieval `klea_rag` wraps) and does not
-  interact with a RAG instance.  The compulsory-node versus optional-tool
-  distinction is already documented there; only the status line still needs
-  fixing.
+- (8) The stores domain-search note status is aligned: the `search_stores` tool
+  and the scientific `Retrieving evidence` node are implemented, and scientific
+  mode uses the shared `klea_utils` stores-retrieval implementations (not a RAG
+  instance).
 
-## 5. Ranked open design questions
+## 5. Design-pass question ranking (historical)
 
-Ranked by design dependency.  "Blocking" means no scientific-mode
-implementation can be decided before it; "layers" names what each answer
-changes.
+This is the design-pass ranking kept as history; the settled mechanism is
+recorded in section 9 and ADR-0065.  Scientific mode is complete and currently
+being tested, optimised and evaluated.  "Blocking" records the design-time
+dependency; "layers" names what each answer changed.
 
 | # | Question | Blocking | Layers |
 |---|---|---|---|
@@ -186,6 +175,8 @@ changes.
 
 ## 6. Documentation hygiene actions
 
+All five actions are completed.
+
 1. `devdocs/system/stores-domain-search-tool.md`: change the status from
    draft to accepted, add the one-line restatement of tool call (optional,
    LLM-chosen) versus retrieval node (compulsory, once the topology is
@@ -196,29 +187,23 @@ changes.
 3. Add this note to the `devdocs/README.md` index and caption the C4 agent
    component and the general-path control flow with "scientific layer not
    designed" (follow-up, outside this change set).
-4. Reword normative citations of the still-proposed ADR-0035 and ADR-0036 so
+4. Reword normative citations of the ADR-0035 and ADR-0036 so
    each citation carries its status.
 5. Settle the ADR-0029/0030 status against a "proposed until designed" rule,
    or state explicitly that accepted requirements plus an unimplemented layer
    is the intended record.
 
-## 7. Next steps
+## 7. Next steps (superseded)
 
-Nothing in this note is ratified.  The sequence that follows from it is:
-ratify the decisions recorded for questions 1, 2, 3 and 5, settle question 4
-and questions 6-10 (source definition, mode resolution, downgrade enforcement,
-the answer variant and the approval mapping), then record the outcome as a
-new ADR and ratify or rewrite ADR-0036.  Until then, the decisions above remain unratified and unimplemented, and the general path remains the only implemented path.
+Status: the decisions were ratified by ADR-0065 and implemented; scientific mode
+is complete and currently being tested, optimised and evaluated.
 
-## 8. Decision tracking (proposed answers, not ratified)
+## 8. Decision tracking (design-pass record, historical)
 
-Added: scientific-mode design-tracking pass (edit session; date not recorded,
-fill it in at ratification).  Each entry records the answer proposed for the
-question of section 5, the evidence it rests on, and its status.  `proposed`
-means an answer is drafted and still needs ratification; `decided` is reserved
-for a ratified ADR; `blocked` marks a question no current file can settle.
-This section records proposals only.  It changes no ADR status: ADR-0029 and
-ADR-0030 stay `accepted`, ADR-0035 and ADR-0036 stay `proposed`.
+Historical record of the design-tracking pass; its proposals were ratified by
+ADR-0065 and implemented, and scientific mode is complete and currently being
+tested, optimised and evaluated.  Entry statuses below record the position at
+the time of that pass.
 
 1. Scientific graph topology -- additive layer: the general base plus the
    ADR-0029 correctness layer, reusing the general graph.
@@ -226,10 +211,8 @@ ADR-0030 stay `accepted`, ADR-0035 and ADR-0036 stay `proposed`.
    additive correctness layer" (ADR-0035 near line 187, restated at
    scientific-mode.md:63-67); ADR-0030 scopes the correctness layer to
    scientific mode (scientific-mode.md:13-14).
-   Status: decided as the topology choice (section 9.2); ratification pending.
-   Sections 9.1 and 9.2 fix the node set, edges and state fields; the
-   correctness layer has no graph nodes and no state fields implemented today
-   (scientific-mode.md:16-17).
+   Status: decided as the topology choice (section 9.2) and implemented; the
+   correctness layer is the `Retrieving evidence` and `Verifying claims` nodes.
 
 2. Epistemic verifier -- a separate, independent node rather than a
    mode-conditional branch of the operational evaluator.
@@ -271,10 +254,8 @@ ADR-0030 stay `accepted`, ADR-0035 and ADR-0036 stay `proposed`.
    adr/0029:74); invariants 1 and 11 make control flow workflow-owned so the
    model "cannot decide to omit required grounding" (adr/0029:66, :79);
    ADR-0030 forbids silent downgrade (scientific-mode.md:39).
-   Status: decided as the chain shape (section 9.3); ratification pending.
-   Section 9.3 fixes the chain order and the `claim_verification` state key; the
-   concrete data-model and schema shapes remain implementation work
-   (scientific-mode.md:147).
+   Status: decided as the chain shape (section 9.3) and implemented; the
+   `claim_verification` state key and record shapes are in place.
 
 5. Assurance semantics -- keep the two values; only a passing epistemic
    verification may set `verified`, everything else stays `unverified`.
@@ -386,26 +367,17 @@ ADR-0030 stay `accepted`, ADR-0035 and ADR-0036 stay `proposed`.
     rule).
     Rationale: the concrete list at scientific-mode.md:159-175.
 
-Remaining open questions: only two remain, both deferred to
-`devdocs/backlog.md`: claim and citation authorship (9) and
-evidence-to-execution provenance with no-bypass enforcement (4).  The
-single-graph topology (1), the retrieval attachment points and the
-step-evidence marking rule (3, section 9.1), the claim record shape and its
-`get_allowed_msgpack_modules` registration (2, "Claim record shape"), the
-bounded re-query loop for a repeat or unsuccessful lookup ("Bounded re-query
-loop for an unverified claim") and the verdict writer and assurance
-conditions (5, "Verdict writer and assurance conditions") are settled in
-section 9, not open.
-These two still need the ADR of question 11 before implementation.
+All decisions recorded above are ratified by ADR-0065 and implemented;
+scientific mode is complete and currently being tested, optimised and
+evaluated.  Any remaining refinement is tracked in `devdocs/backlog.md`.
 
 ## 9. Settled agreements from the design passes
 
 Added: scientific-mode design passes over the planner contract, the
 pre-planning retrieval query and the evaluator topology.  Each item records an
 agreement reached in those passes, the evidence it rests on, and what stays
-blocked.  The mechanism is ratified by ADR-0065: ADR-0029 and ADR-0030 stay `accepted`,
-ADR-0035 and ADR-0036 stay `proposed`, scientific mode remains unimplemented as a
-whole, and no node, state field or prompt text described here is implemented.
+blocked.  The mechanism is ratified by ADR-0065; scientific mode is complete and currently
+being tested, optimised and evaluated.
 The settled mechanism and its consequences are written up as ADR-0065 (`devdocs/adr/0065-scientific-evidence-and-claim-verification.md`) and registered in `devdocs/README.md`.
 
 The scientific topology is still the already-agreed two new registered labels,

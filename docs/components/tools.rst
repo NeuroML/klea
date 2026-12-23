@@ -64,6 +64,11 @@ These only read; they are available at every access level.
      - Search the contents of the project's files with a regular expression,
        returning matching lines with surrounding context.
      - ``local``, ``files``
+   * - ``activate_skill``
+     - Load a skill's instructions into this session: the skill's body is
+       appended to the session discovery so its guidance applies to the
+       current task.
+     - ``skill``
 
 Destructive tools
 -----------------

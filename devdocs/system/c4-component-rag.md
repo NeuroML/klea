@@ -246,5 +246,5 @@ graph TD;
 
 ## Open items (Level 3+)
 
-* The agent's component diagram is the sibling view in `c4-component-agent.md` (ADR-0035, superseding the ``ADR-0025`` topology proposal); the scientific-mode correctness layer (ADR-0029) it shows is not yet implemented.
+* The agent's component diagram is the sibling view in `c4-component-agent.md` (ADR-0035, superseding the ``ADR-0025`` topology proposal); the scientific-mode correctness layer (ADR-0029) it shows is complete and currently being tested, optimised and evaluated.
 * The deployment view (local ``uv``/Ollama ``:8005/:8006/:8542`` vs HuggingFace Space ``deployments/huggingface/Dockerfile`` three-service container) is a separate diagram.

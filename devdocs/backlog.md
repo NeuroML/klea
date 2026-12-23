@@ -158,7 +158,7 @@ Last updated: 2026-12-08.
 
 ## Scientific mode / correctness / evaluation
 
-Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining ADR-0065 implementation; Phases 0-6 are done, Phases 7-9 open: 7 frontend, 8 eval harness, 9 chat verifier).
+Scientific mode is complete and currently being tested, optimised and evaluated.  Phased work is tracked in `system/scientific-mode-plan.md`.
 
 - Pre-plan corpus coverage (ADR-0065, section 9.2 of
   `system/scientific-mode.md`): implemented and closed (2026-12-21); see
@@ -193,10 +193,9 @@ Tracked in `system/scientific-mode-plan.md` (phased work plan for the remaining 
   The `search_stores` MCP tool is currently an async wrapper around the same
   synchronous implementation, so it would benefit from the same work.
 
-- Phase 7 frontend rendering by requirement classification: open, tracked as
-  Phase 7 of `system/scientific-mode-plan.md`.  Bucket the assurance and
-  summary rendering by `required`, `not_required` and no-record, so an exempted
-  step renders distinctly from an evidence-gap `unverified`.
+- Phase 7 frontend rendering by requirement classification: being tested,
+  optimised and evaluated; tracked as Phase 7 of
+  `system/scientific-mode-plan.md`.
 
 ## Evaluation harness (`eval_pkg`)
 

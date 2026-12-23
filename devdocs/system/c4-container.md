@@ -160,7 +160,7 @@ the shared picker/caller, the ``AwaitHuman`` HITL nodes) is shown at Level 3 in
 ``agent_pkg/example-configs/klea-agent-lang-graph.mmd``); it implements the
 general operational path (``ADR-0035``, which supersedes the ``ADR-0025``
 topology proposal) and the scientific-mode correctness layer
-(``ADR-0029``) is not yet implemented.  The ``nml-mcp`` tool/sandbox layout
+(``ADR-0029``) is complete and currently being tested, optimised and evaluated.  The ``nml-mcp`` tool/sandbox layout
 and the ``klea_utils`` API/stores internals are future code-level views.
 The deployment view (local vs container platform with HuggingFace Spaces as
 a nested node) is ``c4-deployment.md``.

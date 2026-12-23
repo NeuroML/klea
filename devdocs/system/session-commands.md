@@ -198,9 +198,10 @@ dedicated init node).
 be reviewed, diffed or attached to a report.  A bare `/plan` reports whether a
 plan exists and how many steps it holds.  The two verbs write a file into the
 session project root (the process working directory when the state carries no
-project root) by default, named `<slug>-plan.md` (Markdown) and
-`<slug>-plan.mmd` (Mermaid), where `<slug>` is derived from the session goal; an
-explicit `path` argument overrides that location.  This is the same location
+project root) by default, named `<chat-name>-plan.md` (Markdown) and
+`<chat-name>-plan.mmd` (Mermaid), where `<chat-name>` is the chat name `/export`
+uses (the server chat title, falling back to the chat id and then
+`klea-session`); an explicit `path` argument overrides that location.  This is the same location
 `/export` writes to (the TUI writes `<slug>.md` in the client's working
 directory, while the web `/export` is a browser download); a
 missing or empty plan is reported instead of writing an empty file, an unknown
