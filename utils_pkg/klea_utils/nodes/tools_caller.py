@@ -48,7 +48,10 @@ from klea_utils.nodes.abstract import (
 )
 from klea_utils.nodes.base import _current_session_id
 from klea_utils.nodes.context import ToolCallerContext
-from klea_utils.stores.utils import STORES_CONFIG_META_KEY
+from klea_utils.stores.utils import (
+    STORES_CONFIG_META_KEY,
+    STORES_DISABLED_META_KEY,
+)
 
 
 def _plan_goal_line(goal_state: Any) -> str:
@@ -288,11 +291,20 @@ class ToolsCallerNode(
         stores_config = (
             client_context.stores_config if client_context is not None else None
         )
-        meta_kwargs: dict[str, Any] = (
-            {"meta": {STORES_CONFIG_META_KEY: str(stores_config)}}
-            if stores_config
-            else {}
+        disabled_stores = (
+            list(client_context.disabled_stores) if client_context is not None else []
         )
+        meta: dict[str, str] = {}
+        if stores_config:
+            meta[STORES_CONFIG_META_KEY] = str(stores_config)
+        if disabled_stores:
+            # Lazy: only a run that leaves a store out encodes the JSON array.
+            import json
+
+            meta[STORES_DISABLED_META_KEY] = json.dumps(
+                disabled_stores, separators=(",", ":")
+            )
+        meta_kwargs: dict[str, Any] = {"meta": meta} if meta else {}
         # The checkpointed project root wins; otherwise the client's cwd is
         # the effective root for this run.  The fallback is deliberately not
         # written back to state, so a TUI relaunched elsewhere is followed.

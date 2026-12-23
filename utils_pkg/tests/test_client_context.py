@@ -221,3 +221,94 @@ def test_client_context_from_runtime_context():
         client_context_from_context(SimpleNamespace(client_context=context)) == context
     )
     assert client_context_from_context({"client_context": {"cwd": "/tmp/a"}}) == context
+
+
+def test_disabled_stores_default_to_empty_list():
+    context = ClientContext(cwd="/tmp/a")
+
+    assert context.disabled_stores == []
+    assert context.model_dump()["disabled_stores"] == []
+
+
+def test_validate_strips_and_deduplicates_disabled_stores():
+    context = validate_client_context(
+        {
+            "disabled_stores": [
+                " docs/wiki ",
+                "papers/archive",
+                "docs/wiki",
+                "papers/archive",
+            ]
+        },
+        peer_host="127.0.0.1",
+    )
+
+    assert context is not None
+    assert context.disabled_stores == ["docs/wiki", "papers/archive"]
+
+
+def test_validate_rejects_blank_disabled_store_entry():
+    with pytest.raises(ClientContextError, match="empty identifier"):
+        validate_client_context({"disabled_stores": ["   "]}, peer_host="127.0.0.1")
+
+
+def test_validate_rejects_malformed_disabled_store_entry():
+    with pytest.raises(ClientContextError, match="invalid identifier"):
+        validate_client_context(
+            {"disabled_stores": ["docs/wiki=1"]}, peer_host="127.0.0.1"
+        )
+
+
+def test_validate_rejects_non_string_disabled_store_entry():
+    with pytest.raises(ClientContextError, match="Invalid client context"):
+        validate_client_context({"disabled_stores": [1]}, peer_host="127.0.0.1")
+
+
+def test_validate_rejects_too_many_disabled_stores():
+    from klea_utils.client_context import MAX_DISABLED_STORES
+
+    disabled = [f"docs/store{i}" for i in range(MAX_DISABLED_STORES + 1)]
+    with pytest.raises(ClientContextError, match="too many"):
+        validate_client_context({"disabled_stores": disabled}, peer_host="127.0.0.1")
+
+
+def test_validate_rejects_oversized_disabled_stores():
+    from klea_utils.client_context import MAX_DISABLED_STORES_BYTES
+
+    with pytest.raises(ClientContextError, match="too large"):
+        validate_client_context(
+            {"disabled_stores": ["docs/" + "x" * (MAX_DISABLED_STORES_BYTES + 1)]},
+            peer_host="127.0.0.1",
+        )
+
+
+def test_validate_empty_context_ignores_an_empty_disabled_store_list():
+    assert (
+        validate_client_context({"disabled_stores": []}, peer_host="127.0.0.1") is None
+    )
+    assert validate_client_context(ClientContext(), peer_host="127.0.0.1") is None
+
+
+def test_validate_keeps_a_disabled_stores_only_context():
+    context = validate_client_context(
+        ClientContext(disabled_stores=["docs/wiki"]), peer_host="127.0.0.1"
+    )
+
+    assert context is not None
+    assert context.cwd is None
+    assert context.disabled_stores == ["docs/wiki"]
+
+
+def test_fingerprint_ignores_disabled_stores():
+    base = ClientContext(cwd="/tmp/a", env={"A": "1"})
+    disabled = ClientContext(
+        cwd="/tmp/a", env={"A": "1"}, disabled_stores=["docs/wiki"]
+    )
+
+    assert client_context_fingerprint(disabled) == client_context_fingerprint(base)
+
+
+def test_fingerprint_of_a_disabled_stores_only_context_is_empty():
+    assert (
+        client_context_fingerprint(ClientContext(disabled_stores=["docs/wiki"])) == ""
+    )

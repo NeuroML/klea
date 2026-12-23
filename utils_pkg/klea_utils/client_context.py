@@ -46,6 +46,12 @@ MAX_ENV_VARS = 256
 #: Maximum serialised size of the environment mapping, in UTF-8 bytes.
 MAX_ENV_BYTES = 64 * 1024
 
+#: Maximum number of disabled-store identifiers accepted in a client context.
+MAX_DISABLED_STORES = 256
+
+#: Maximum serialised size of the disabled-store identifier list, in UTF-8 bytes.
+MAX_DISABLED_STORES_BYTES = 64 * 1024
+
 
 class ClientContext(BaseModel):
     """Client-supplied environment for one chat run.
@@ -66,6 +72,9 @@ class ClientContext(BaseModel):
         server should search for this run, overriding the deployment
         default.  Must resolve to an absolute path to an existing regular
         file; a relative value is resolved against :attr:`cwd`.
+    :param disabled_stores: Canonical ``<domain>/<store>`` identifiers to
+        leave out of retrieval for this run.  Unknown names are ignored by
+        the stores layer.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -79,6 +88,11 @@ class ClientContext(BaseModel):
     #: MCP request metadata, never as a tool argument, and re-validates it as
     #: untrusted input.  ``None`` keeps the host configuration.
     stores_config: str | None = None
+    #: Canonical ``<domain>/<store>`` identifiers switched off for this run
+    #: by ``/stores remove``.  Carried in the MCP request metadata alongside
+    #: :attr:`stores_config` and re-validated as untrusted input; empty keeps
+    #: every configured store enabled.
+    disabled_stores: list[str] = Field(default_factory=list)
 
 
 def _normalise_context(raw: Any) -> ClientContext:
@@ -164,6 +178,50 @@ def _validate_stores_config(stores_config: str, cwd: str | None) -> str:
     return str(absolute)
 
 
+def _validate_disabled_stores(disabled: list[str]) -> list[str]:
+    """Return the validated disabled-store identifiers, or raise.
+
+    Each entry must be a non-empty string naming one configured store (the
+    stores layer matches ``<domain>/<store>`` and ignores unknown names), so
+    the check here is structural only: the server re-validates the payload
+    against the resolved configuration before anything is filtered.
+
+    :param disabled: Disabled-store identifiers supplied by the client.
+    :returns: The identifiers, deduplicated in first-seen order.
+    :raises ClientContextError: When an entry is not a usable identifier.
+    """
+    if len(disabled) > MAX_DISABLED_STORES:
+        raise ClientContextError(
+            "client context disabled_stores has too many entries "
+            f"({len(disabled)} > {MAX_DISABLED_STORES})"
+        )
+    validated: list[str] = []
+    for identifier in disabled:
+        if not isinstance(identifier, str):
+            raise ClientContextError(
+                "client context disabled_stores entries must be strings"
+            )
+        value = identifier.strip()
+        if not value:
+            raise ClientContextError(
+                "client context disabled_stores contains an empty identifier"
+            )
+        if "\x00" in value or "=" in value:
+            raise ClientContextError(
+                "client context disabled_stores contains an invalid "
+                f"identifier: {identifier!r}"
+            )
+        if value not in validated:
+            validated.append(value)
+    size = len(json.dumps(validated, ensure_ascii=False).encode("utf-8"))
+    if size > MAX_DISABLED_STORES_BYTES:
+        raise ClientContextError(
+            "client context disabled_stores is too large "
+            f"({size} > {MAX_DISABLED_STORES_BYTES} bytes)"
+        )
+    return validated
+
+
 def _validate_env(env: Mapping[str, str]) -> dict[str, str]:
     """Validate and return a copy of *env*, or raise when it is unusable."""
     if len(env) > MAX_ENV_VARS:
@@ -221,6 +279,7 @@ def validate_client_context(
         context.cwd is None
         and context.interpreter is None
         and context.stores_config is None
+        and not context.disabled_stores
         and not context.env
     ):
         return None
@@ -237,9 +296,14 @@ def validate_client_context(
         if context.stores_config is not None
         else None
     )
+    disabled_stores = _validate_disabled_stores(context.disabled_stores)
 
     validated = ClientContext(
-        cwd=cwd, env=env, interpreter=interpreter, stores_config=stores_config
+        cwd=cwd,
+        env=env,
+        interpreter=interpreter,
+        stores_config=stores_config,
+        disabled_stores=disabled_stores,
     )
     logger.debug(
         "Validated client context: cwd=%s interpreter=%s env_keys=%d",
@@ -259,6 +323,12 @@ def client_context_fingerprint(
     of mapping order) produce the same fingerprint.  ``None`` and an empty
     context both produce the empty string.
 
+    ``disabled_stores`` is deliberately excluded: it is delivered per tool
+    call in the MCP request metadata (the ``klea/stores-disabled/v1`` key),
+    not as part of the pooled MCP session key, so changing it must not
+    respawn the tool server.  The other fields (including ``stores_config``)
+    are unchanged.
+
     :param context: A validated context, a mapping, or ``None``.
     :returns: A hex digest, or ``""`` for no context.
     """
@@ -272,6 +342,9 @@ def client_context_fingerprint(
         and not normalised.env
     ):
         return ""
+    # ``disabled_stores`` is deliberately absent: it rides the per-call MCP
+    # request metadata, not the pooled session key, so changing it must not
+    # respawn the tool server.
     payload = {
         "cwd": normalised.cwd or "",
         "interpreter": normalised.interpreter or "",

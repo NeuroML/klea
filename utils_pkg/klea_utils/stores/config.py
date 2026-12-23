@@ -23,10 +23,15 @@ class StoreInfo(BaseModel):
 
     ``loaded_object`` holds the lazily-instantiated retriever object for
     the store (e.g. a LangChain VectorStore or BM25Retriever).
+
+    ``description`` is an optional human-readable note shown by the store
+    listing (the TUI ``/stores`` command); it defaults to an empty string so
+    existing configuration files load unchanged.
     """
 
     name: str
     path: str
+    description: str = ""
     default_k: int | None = None
     k_max: int | None = None
     k_inc: int | None = None

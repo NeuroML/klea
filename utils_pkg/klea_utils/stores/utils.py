@@ -861,6 +861,14 @@ _CONFIG_CACHE: dict[Path, tuple[float, int, RetrieverConfig]] = {}
 #: payload format can evolve without colliding with an older reader.
 STORES_CONFIG_META_KEY = "klea/stores-config-path/v1"
 
+#: Versioned request-metadata key carrying the store identifiers switched off
+#: for this request.  Its value is a JSON array of canonical
+#: ``"<domain>/<store>"`` strings; its absence means "use every configured
+#: store".  Like the path key it is re-validated as untrusted input, and
+#: versioned so the payload format can evolve without colliding with an
+#: older reader.
+STORES_DISABLED_META_KEY = "klea/stores-disabled/v1"
+
 #: Environment variable naming the deployment-default stores configuration
 #: file.  Read once from the server process environment and used as the
 #: fallback when a request carries no :data:`STORES_CONFIG_META_KEY` value.
@@ -990,6 +998,71 @@ def resolve_stores_config_path(configured: str | Path | None = None) -> Path | N
         f"environment variable {STORES_CONFIG_ENV_VAR!r} names one"
     )
     return None
+
+
+def resolve_disabled_stores(
+    configured: object = None,
+) -> tuple[str, ...]:
+    """Resolve the canonical store identifiers disabled for this request.
+
+    The value comes from :data:`STORES_DISABLED_META_KEY` in the request
+    metadata: a JSON array of canonical ``"<domain>/<store>"`` strings.  The
+    payload is untrusted input, so a malformed value raises rather than being
+    silently ignored, the same way :func:`resolve_stores_config_path` treats
+    an unusable path.  An absent or blank value means no store is disabled.
+
+    :param configured: The metadata value, as a JSON string or an already
+        decoded sequence of identifiers.
+    :returns: The identifiers, deduplicated in first-seen order.
+    :raises ValueError: When the payload is malformed.
+    """
+    if configured is None:
+        return ()
+    if isinstance(configured, str):
+        text = configured.strip()
+        if not text:
+            return ()
+        # Lazy: json is only needed when a metadata payload is present.
+        import json
+
+        try:
+            decoded = json.loads(text)
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid disabled stores payload: {STORES_DISABLED_META_KEY} "
+                f"is not valid JSON ({exc})"
+            ) from exc
+    elif isinstance(configured, (list, tuple)):
+        decoded = list(configured)
+    else:
+        # untrusted payload contract: raise ValueError, not TypeError
+        raise ValueError(  # noqa: TRY004
+            f"Invalid disabled stores payload: {STORES_DISABLED_META_KEY} "
+            "must be a JSON array of store identifiers"
+        )
+    if not isinstance(decoded, list):
+        # untrusted payload contract: raise ValueError, not TypeError
+        raise ValueError(  # noqa: TRY004
+            f"Invalid disabled stores payload: {STORES_DISABLED_META_KEY} "
+            "must be a JSON array of store identifiers"
+        )
+    resolved: list[str] = []
+    for identifier in decoded:
+        if not isinstance(identifier, str):
+            # untrusted payload contract: raise ValueError, not TypeError
+            raise ValueError(  # noqa: TRY004
+                f"Invalid disabled stores payload: {STORES_DISABLED_META_KEY} "
+                "entries must be strings"
+            )
+        value = identifier.strip()
+        if not value or "/" not in value:
+            raise ValueError(
+                f"Invalid disabled stores payload: {STORES_DISABLED_META_KEY} "
+                f"entry {identifier!r} must be '<domain>/<store>'"
+            )
+        if value not in resolved:
+            resolved.append(value)
+    return tuple(resolved)
 
 
 def load_retriever_config(path: str | Path) -> RetrieverConfig:

@@ -215,6 +215,7 @@ class TestChat:
                     "env": {"A": "1"},
                     "interpreter": None,
                     "stores_config": None,
+                    "disabled_stores": [],
                 },
             },
         )

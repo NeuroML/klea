@@ -99,3 +99,72 @@ class TestLoadRetrieverConfig:
     def test_missing_file_raises(self, tmp_path):
         with pytest.raises(FileNotFoundError):
             load_retriever_config(tmp_path / "does-not-exist.json")
+
+
+# ---------------------------------------------------------------------------
+# ``resolve_disabled_stores``
+#
+# The ``klea/stores-disabled/v1`` metadata payload is untrusted input, so it
+# is handled the same way as the path payload: ``None``, blank strings and
+# empty sequences disable nothing; a JSON array string or an already-decoded
+# sequence is normalised (entries stripped, deduplicated in first-seen
+# order); and a malformed payload raises ``ValueError`` rather than being
+# silently ignored.
+# ---------------------------------------------------------------------------
+
+from klea_utils.stores.utils import (
+    STORES_DISABLED_META_KEY,
+    resolve_disabled_stores,
+)
+
+
+class TestResolveDisabledStores:
+    """Parsing and fail-closed handling of the disabled-stores payload."""
+
+    def test_nothing_configured_disables_nothing(self):
+        assert resolve_disabled_stores() == ()
+        assert resolve_disabled_stores(None) == ()
+        assert resolve_disabled_stores("") == ()
+        assert resolve_disabled_stores("   ") == ()
+        assert resolve_disabled_stores([]) == ()
+        assert resolve_disabled_stores(()) == ()
+
+    def test_json_array_string_is_parsed(self):
+        assert resolve_disabled_stores('["docs/wiki", "papers/archive"]') == (
+            "docs/wiki",
+            "papers/archive",
+        )
+
+    def test_plain_sequence_is_accepted(self):
+        assert resolve_disabled_stores(["docs/wiki"]) == ("docs/wiki",)
+        assert resolve_disabled_stores(("docs/wiki", "papers/archive")) == (
+            "docs/wiki",
+            "papers/archive",
+        )
+
+    def test_entries_are_stripped_and_deduplicated_in_order(self):
+        assert resolve_disabled_stores(
+            '[" docs/wiki ", "papers/archive", "docs/wiki"]'
+        ) == ("docs/wiki", "papers/archive")
+
+    def test_invalid_json_raises(self):
+        with pytest.raises(ValueError, match=STORES_DISABLED_META_KEY):
+            resolve_disabled_stores("[docs/wiki")
+
+    def test_non_array_json_raises(self):
+        with pytest.raises(ValueError, match="must be a JSON array"):
+            resolve_disabled_stores('{"docs/wiki": true}')
+
+    def test_wrong_payload_type_raises(self):
+        with pytest.raises(ValueError, match="must be a JSON array"):
+            resolve_disabled_stores(42)
+
+    def test_non_string_entry_raises(self):
+        with pytest.raises(ValueError, match="entries must be strings"):
+            resolve_disabled_stores(["docs/wiki", 7])
+
+    def test_blank_or_unsuffixed_entry_raises(self):
+        with pytest.raises(ValueError, match=r"must be '<domain>/<store>'"):
+            resolve_disabled_stores(["   "])
+        with pytest.raises(ValueError, match=r"must be '<domain>/<store>'"):
+            resolve_disabled_stores(["wiki"])

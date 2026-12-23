@@ -89,10 +89,17 @@ def _patch_retrievers(monkeypatch, hits: list[tuple[object, float]]) -> None:
         def setup(self) -> None:
             self.ready = True
 
-        def load(self, domain_name: str) -> None:
+        def load(self, domain_name: str, disabled_stores=()) -> None:
             self.domains.append(domain_name)
 
-        def retrieve(self, domain_name, query, metadata_filter=None, k_values=None):
+        def retrieve(
+            self,
+            domain_name,
+            query,
+            metadata_filter=None,
+            k_values=None,
+            disabled_stores=(),
+        ):
             return list(hits)
 
     monkeypatch.setattr(bm25_module, "BM25RetrieverManager", _FakeRetriever)
@@ -311,3 +318,126 @@ def test_missing_meta_and_environment_fails_closed(monkeypatch):
     assert result.is_error is True
     assert "No stores configuration" in payload["error"]
     assert payload["catalogue"] == []
+
+
+# ---------------------------------------------------------------------------
+# ``disabled_stores`` forwarding
+#
+# The tool resolves the canonical ``<domain>/<store>`` identifiers from its
+# ``disabled_stores`` parameter (a JSON array string or a sequence) and hands
+# them to the retriever managers, which leave the matching stores out of that
+# call.  The fake below records what the managers receive; an omitted
+# parameter forwards nothing, leaving the existing behaviour intact.
+# ---------------------------------------------------------------------------
+
+
+def _patch_recording_retrievers(monkeypatch) -> list[tuple[str, ...]]:
+    """Replace the retriever managers with recording fakes.
+
+    The returned list fills with the ``disabled_stores`` each ``load`` and
+    ``retrieve`` call carried, one entry per call, so a test can assert the
+    identifiers reached the managers without depending on which call shape
+    the tool uses.
+
+    :param monkeypatch: The active monkeypatch fixture
+    :returns: The list that fills as the managers are called
+    """
+    bm25_module = pytest.importorskip("klea_utils.stores.retrieval.bm25")
+    vs_module = pytest.importorskip("klea_utils.stores.retrieval.vs")
+    seen: list[tuple[str, ...]] = []
+
+    class _RecordingRetriever:
+        """Minimal stand-in for a ``BaseKleaRetriever`` manager."""
+
+        source_label = "vector store"
+
+        def __init__(self, *args, **kwargs) -> None:
+            self.init_args = args
+            self.init_kwargs = kwargs
+            self.domains: list[str] = []
+
+        def setup(self) -> None:
+            self.ready = True
+
+        def load(self, domain_name: str, disabled_stores=()) -> None:
+            self.domains.append(domain_name)
+            seen.append(tuple(disabled_stores))
+
+        def retrieve(
+            self,
+            domain_name,
+            query,
+            metadata_filter=None,
+            k_values=None,
+            disabled_stores=(),
+        ):
+            seen.append(tuple(disabled_stores))
+            return []
+
+    monkeypatch.setattr(bm25_module, "BM25RetrieverManager", _RecordingRetriever)
+    monkeypatch.setattr(vs_module, "VSRetriever", _RecordingRetriever)
+    return seen
+
+
+def _disabled_identifiers(seen: list[tuple[str, ...]]) -> set[str]:
+    """Return every store identifier the retriever managers were given."""
+    return {identifier for identifiers in seen for identifier in identifiers}
+
+
+def test_disabled_stores_json_string_is_forwarded(tmp_path, monkeypatch):
+    """A JSON array string reaches the retriever managers."""
+    config = _write_config(tmp_path / "stores.json")
+    monkeypatch.setattr(
+        stores_impl, "resolve_stores_config_path", lambda configured=None: config
+    )
+    seen = _patch_recording_retrievers(monkeypatch)
+
+    result = search_stores(
+        query="sodium channel kinetics",
+        domain="docs",
+        mode="bm25",
+        rerank=False,
+        disabled_stores='["docs/docs-bm25"]',
+    )
+
+    assert result["error"] == ""
+    assert seen, "the retriever manager was never called"
+    assert _disabled_identifiers(seen) == {"docs/docs-bm25"}
+
+
+def test_disabled_stores_sequence_is_forwarded(tmp_path, monkeypatch):
+    """A sequence of identifiers reaches the retriever managers."""
+    config = _write_config(tmp_path / "stores.json")
+    monkeypatch.setattr(
+        stores_impl, "resolve_stores_config_path", lambda configured=None: config
+    )
+    seen = _patch_recording_retrievers(monkeypatch)
+
+    result = search_stores(
+        query="sodium channel kinetics",
+        domain="docs",
+        mode="bm25",
+        rerank=False,
+        disabled_stores=["docs/docs-bm25"],
+    )
+
+    assert result["error"] == ""
+    assert seen, "the retriever manager was never called"
+    assert _disabled_identifiers(seen) == {"docs/docs-bm25"}
+
+
+def test_omitted_disabled_stores_forwards_nothing(tmp_path, monkeypatch):
+    """A call without ``disabled_stores`` disables no store."""
+    config = _write_config(tmp_path / "stores.json")
+    monkeypatch.setattr(
+        stores_impl, "resolve_stores_config_path", lambda configured=None: config
+    )
+    seen = _patch_recording_retrievers(monkeypatch)
+
+    result = search_stores(
+        query="sodium channel kinetics", domain="docs", mode="bm25", rerank=False
+    )
+
+    assert result["error"] == ""
+    assert seen, "the retriever manager was never called"
+    assert _disabled_identifiers(seen) == set()

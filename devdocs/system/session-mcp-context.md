@@ -50,10 +50,18 @@ The TUI merges this into the existing request-extra channel:
     "env": {
       "VIRTUAL_ENV": "/home/user/project/.venv",
       "PROJECT_ENV": "dev"
-    }
+    },
+    "stores_config": "/home/user/project/stores.json",
+    "disabled_stores": ["docs/wiki", "papers/archive"]
   }
 }
 ```
+
+`stores_config` names the stores JSON the bundled tool server searches for this
+run (`klea/stores-config-path/v1`), and `disabled_stores` the canonical
+`<domain>/<store>` identifiers left out of retrieval
+(`klea/stores-disabled/v1`; omitted when empty).  Both travel in the per-call
+MCP request metadata.
 
 ## TUI builder
 
@@ -101,6 +109,10 @@ environment must run a separate backend from that environment; relocation with
   (a venv's `bin/python` is a symlink, and resolving it would leave the venv);
 * `env` at most 256 variables and 64 KiB serialised; names non-empty and
   without `=`/NUL; values without NUL; malformed input is HTTP 400;
+* `stores_config` absolute (a relative value resolves against `cwd`), an
+  existing regular file; `disabled_stores` structurally checked (at most 256
+  non-empty `<domain>/<store>` entries, 64 KiB serialised) and re-validated
+  against the resolved stores configuration before anything is filtered;
 * rejected rather than trimmed, so a frontend never believes isolation is
   active when it is not.
 
@@ -121,9 +133,11 @@ environment must run a separate backend from that environment; relocation with
 
 `SessionMCPClients.get(session_id, client_context)` stores a stable
 fingerprint (cwd + interpreter + sorted env).  A matching fingerprint reuses
-the pooled client; a mismatch closes it and creates a new one.  Pool logs
-include the cwd, interpreter, env-key count, and a short fingerprint, never
-environment values.
+the pooled client; a mismatch closes it and creates a new one.  A different
+`stores_config` changes the fingerprint, while `disabled_stores` is excluded
+from it: toggling a store changes only the per-call metadata and never
+respawns the server.  Pool logs include the cwd, interpreter, env-key count,
+and a short fingerprint, never environment values.
 
 ## Project root fallback
 

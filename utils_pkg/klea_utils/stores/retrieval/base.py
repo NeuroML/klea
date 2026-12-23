@@ -10,6 +10,7 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 
 import logging
 from abc import ABC, abstractmethod
+from collections.abc import Collection, Iterable
 from typing import Any
 
 from langchain_core.documents import Document
@@ -98,6 +99,23 @@ class BaseKleaRetriever(ABC):
         """Return the k increment for a store, falling back to the global value."""
         return store.k_inc if store.k_inc is not None else self.k_inc
 
+    @staticmethod
+    def _is_disabled(
+        domain_name: str,
+        store: Any,
+        disabled: Collection[str],
+    ) -> bool:
+        """Return whether *store* is switched off for this request.
+
+        *disabled* holds canonical ``"<domain>/<store>"`` identifiers, matched
+        case-insensitively; an unknown identifier never matches, so passing
+        one is harmless.
+        """
+        if not disabled:
+            return False
+        target = f"{domain_name}/{store.name}".lower()
+        return any(str(identifier).strip().lower() == target for identifier in disabled)
+
     def _current_k(self, k_values: KValues, domain_name: str, store: Any) -> int:
         """Return the current k for a store, falling back to its default.
 
@@ -107,16 +125,29 @@ class BaseKleaRetriever(ABC):
         """
         return k_values.get(domain_name, {}).get(store.name, self._default_k_for(store))
 
-    def _loaded_stores(self) -> list[tuple[str, Any]]:
-        """Return ``(domain_name, store)`` pairs for stores that are loaded."""
+    def _loaded_stores(
+        self, disabled_stores: Iterable[str] = ()
+    ) -> list[tuple[str, Any]]:
+        """Return ``(domain_name, store)`` pairs for stores that are loaded.
+
+        Stores named in *disabled_stores* are omitted, so :meth:`inc_k` and
+        :meth:`can_inc_k` ignore a store that is switched off for this request.
+        """
+        disabled = tuple(disabled_stores)
         loaded = []
         for domain_name, domain in self.config.domains.items():
             for store in self._stores_of(domain):
+                if self._is_disabled(domain_name, store, disabled):
+                    continue
                 if store.loaded_object is not None:
                     loaded.append((domain_name, store))
         return loaded
 
-    def can_inc_k(self, k_values: KValues) -> bool:
+    def can_inc_k(
+        self,
+        k_values: KValues,
+        disabled_stores: Iterable[str] = (),
+    ) -> bool:
         """Return whether any loaded store still has room to grow k.
 
         Non-mutating counterpart of :meth:`inc_k`: reports whether an
@@ -126,15 +157,21 @@ class BaseKleaRetriever(ABC):
         increment happens once, at the point of retrieval.
 
         :param k_values: Current k for each store
+        :param disabled_stores: Canonical ``"<domain>/<store>"`` identifiers
+            to leave out of this request
         :returns: True if at least one loaded store's k is below its cap
         """
-        for domain_name, store in self._loaded_stores():
+        for domain_name, store in self._loaded_stores(disabled_stores):
             current = self._current_k(k_values, domain_name, store)
             if current + self._k_inc_for(store) <= self._k_max_for(store):
                 return True
         return False
 
-    def inc_k(self, k_values: KValues) -> tuple[KValues, bool]:
+    def inc_k(
+        self,
+        k_values: KValues,
+        disabled_stores: Iterable[str] = (),
+    ) -> tuple[KValues, bool]:
         """Increase k for all loaded stores by their per-store increment.
 
         Each store's k is capped by its own ``k_max``, so stores with a
@@ -142,12 +179,14 @@ class BaseKleaRetriever(ABC):
         loaded keep their default k until they are loaded.
 
         :param k_values: Current k for each store; left unchanged
+        :param disabled_stores: Canonical ``"<domain>/<store>"`` identifiers
+            to leave out of this request
         :returns: The new k for each store, and True if at least one
             store's k was increased
         """
         new_values = {domain: dict(ks) for domain, ks in k_values.items()}
         incremented = False
-        for domain_name, store in self._loaded_stores():
+        for domain_name, store in self._loaded_stores(disabled_stores):
             current = self._current_k(k_values, domain_name, store)
             new_k = current + self._k_inc_for(store)
             if new_k <= self._k_max_for(store):
@@ -160,20 +199,28 @@ class BaseKleaRetriever(ABC):
             self.logger.debug("k not increased for any store")
         return new_values, incremented
 
-    def load_all_stores(self) -> None:
-        """Load all stores for all domains."""
+    def load_all_stores(self, disabled_stores: Iterable[str] = ()) -> None:
+        """Load all stores for all domains, skipping disabled stores."""
+        disabled = tuple(disabled_stores)
         for domain_name in self.domains:
-            self.load(domain_name)
+            self.load(domain_name, disabled_stores=disabled)
 
     @property
     def domains(self) -> list[str]:
         """Get a list of all configured domains."""
         return list(self.config.domains.keys())
 
-    def load(self, domain_name: str) -> None:
+    def load(
+        self,
+        domain_name: str,
+        disabled_stores: Iterable[str] = (),
+    ) -> None:
         """Load stores for a domain (lazy loading).
 
         :param domain_name: Name of the domain to load stores for
+        :param disabled_stores: Canonical ``"<domain>/<store>"`` identifiers
+            to leave out of this request; a disabled store is never
+            instantiated
         """
         self._assert_ready()
 
@@ -182,7 +229,13 @@ class BaseKleaRetriever(ABC):
 
         self.logger.debug(f"Got domain information: {domain}")
 
+        disabled = tuple(disabled_stores)
         for store in self._stores_of(domain):
+            if self._is_disabled(domain_name, store, disabled):
+                self.logger.debug(
+                    f"Store '{store.name}' is disabled for this request, skipping"
+                )
+                continue
             if store.loaded_object is not None:
                 self.logger.debug(f"Store '{store.name}' already loaded, skipping")
                 continue
@@ -204,6 +257,7 @@ class BaseKleaRetriever(ABC):
         query: str,
         metadata_filter: dict[str, Any] | None = None,
         k_values: KValues | None = None,
+        disabled_stores: Iterable[str] = (),
     ) -> list[tuple[Document, float]]:
         """Retrieve documents from all stores for a domain.
 
@@ -215,15 +269,20 @@ class BaseKleaRetriever(ABC):
             post-filtered for stores that do not (BM25)
         :param k_values: Current k for each store; stores not listed fall
             back to their per-store configured default
+        :param disabled_stores: Canonical ``"<domain>/<store>"`` identifiers
+            to leave out of this request
         :returns: List of (document, relevance_score) tuples
         """
-        self.load(domain_name)
+        disabled = tuple(disabled_stores)
+        self.load(domain_name, disabled_stores=disabled)
 
         domain = self.config.domains.get(domain_name, None)
         assert domain
 
         res = []
         for store in self._stores_of(domain):
+            if self._is_disabled(domain_name, store, disabled):
+                continue
             if store.loaded_object is None:
                 continue
             data = self._retrieve_from_store(

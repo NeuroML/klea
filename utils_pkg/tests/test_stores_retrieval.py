@@ -332,5 +332,163 @@ class TestBM25Retriever(unittest.TestCase):
         self.logger.info(f"k after inc_k(): {k_values}")
 
 
+class TestDisabledStoreFiltering(unittest.TestCase):
+    """Disabled-store filtering across the retriever manager.
+
+    A canonical ``"<domain>/<store>"`` identifier (matched case-insensitively)
+    leaves the store out of one request's loading, retrieval and k growth; an
+    unknown identifier never matches, so passing one is harmless; and
+    disabling every store yields empty results instead of an error.
+    """
+
+    def _make_retriever(self) -> VSRetriever:
+        """Return the fixture retriever built by :class:`TestStores`."""
+        return TestStores("test_per_store_resolution")._make_retriever()
+
+    def _loaded(self):
+        """Return the retriever, its two stores and their loaded fakes."""
+        retriever = self._make_retriever()
+        big, small = retriever.config.domains["NeuroML"].vector_stores
+        big_fake, small_fake = FakeStore(), FakeStore()
+        big.loaded_object = big_fake
+        small.loaded_object = small_fake
+        return retriever, big, small, big_fake, small_fake
+
+    def test_retrieve_skips_disabled_store(self):
+        """retrieve() does not query a disabled store; the rest are queried."""
+        retriever, _big, _small, big_fake, small_fake = self._loaded()
+
+        retriever.retrieve("NeuroML", "some query", disabled_stores=["NeuroML/big"])
+
+        self.assertEqual(big_fake.calls, [])
+        self.assertEqual(len(small_fake.calls), 1)
+
+        # The default (nothing disabled) still queries every store.
+        retriever.retrieve("NeuroML", "some query")
+        self.assertEqual(len(big_fake.calls), 1)
+        self.assertEqual(len(small_fake.calls), 2)
+
+    def test_disabled_matching_is_case_insensitive(self):
+        """A ``<domain>/<store>`` identifier matches regardless of case."""
+        retriever, _big, _small, big_fake, small_fake = self._loaded()
+
+        retriever.retrieve("NeuroML", "some query", disabled_stores=["neuroml/BIG"])
+
+        self.assertEqual(big_fake.calls, [])
+        self.assertEqual(len(small_fake.calls), 1)
+
+    def test_unknown_identifier_disables_nothing(self):
+        """An identifier that names no configured store is ignored."""
+        retriever, _big, _small, big_fake, small_fake = self._loaded()
+
+        retriever.retrieve("NeuroML", "some query", disabled_stores=["Other/missing"])
+
+        self.assertEqual(len(big_fake.calls), 1)
+        self.assertEqual(len(small_fake.calls), 1)
+
+    def test_all_stores_disabled_retrieves_nothing(self):
+        """Disabling every store returns no results instead of raising."""
+        retriever, _big, _small, _big_fake, _small_fake = self._loaded()
+
+        results = retriever.retrieve(
+            "NeuroML",
+            "some query",
+            disabled_stores=["NeuroML/big", "NeuroML/small"],
+        )
+
+        self.assertEqual(results, [])
+
+    def test_disabled_store_is_not_loaded(self):
+        """load() never instantiates a store that is disabled."""
+        retriever = self._make_retriever()
+        big, small = retriever.config.domains["NeuroML"].vector_stores
+        instantiated: list[str] = []
+
+        def _instantiate(path: str, name: str) -> FakeStore:
+            instantiated.append(name)
+            return FakeStore()
+
+        retriever._instantiate_store = _instantiate  # type: ignore[method-assign]
+
+        retriever.load("NeuroML", disabled_stores=["NeuroML/big"])
+
+        self.assertEqual(instantiated, ["small"])
+        self.assertIsNone(big.loaded_object)
+        self.assertIsNotNone(small.loaded_object)
+
+    def test_load_all_stores_skips_disabled_store(self):
+        """load_all_stores() passes the disabled identifiers through."""
+        retriever = self._make_retriever()
+        instantiated: list[str] = []
+
+        def _instantiate(path: str, name: str) -> FakeStore:
+            instantiated.append(name)
+            return FakeStore()
+
+        retriever._instantiate_store = _instantiate  # type: ignore[method-assign]
+
+        retriever.load_all_stores(disabled_stores=["NeuroML/big"])
+
+        self.assertEqual(instantiated, ["small"])
+
+    def test_loaded_stores_omits_disabled_store(self):
+        """_loaded_stores() drops the disabled identifiers, nothing else."""
+        retriever, _big, _small, _big_fake, _small_fake = self._loaded()
+
+        every = [store.name for _, store in retriever._loaded_stores()]
+        without_big = [
+            store.name for _, store in retriever._loaded_stores(["NeuroML/big"])
+        ]
+        unknown = [
+            store.name for _, store in retriever._loaded_stores(["Other/missing"])
+        ]
+
+        self.assertEqual(every, ["big", "small"])
+        self.assertEqual(without_big, ["small"])
+        self.assertEqual(unknown, ["big", "small"])
+
+    def test_can_inc_k_ignores_disabled_store(self):
+        """can_inc_k() sees no capacity when the loaded store is disabled."""
+        retriever = self._make_retriever()
+        big, _small = retriever.config.domains["NeuroML"].vector_stores
+        # Only "big" is loaded; it has room (k 2 -> 4, k_max=4).
+        big.loaded_object = FakeStore()
+
+        self.assertTrue(retriever.can_inc_k({}))
+        self.assertFalse(retriever.can_inc_k({}, disabled_stores=["NeuroML/big"]))
+        self.assertTrue(retriever.can_inc_k({}, disabled_stores=["Other/missing"]))
+
+    def test_inc_k_skips_disabled_store(self):
+        """inc_k() leaves a disabled store out of the new k values."""
+        retriever, _big, _small, _big_fake, _small_fake = self._loaded()
+
+        k_values, grew = retriever.inc_k({}, disabled_stores=["NeuroML/big"])
+
+        self.assertTrue(grew)
+        self.assertEqual(k_values, {"NeuroML": {"small": 6}})
+
+    def test_all_stores_disabled_returns_no_growth(self):
+        """With every store disabled nothing grows and nothing raises."""
+        retriever, _big, _small, _big_fake, _small_fake = self._loaded()
+        disabled = ["NeuroML/big", "NeuroML/small"]
+
+        k_values, grew = retriever.inc_k({}, disabled_stores=disabled)
+
+        self.assertFalse(grew)
+        self.assertEqual(k_values, {})
+        self.assertFalse(retriever.can_inc_k({}, disabled_stores=disabled))
+
+    def test_disabled_store_stays_loaded(self):
+        """Disabling a store for a request does not unload it."""
+        retriever, big, _small, big_fake, _small_fake = self._loaded()
+
+        retriever.retrieve("NeuroML", "some query", disabled_stores=["NeuroML/big"])
+        self.assertIs(big.loaded_object, big_fake)
+
+        # The next request, with nothing disabled, queries it again.
+        retriever.retrieve("NeuroML", "some query")
+        self.assertEqual(len(big_fake.calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

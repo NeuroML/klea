@@ -950,11 +950,12 @@ class KleaTuiApp(App[None]):
         # Lazy: the state store is only needed when building the payload.
         from klea_utils.ui.state import ensure_chat
 
-        stores_config = ensure_chat(self.ctx.user_id, self.ctx.chat_id).get(
-            "stores_config"
-        )
+        chat = ensure_chat(self.ctx.user_id, self.ctx.chat_id)
         context = self.ctx.client_context.model_copy(
-            update={"stores_config": stores_config}
+            update={
+                "stores_config": chat.get("stores_config"),
+                "disabled_stores": list(chat.get("disabled_stores") or []),
+            }
         )
         return {"client_context": context.model_dump()}
 

@@ -149,10 +149,16 @@ All parameters are `Annotated[..., Field(...)]` as in `bundled_tools.py`.
 | `rerank` | `bool = False` | Cross-encoder re-rank; off by default because the weights download on first use. |
 | `metadata_filter` | `dict[str, Any] | None = None` | Filter DSL, validated/restricted per domain before retrieval. |
 | `max_chars` | `int = 8000`, `ge=500, le=100000` | Global character budget for the serialized results. |
+| `disabled_stores` | `str | list[str] | None = None` | Canonical `<domain>/<store>` identifiers to skip for this call; a JSON array string or a sequence, `None`/empty leaves every store enabled. |
 
 No path, URI, scheme or collection name is ever a parameter: those stay in
 `StoreInfo.path` / `StoreInfo.name`.  `rerank_by_recency` is deliberately not
 exposed; recency ordering is a path-level policy, not a model choice.
+
+`disabled_stores` drives per-call retriever filtering: the session-wide list
+delivered as `klea/stores-disabled/v1` is merged with the parameter value, and
+the retrievers omit matching stores from that call's retrieval and k growth
+(`BaseKleaRetriever.load`, `inc_k`, `can_inc_k`).
 
 ### Return payload
 
@@ -410,13 +416,21 @@ Resolved per call by the tool's configuration loader, first hit wins:
 2. **Per-session metadata value**: `ctx.request_context.meta` carrying the
    shipped key `klea/stores-config-path/v1`, an absolute path to the stores
    JSON supplied by the client (scoped by the bundled process's single
-   `ctx.session_id`).  No client environment variable and no tool parameter
-   carries a stores path.
+   `ctx.session_id`), and beside it `klea/stores-disabled/v1`, a JSON array of
+   canonical `<domain>/<store>` identifiers left out of retrieval for the
+   session (the key is omitted when no store is disabled).  Both keys ride the
+   per-call request metadata, so toggling a store needs no pool respawn.  No
+   client environment variable and no tool parameter carries a stores path.
 3. **Deployment default**: `KLEA_STORES_CONFIG_FILE`, exported by the agent
    package when it spawns the bundled server; the host default is therefore
    agent-only (see below).
 4. **Fail closed**: with nothing configured the tool returns one error result
    naming that no stores are configured -- never an empty success.
+
+The same resolved file backs the frontends' read-only store listing
+(`klea_utils/stores/listing.py`: `list_stores`, `resolve_store_target`,
+`format_store_listing`), which renders domains and stores for `/stores` and
+marks any store named in `klea/stores-disabled/v1` as ` (removed)`.
 
 The host-only resolver in `utils_pkg/klea_utils/stores/utils.py` is unchanged:
 it reads the deployment-configured stores path, with its (path, mtime, size)
@@ -596,7 +610,11 @@ for mandatory scientific-mode retrieval, sharing one resolver.
 Files this implies:
 
 - `utils_pkg/klea_utils/stores/config.py` -- add the optional
-  `description: str = ""` to the shared `PerDomainConfig`.
+  `description: str = ""` to the shared `PerDomainConfig` and to `StoreInfo`
+  (the per-store note shown by the listing helper).
+- `utils_pkg/klea_utils/stores/listing.py` -- the read-only listing helper
+  (`list_stores`, `resolve_store_target`, `format_store_listing`) behind the
+  frontends' `/stores` command; it only reads the resolved stores file.
 - `utils_pkg/klea_utils/mcp/tool_impls/stores.py` -- the `search_stores` tool
   plus the `_meta` per-session override, layered above the host resolver.
 - `utils_pkg/klea_utils/mcp/server/bundled_tools.py` -- registration with the

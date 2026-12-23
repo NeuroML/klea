@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from klea_utils.stores.utils import (
@@ -29,6 +30,7 @@ from klea_utils.stores.utils import (
     cross_encoder_rerank,
     load_cross_encoder,
     load_retriever_config,
+    resolve_disabled_stores,
     resolve_stores_config_path,
     rrf_merge,
     serialize_reference_material,
@@ -138,6 +140,7 @@ def search_stores(
     metadata_filter: dict[str, Any] | None = None,
     max_chars: int = DEFAULT_MAX_CHARS,
     configured: str | None = None,
+    disabled_stores: str | Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Search the deployment's document stores for one domain.
 
@@ -185,6 +188,9 @@ def search_stores(
     :param configured: Stores-configuration JSON path supplied by the client
         for this request.  ``None`` (the default) keeps the host default
         resolved by :func:`klea_utils.stores.utils.resolve_stores_config_path`
+    :param disabled_stores: Store identifiers switched off for this request,
+        as a JSON array, a sequence, or ``None`` to use every configured
+        store
     :returns: Dictionary with query, domain, mode, top_k, results, count,
         content, catalogue, truncated, error and note.
     """
@@ -202,6 +208,7 @@ def search_stores(
             metadata_filter=metadata_filter,
             max_chars=max_chars,
             configured=configured,
+            disabled_stores=disabled_stores,
         )
     except StoresSearchError as exc:
         logger.debug(f"Store search refused: {exc}")
@@ -264,6 +271,7 @@ def _search(
     metadata_filter: dict[str, Any] | None,
     max_chars: int,
     configured: str | None = None,
+    disabled_stores: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Carry out one store search.
 
@@ -346,11 +354,17 @@ def _search(
             BM25RetrieverManager(config, logger, default_k=depth, k_max=depth)
         )
 
+    disabled = resolve_disabled_stores(disabled_stores)
     result_sets: list[tuple[str, list[tuple[Document, float]]]] = []
     for manager in managers:
         manager.setup()
-        manager.load(domain)
-        hits = manager.retrieve(domain, query, metadata_filter=metadata_filter)
+        manager.load(domain, disabled_stores=disabled)
+        hits = manager.retrieve(
+            domain,
+            query,
+            metadata_filter=metadata_filter,
+            disabled_stores=disabled,
+        )
         if hits:
             result_sets.append((manager.source_label, hits))
 

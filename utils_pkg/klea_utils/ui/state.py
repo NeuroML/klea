@@ -404,6 +404,9 @@ class ChatData(TypedDict):
     #: Absolute stores-JSON path selected for this chat (``/stores <path>``);
     #: ``None`` means the deployment default (``KLEA_STORES_CONFIG_FILE``).
     stores_config: NotRequired[str | None]
+    #: Canonical ``<domain>/<store>`` identifiers switched off for this chat
+    #: by ``/stores remove``; empty means every configured store is used.
+    disabled_stores: NotRequired[list[str]]
     #: Whether the server reports an active run for this chat's thread, as
     #: returned by the chat-list endpoint (``GET /chat/{user_id}``).  Used by
     #: the frontends to mark a session running elsewhere.
@@ -454,6 +457,7 @@ def ensure_chat(user_id: str, chat_id: str) -> ChatData:
                 "cached_tokens": 0,
             },
             "stores_config": None,
+            "disabled_stores": [],
             "active": False,
         }
     else:
