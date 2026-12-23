@@ -223,3 +223,67 @@ async def test_transcript_scroll_down_remounts_evicted_newest(fake_backend, make
         assert len(restored_indices) <= Transcript.MAX_MOUNTED
         assert len(transcript._mounted_blocks()) == len(restored_indices)
         assert len(transcript._messages) == TOTAL_MESSAGES
+
+
+async def test_transcript_reset_during_older_load_is_safe(
+    monkeypatch, fake_backend, make_app
+):
+    """Reset the transcript while an older load is in flight.
+
+    The reset detaches the anchor an older-message batch is mounting around,
+    so a stale loader must stop rather than raise a MountError.
+    """
+    app = make_app()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        transcript = _transcript_of(app)
+
+        old_messages = [
+            {"text": f"old {index}", "stamp": "", "role": "assistant", "header": ""}
+            for index in range(120)
+        ]
+        await transcript.set_messages(old_messages)
+        await pilot.pause()
+        assert transcript._mounted_start == max(
+            0, len(old_messages) - Transcript.WINDOW_SIZE
+        )
+        assert transcript._mounted_start > 0
+
+        fresh_messages = [
+            {"text": f"fresh {index}", "stamp": "", "role": "assistant", "header": ""}
+            for index in range(3)
+        ]
+        started = asyncio.Event()
+        release = asyncio.Event()
+        original_mount = Transcript.mount
+
+        async def paused_mount(widget, *args, **kwargs):
+            result = await original_mount(widget, *args, **kwargs)
+            if kwargs.get("before") is not None and not started.is_set():
+                started.set()
+                await release.wait()
+            return result
+
+        monkeypatch.setattr(Transcript, "mount", paused_mount)
+        transcript._loading_older = True
+        task = asyncio.create_task(transcript._load_older())
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            await transcript.set_messages(fresh_messages)
+        finally:
+            release.set()
+        await asyncio.wait_for(task, timeout=2)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        blocks = transcript._mounted_blocks()
+        assert transcript._messages == fresh_messages
+        assert transcript._mounted_start == 0
+        assert len(blocks) == len(fresh_messages)
+        assert [block._message["text"] for block in blocks] == [
+            "fresh 0",
+            "fresh 1",
+            "fresh 2",
+        ]

@@ -27,6 +27,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.widgets import Static
 
 from klea_utils.ui.glyphs import GlyphSet, get_glyphs
@@ -275,8 +276,14 @@ class MessageBlock(Vertical):
 
     def _refresh_more(self) -> None:
         """Show the hint and make the block focusable only on overflow."""
-        scroll = self.query_one(".message-scroll", VerticalScroll)
-        more = self.query_one(".message-more", Static)
+        try:
+            scroll = self.query_one(".message-scroll", VerticalScroll)
+            more = self.query_one(".message-more", Static)
+        except NoMatches:
+            # A pending after-refresh callback can fire after the block was
+            # removed by a transcript reset (``set_messages``); nothing to
+            # refresh then.
+            return
         overflowing = scroll.virtual_size.height > self.COLLAPSED_LINES
         self.can_focus = overflowing
         more.display = overflowing
@@ -341,6 +348,9 @@ class Transcript(VerticalScroll):
         self._loading_older = False
         # Guards the scroll-to-bottom loader against re-entrant mounts.
         self._loading_newer = False
+        # Bumped by ``set_messages`` so an in-flight loader aborts instead of
+        # mounting around blocks the reset has detached.
+        self._load_generation = 0
 
     def compose(self) -> ComposeResult:
         """Compose the empty placeholder (removed on the first message)."""
@@ -450,6 +460,7 @@ class Transcript(VerticalScroll):
 
     async def _load_older(self) -> None:
         """Mount the next older batch of messages when the reader hits the top."""
+        generation = self._load_generation
         try:
             mounted = self._mounted_blocks()
             if not mounted or self._mounted_start <= 0:
@@ -473,13 +484,35 @@ class Transcript(VerticalScroll):
             anchor_top = anchor.virtual_region.y
             offset = self.scroll_y
             for message in self._messages[start : start + count]:
+                # A reset detaches the anchor and invalidates this load, so
+                # stop instead of mounting around a block that is gone.
+                if (
+                    self._load_generation != generation
+                    or anchor not in self._mounted_blocks()
+                ):
+                    logger.debug(
+                        f"aborted stale older-message load (generation {generation})"
+                    )
+                    return
                 await self.mount(self._block_for(message, tints), before=anchor)
+            if self._load_generation != generation:
+                logger.debug(
+                    f"aborted stale older-message load (generation {generation})"
+                )
+                return
             await self._enforce_cap()
+            if self._load_generation != generation:
+                logger.debug(
+                    f"aborted stale older-message load (generation {generation})"
+                )
+                return
             # Publish the new window start only once the trim has completed, so
             # no observer sees a window above ``MAX_MOUNTED``.
             self._mounted_start = start
 
             def _restore_position() -> None:
+                if self._load_generation != generation:
+                    return
                 y = anchor.virtual_region.y + (offset - anchor_top)
                 self.scroll_to(y=y, animate=False)
                 logger.debug(
@@ -494,7 +527,8 @@ class Transcript(VerticalScroll):
                 len(self._mounted_blocks()),
             )
         finally:
-            self._loading_older = False
+            if self._load_generation == generation:
+                self._loading_older = False
 
     async def _load_newer(self) -> None:
         """Mount the next newer batch of messages when the reader hits the bottom.
@@ -507,6 +541,7 @@ class Transcript(VerticalScroll):
         itself is the fixed point and is pinned by
         :meth:`_finish_load_newer`.
         """
+        generation = self._load_generation
         try:
             end = self._mounted_end
             if end >= len(self._messages):
@@ -518,12 +553,27 @@ class Transcript(VerticalScroll):
             count = min(self.SCROLL_BATCH, len(self._messages) - end)
             tints = self._resolved_tints()
             for message in self._messages[end : end + count]:
+                if self._load_generation != generation:
+                    logger.debug(
+                        f"aborted stale newer-message load (generation {generation})"
+                    )
+                    return
                 await self.mount(self._block_for(message, tints))
+            if self._load_generation != generation:
+                logger.debug(
+                    f"aborted stale newer-message load (generation {generation})"
+                )
+                return
             # Hold the cap by trimming the oldest end only: enforcing it here
             # would immediately remove the blocks just restored.  The awaited
             # mounts above are already reflected in ``_mounted_blocks``, so the
             # live widget list is authoritative for the excess.
             await self._evict_oldest()
+            if self._load_generation != generation:
+                logger.debug(
+                    f"aborted stale newer-message load (generation {generation})"
+                )
+                return
             logger.debug(
                 "mounted %d newer message blocks (%d mounted)",
                 count,
@@ -532,10 +582,16 @@ class Transcript(VerticalScroll):
         finally:
             # The programmatic scroll below must run while the guard is still
             # set, so it cannot re-trigger this loader and cascade.
-            self.call_after_refresh(self._finish_load_newer)
+            self.call_after_refresh(lambda: self._finish_load_newer(generation))
 
-    def _finish_load_newer(self) -> None:
-        """Pin the viewport to the bottom and release the newer-loader guard."""
+    def _finish_load_newer(self, generation: int) -> None:
+        """Pin the viewport to the bottom and release the newer-loader guard.
+
+        :param generation: The load generation this callback belongs to; a
+            stale callback from before a reset is ignored.
+        """
+        if self._load_generation != generation:
+            return
         self.scroll_end(animate=False)
         self._loading_newer = False
 
@@ -593,10 +649,14 @@ class Transcript(VerticalScroll):
 
         :param messages: The chat's ``messages`` list.
         """
+        # Invalidate any loader still working on the previous window before
+        # removing its blocks, and clear both guards for the new transcript.
+        self._load_generation += 1
+        self._loading_older = False
+        self._loading_newer = False
         await self.remove_children()
         self._messages = list(messages)
         self._mounted_start = 0
-        self._loading_newer = False
         if not self._messages:
             await self.mount(
                 SelectableStatic("No messages yet.", id="transcript-empty")

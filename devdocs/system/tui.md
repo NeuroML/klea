@@ -769,6 +769,11 @@ grow the widget tree without limit:
   both directions.  The mounted range is tracked as one oldest mounted index
   plus the mounted count, so the window stays contiguous and a block's
   position is derived from that start rather than probed per block.
+* A transcript reset (`set_messages`) bumps a loader generation and clears
+  both loading guards before it removes the old blocks, so an in-flight
+  `_load_older` or `_load_newer` worker whose generation is stale aborts
+  instead of mounting around a detached anchor (a reset during scrollback
+  loading therefore cannot raise `MountError`).
 
 An unmounted block loses only its transient view state: an expanded long
 message falls back to its collapsed form, and any text selection or focus
