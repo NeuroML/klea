@@ -106,6 +106,8 @@ def _text(result: Any) -> str:
         plain = getattr(value, "plain", value)
         if isinstance(plain, str) and plain:
             return plain
+        if isinstance(plain, (list, tuple)) and plain:
+            return "\n".join(str(item) for item in plain)
     return str(result)
 
 
