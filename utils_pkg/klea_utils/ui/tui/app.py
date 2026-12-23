@@ -452,7 +452,7 @@ class KleaTuiApp(App[None]):
     """
 
     CSS = _CSS
-    BINDINGS: ClassVar[list[Binding]] = [
+    BINDINGS: ClassVar[list[Binding | tuple[str, str] | tuple[str, str, str]]] = [
         # Ctrl+C copies a selection (the Screen action runs first).  This
         # app-level binding only runs when there is nothing to copy and stops
         # the base App's help/quit binding from firing.

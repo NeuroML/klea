@@ -1254,10 +1254,10 @@ class TestStatusPanelStylesheet:
             f"the tool execution body must start on the KleaScroll's own top "
             f"row ({body_region!r}), got {text_region!r}"
         )
-        assert "find_files" in rendered_text, (
+        assert "find_files" in str(rendered_text), (  # type: ignore[unsupported-operator]
             f"the tool execution body must name the calling tool, got {rendered_text!r}"
         )
-        assert "**" not in rendered_text, (
+        assert "**" not in str(rendered_text), (  # type: ignore[unsupported-operator]
             f"the tool execution body must not render markdown asterisks, got "
             f"{rendered_text!r}"
         )
