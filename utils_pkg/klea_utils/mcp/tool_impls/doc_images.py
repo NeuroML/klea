@@ -5,8 +5,8 @@ Read the text in images embedded in documents (DOCX, EPUB, ODT, ...).
 anydoc's Markdown drops embedded images, so text inside figures is lost.  Its
 document model keeps them as assets, with their place among the blocks, so
 each image is read with OCR and its text is put back into the Markdown after
-the block it follows.  PDF has no document model in anydoc and is not handled
-here.
+the block it follows.  PDF has no document model in anydoc and is handled in
+``pdf_ocr`` instead.
 
 File: klea_utils/mcp/tool_impls/doc_images.py
 

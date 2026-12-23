@@ -22,6 +22,7 @@ from klea_utils.mcp.tool_impls.doc_images import add_image_text
 from klea_utils.mcp.tool_impls.file_ops import split_bom, split_lines
 from klea_utils.mcp.tool_impls.list_files import missing_target_note, nearby_entries
 from klea_utils.mcp.tool_impls.ocr import image_to_text, is_image
+from klea_utils.mcp.tool_impls.pdf_ocr import add_pdf_image_text, read_scanned_pdf
 from klea_utils.mcp.tool_impls.web_fetch import _html_to_text
 
 logger = logging.getLogger(__name__)
@@ -1315,6 +1316,8 @@ def _to_markdown(data: bytes, suffix: str) -> str:
 
     The text in embedded images (DOCX, EPUB, ...) is read with OCR and added
     after the block each image follows, when the ``ocr`` extra is installed.
+    For a PDF, the text in its images and its scanned pages is read with OCR
+    and added at the end, by page.
 
     :param data: Raw file content.
     :param suffix: File extension, used to name signature-less formats
@@ -1339,9 +1342,16 @@ def _to_markdown(data: bytes, suffix: str) -> str:
         else:
             markdown = anydoc.to_markdown_bytes(data)
     except anydoc.ConvertError as exc:
+        if fmt == "pdf":
+            # anydoc refuses a PDF with scanned pages; read those with OCR.
+            scanned = read_scanned_pdf(data, exc)
+            if scanned is not None:
+                return scanned
         logger.warning(f"anydoc could not convert file: {exc}")
         raise DocumentConversionError(
             f"Could not convert file to text: {type(exc).__name__}: {exc}"
         ) from exc
     # anydoc drops embedded images; add the text in them back.
+    if fmt == "pdf":
+        return add_pdf_image_text(markdown, data)
     return add_image_text(markdown, data, fmt)
