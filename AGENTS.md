@@ -121,14 +121,14 @@ requests to development, experimental, test*, feat* and fix* branches.  Both
 callers delegate the actual build and test steps to
 `.github/workflows/ci-run.yml`, a shared reusable workflow invoked via
 `workflow_call` with `os` and `python-version` inputs, so the chain
-`uv pip install -r ./requirements.txt` -> `ollama pull qwen3:0.6b bge-m3` ->
+`uv pip install` of `./utils_pkg[dev]`, `./rag_pkg[dev]`, `./agent_pkg[dev]`
+and `./eval_pkg[dev]` -> `ollama pull qwen3:0.6b` and `ollama pull bge-m3` ->
 `bash scripts/run_tests.sh` -> `ruff check . --exit-zero` is defined once.
 
-Ubuntu runs first in both callers: `ci.yml` runs Ubuntu on Python 3.12-3.14 and
-then macOS/Windows on Python 3.12-3.14, while `ci-development.yml` runs Ubuntu
-on Python 3.12-3.14 and then macOS/Windows on Python 3.14 only.  The
-macOS/Windows jobs run only after the Ubuntu jobs succeed (`needs`).  Other
-pushes do not run these workflows.
+Both callers run a single parallel matrix job over `ubuntu-latest`,
+`macos-latest` and `windows-latest` on Python 3.14 only, with no Ubuntu-first
+ordering and no `needs`-gated OS jobs.  Other pushes do not run these
+workflows.
 
 `.github/workflows/ruff.yml`: changed-files lint on PRs, on `ubuntu-latest`
 only.

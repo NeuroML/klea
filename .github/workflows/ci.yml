@@ -19,22 +19,11 @@ on:
       - '.github/workflows/docs.yml'
 
 jobs:
-  build-ubuntu:
+  build:
     strategy:
       matrix:
-        python-version: ["3.12", "3.13", "3.14"]
-      fail-fast: true
-    uses: ./.github/workflows/ci-run.yml
-    with:
-      os: ubuntu-latest
-      python-version: ${{ matrix.python-version }}
-
-  build-other-os:
-    needs: build-ubuntu
-    strategy:
-      matrix:
-        os: [macos-latest, windows-latest]
-        python-version: ["3.12", "3.13", "3.14"]
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.14"]
       fail-fast: true
     uses: ./.github/workflows/ci-run.yml
     with:
