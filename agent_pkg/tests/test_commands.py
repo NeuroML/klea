@@ -1238,17 +1238,25 @@ class TestPlanExports:
             claim_verification=claims,
             exported_at="",
         )
-        assert "- Evidence: required=true, domain=papers, attempts=1" in markdown
-        assert "  - Requirement reason: The step cites a source" in markdown
-        assert (
-            "  - Attempt: query=collect inputs; domain=papers; file=paper.md; "
-            "headings=Intro > Methods; failed=false" in markdown
-        )
-        assert "- Claims:" in markdown
-        assert "  - Claim: Inputs are listed [verified; origin=store]" in markdown
-        assert "    - Source: domain=papers, file=paper.md" in markdown
-        assert "headings=Results" in markdown
-        assert "    - Quote: The inputs are listed" in markdown
+        assert "#### Evidence" in markdown
+        assert "- **Required:** yes" in markdown
+        assert "- **Domain:** papers" in markdown
+        assert "- **Attempts:** 1" in markdown
+        assert "- **Reason:** The step cites a source" in markdown
+        assert "##### Attempts" in markdown
+        assert "1. **Query:** collect inputs" in markdown
+        assert "   - **Domain:** papers" in markdown
+        assert "   - **File:** paper.md" in markdown
+        assert "   - **Headings:** Intro > Methods" in markdown
+        assert "   - **Failed:** no" in markdown
+        assert "#### Claims" in markdown
+        assert "##### Claim 1: Inputs are listed" in markdown
+        assert "- **Verdict:** verified" in markdown
+        assert "- **Origin:** store" in markdown
+        assert "- **File:** paper.md" in markdown
+        assert "- **Headings:** Results" in markdown
+        assert "**Quotes:**" in markdown
+        assert "> The inputs are listed" in markdown
 
     def test_markdown_omits_evidence_and_claims_when_absent(self):
         baseline = plan_markdown(_plan(), exported_at="")
@@ -1260,8 +1268,8 @@ class TestPlanExports:
         )
         assert empty == baseline
         assert absent == baseline
-        assert "Evidence:" not in baseline
-        assert "Claims:" not in baseline
+        assert "#### Evidence" not in baseline
+        assert "#### Claims" not in baseline
         assert "not tied to a current step" not in baseline
 
     def test_markdown_renders_records_for_an_absent_step(self):
@@ -1273,7 +1281,13 @@ class TestPlanExports:
         markdown = plan_markdown(_plan(), step_evidence=evidence, exported_at="")
         assert "## Evidence and claims not tied to a current step" in markdown
         assert "### Step 7 (not in the current plan)" in markdown
-        assert "- Evidence: required=false, domain=(none), attempts=0" in markdown
+        assert "#### Evidence" in markdown
+        assert "- **Required:** no" in markdown
+        assert "- **Domain:** (none)" in markdown
+        assert "- **Attempts:** 0" in markdown
+        assert "- **Reason:** (none)" in markdown
+        assert "##### Attempts" not in markdown
+        assert "#### Claims" not in markdown
 
     def test_markdown_truncates_a_long_quote_and_reason(self):
         long_quote = " ".join(["evidence"] * 100)
@@ -1298,6 +1312,179 @@ class TestPlanExports:
         assert long_quote[:100] in markdown
         assert long_reason not in markdown
         assert long_reason[:60] in markdown
+
+    def test_markdown_renders_step_template_with_optional_fields(self):
+        step = SimpleNamespace(
+            step_number=1,
+            summary="Collect the inputs",
+            kind="tool",
+            status="pending",
+            depends_on=[2, 3],
+            suggested_tools=["search", "read"],
+            needs_input=["Which file?", "Which branch?"],
+            details="Look in the repository\nand summarise the result.",
+            success_criteria="Inputs are listed",
+        )
+        plan = SimpleNamespace(step_list=[step])
+        markdown = plan_markdown(plan, exported_at="")
+        assert "### Step 1: Collect the inputs" in markdown
+        assert "- **Kind:** tool" in markdown
+        assert "- **Status:** pending" in markdown
+        assert "- **Depends on:** 2, 3" in markdown
+        assert "- **Suggested tools:** search, read" in markdown
+        assert "- **Needs input:**" in markdown
+        assert "  - Which file?" in markdown
+        assert "  - Which branch?" in markdown
+        assert "<details>" in markdown
+        assert "<summary>Details</summary>" in markdown
+        assert "Look in the repository and summarise the result." in markdown
+        assert "</details>" in markdown
+        assert "#### Success criteria" in markdown
+        assert "Inputs are listed" in markdown
+        assert "#### Evidence" not in markdown
+        assert "#### Claims" not in markdown
+
+    def test_markdown_omits_needs_input_and_details_when_empty(self):
+        step = SimpleNamespace(
+            step_number=1,
+            summary="Only the basics",
+            kind="",
+            status="",
+            depends_on=[],
+            suggested_tools=[],
+            needs_input=[],
+            details="",
+            success_criteria="",
+        )
+        plan = SimpleNamespace(step_list=[step])
+        markdown = plan_markdown(plan, exported_at="")
+        assert "- **Needs input:**" not in markdown
+        assert "<details>" not in markdown
+        assert "- **Kind:** (none)" in markdown
+        assert "- **Status:** (none)" in markdown
+        assert "- **Depends on:** (none)" in markdown
+        assert "- **Suggested tools:** (none)" in markdown
+        assert "#### Success criteria" in markdown
+        assert "(none)" in markdown
+
+    def test_markdown_renders_unchecked_verdict_and_absent_source(self):
+        claims = {
+            1: [
+                SimpleNamespace(
+                    step_number=1,
+                    claim="X holds",
+                    cited_step=0,
+                    user_attribution="Alice",
+                    source=None,
+                    quote="",
+                    verdict="",
+                    reason="",
+                    origin="",
+                )
+            ]
+        }
+        markdown = plan_markdown(_plan(), claim_verification=claims, exported_at="")
+        assert "##### Claim 1: X holds" in markdown
+        assert "- **Verdict:** unchecked" in markdown
+        assert "- **Origin:** (none)" in markdown
+        assert "- **Domain:** (none)" in markdown
+        assert "- **File:** (none)" in markdown
+        assert "- **Headings:** (none)" in markdown
+        assert "- **Attribution:** Alice" in markdown
+        assert "**Reason:** (none)" in markdown
+        assert "> (none)" in markdown
+        assert "- **Cites step:**" not in markdown
+
+    def test_markdown_renders_cited_step_and_attribution(self):
+        claims = {
+            1: [
+                SimpleNamespace(
+                    step_number=1,
+                    claim="Uses the prior result",
+                    cited_step=2,
+                    user_attribution="Bob",
+                    source=SimpleNamespace(
+                        domain="notes", file_name="n.md", headings=["A", "B"]
+                    ),
+                    quote="quoted",
+                    verdict="verified",
+                    reason="checked",
+                    origin="user",
+                )
+            ]
+        }
+        markdown = plan_markdown(_plan(), claim_verification=claims, exported_at="")
+        assert "- **Cites step:** 2" in markdown
+        assert "- **Attribution:** Bob" in markdown
+        assert "- **Headings:** A > B" in markdown
+        assert "**Reason:** checked" in markdown
+
+    def test_markdown_caps_attempts_and_claims_with_overflow_lines(self):
+        attempts = [
+            SimpleNamespace(
+                query=f"q{i}",
+                domain="d",
+                file_name="f.md",
+                headings=[],
+                failed=False,
+            )
+            for i in range(7)
+        ]
+        evidence = {
+            1: SimpleNamespace(
+                required=True,
+                reason="",
+                domain="d",
+                attempts=7,
+                evidence=attempts,
+            )
+        }
+        claims = {
+            1: [
+                SimpleNamespace(
+                    step_number=1,
+                    claim=f"claim {i}",
+                    cited_step=0,
+                    user_attribution="",
+                    source=None,
+                    quote="",
+                    verdict="unchecked",
+                    reason="",
+                    origin="store",
+                )
+                for i in range(12)
+            ]
+        }
+        markdown = plan_markdown(
+            _plan(),
+            step_evidence=evidence,
+            claim_verification=claims,
+            exported_at="",
+        )
+        assert "5. **Query:** q4" in markdown
+        assert "6. **Query:** q5" not in markdown
+        assert "_2 more attempts not shown_" in markdown
+        assert "##### Claim 10:" in markdown
+        assert "##### Claim 11:" not in markdown
+        assert "_2 more claims not shown_" in markdown
+
+    def test_markdown_escapes_interpolated_markdown_and_html(self):
+        step = SimpleNamespace(
+            step_number=1,
+            summary="Use *stars* and <b>html</b> & # heading",
+            kind="tool",
+            status="pending",
+            depends_on=[],
+            suggested_tools=[],
+            needs_input=[],
+            details="",
+            success_criteria="",
+        )
+        plan = SimpleNamespace(step_list=[step])
+        markdown = plan_markdown(plan, exported_at="")
+        assert (
+            "Use \\*stars\\* and &lt;b&gt;html&lt;/b&gt; &amp; \\# heading" in markdown
+        )
 
 
 class TestPlanCommand:
@@ -1351,8 +1538,18 @@ class TestPlanCommand:
         node = _agent_node([])
         await node.execute(state)
         rendered = target.read_text()
-        assert "- Evidence: required=true, domain=papers, attempts=1" in rendered
-        assert "  - Claim: X holds [verified; origin=store]" in rendered
+        assert "#### Evidence" in rendered
+        assert "- **Required:** yes" in rendered
+        assert "- **Domain:** papers" in rendered
+        assert "- **Attempts:** 1" in rendered
+        assert "1. **Query:** q" in rendered
+        assert "   - **File:** p.md" in rendered
+        assert "#### Claims" in rendered
+        assert "##### Claim 1: X holds" in rendered
+        assert "- **Verdict:** verified" in rendered
+        assert "- **Origin:** store" in rendered
+        assert "**Quotes:**" in rendered
+        assert "> The quote" in rendered
 
     @pytest.mark.asyncio
     async def test_mermaid_verb_writes_a_mmd_file(self, tmp_path):

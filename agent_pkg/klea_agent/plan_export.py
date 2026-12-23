@@ -212,29 +212,88 @@ def _locator_text(domain: Any, file_name: Any, headings: Any, sep: str) -> str:
     return truncate_plan_goal(text, max_chars=EVIDENCE_LOCATOR_MAX_CHARS)
 
 
-def _attempt_lines(attempt: Any) -> list[str]:
-    """Return the ``Attempt:`` bullet for one retrieval attempt.
+_MARKDOWN_SPECIAL_CHARS = "`*_{}[]()#+-!|~" + chr(92)
+_MARKDOWN_ESCAPE_TABLE = {ord(char): chr(92) + char for char in _MARKDOWN_SPECIAL_CHARS}
 
-    :param attempt: A :class:`~klea_agent.schemas.StepEvidence` (or mapping).
-    :returns: One rendered line.
+
+def _escape_markdown(value: Any) -> str:
+    """Return *value* escaped for inline Markdown interpolation.
+
+    Ampersands and angle brackets are HTML-escaped first (so raw HTML cannot
+    be injected), then Markdown structural punctuation is backslash-escaped.
+    The exporter's own labels, headings and ``<details>`` markup are never
+    passed through this helper.
+
+    :param value: The raw interpolated value.
+    :returns: The escaped, inline-safe text.
     """
-    query = _bounded_text(_field(attempt, "query", ""), EVIDENCE_QUERY_MAX_CHARS)
-    locator = _locator_text(
-        _field(attempt, "domain", ""),
-        _field(attempt, "file_name", ""),
-        _field(attempt, "headings", []),
-        "; ",
+    text = str(value or "")
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return text.translate(_MARKDOWN_ESCAPE_TABLE)
+
+
+def _markdown_inline(value: Any, *, fallback: str = "(none)") -> str:
+    """Return *value* as escaped inline Markdown, or *fallback* when empty."""
+    text = _one_line(value)
+    return _escape_markdown(text) if text else fallback
+
+
+def _markdown_bounded(value: Any, max_chars: int, *, fallback: str = "(none)") -> str:
+    """Return bounded, escaped inline Markdown, or *fallback* when empty."""
+    text = _bounded_text(value, max_chars)
+    return _escape_markdown(text) if text else fallback
+
+
+def _list_markdown(values: Any) -> str:
+    """Return comma-joined escaped items from *values*, or ``(none)``."""
+    items = [
+        _escape_markdown(_one_line(item)) for item in (values or []) if _one_line(item)
+    ]
+    return ", ".join(items) if items else "(none)"
+
+
+def _headings_markdown(headings: Any) -> str:
+    """Return escaped headings joined by `` > ``, or ``(none)``.
+
+    :param headings: The headings sequence, outermost first.
+    :returns: The joined, escaped headings (``(none)`` when empty).
+    """
+    joined = " > ".join(
+        _escape_markdown(text)
+        for text in (_one_line(item) for item in (headings or []))
+        if text
     )
-    failed = "true" if bool(_field(attempt, "failed", False)) else "false"
-    return [f"  - Attempt: query={query or '(none)'}; {locator}; failed={failed}"]
+    return joined or "(none)"
+
+
+def _attempt_lines(index: int, attempt: Any) -> list[str]:
+    """Return the numbered ``Attempt`` block for one retrieval attempt.
+
+    :param index: The one-based attempt number.
+    :param attempt: A :class:`~klea_agent.schemas.StepEvidence` (or mapping).
+    :returns: The rendered lines.
+    """
+    query = _markdown_bounded(_field(attempt, "query", ""), EVIDENCE_QUERY_MAX_CHARS)
+    domain = _markdown_inline(_field(attempt, "domain", ""))
+    file_name = _markdown_inline(_field(attempt, "file_name", ""))
+    headings = _headings_markdown(_field(attempt, "headings", []))
+    failed = "yes" if bool(_field(attempt, "failed", False)) else "no"
+    return [
+        f"{index}. **Query:** {query}",
+        f"   - **Domain:** {domain}",
+        f"   - **File:** {file_name}",
+        f"   - **Headings:** {headings}",
+        f"   - **Failed:** {failed}",
+    ]
 
 
 def _evidence_lines(step_number: int, record: Any) -> list[str]:
-    """Return the ``- Evidence:`` block for one step, or ``[]`` when absent.
+    """Return the ``#### Evidence`` block for one step, or ``[]`` when absent.
 
     An entry is rendered whenever the state holds a record for the step, even
     with every field at its default, so a recorded exemption
-    (``required=false``) stays distinguishable from an absent record.
+    (``required=false``) stays distinguishable from an absent record.  The
+    ``##### Attempts`` subsection is omitted when there are no attempt rows.
 
     :param step_number: The plan step number the record belongs to (logging
         only).
@@ -244,64 +303,87 @@ def _evidence_lines(step_number: int, record: Any) -> list[str]:
     """
     if record is None:
         return []
-    required = "true" if bool(_field(record, "required", True)) else "false"
-    domain = _one_line(_field(record, "domain", "")) or "(none)"
+    required = "yes" if bool(_field(record, "required", True)) else "no"
+    domain = _markdown_inline(_field(record, "domain", ""))
     attempts = int(_field(record, "attempts", 0) or 0)
-    lines = [f"- Evidence: required={required}, domain={domain}, attempts={attempts}"]
-    reason = _bounded_text(_field(record, "reason", ""), EVIDENCE_REASON_MAX_CHARS)
-    if reason:
-        lines.append(f"  - Requirement reason: {reason}")
+    reason = _markdown_bounded(_field(record, "reason", ""), EVIDENCE_REASON_MAX_CHARS)
+    lines = [
+        "#### Evidence",
+        "",
+        f"- **Required:** {required}",
+        f"- **Domain:** {domain}",
+        f"- **Attempts:** {attempts}",
+        f"- **Reason:** {reason}",
+    ]
     rows = list(_field(record, "evidence", []) or [])
-    for attempt in rows[:EVIDENCE_MAX_ATTEMPTS]:
-        lines += _attempt_lines(attempt)
-    hidden = len(rows) - EVIDENCE_MAX_ATTEMPTS
-    if hidden > 0:
-        lines.append(f"  - ({hidden} more attempts not shown)")
+    if rows:
+        lines += ["", "##### Attempts", ""]
+        for index, attempt in enumerate(rows[:EVIDENCE_MAX_ATTEMPTS], start=1):
+            lines += _attempt_lines(index, attempt)
+        hidden = len(rows) - EVIDENCE_MAX_ATTEMPTS
+        if hidden > 0:
+            lines += ["", f"_{hidden} more attempts not shown_"]
     logger.debug(f"evidence block: {step_number = } {len(rows) = } {len(lines) = }")
     return lines
 
 
-def _claim_block(claim: Any) -> list[str]:
-    """Return the bullets for one claim record.
+def _claim_block(index: int, claim: Any) -> list[str]:
+    """Return the block for one claim record.
 
-    ``verdict == ""`` (not yet checked) renders as ``(unchecked)``, mirroring
-    ``Mode.assurance``.  ``requirement_dispute`` is deliberately not rendered:
-    it is a routing flag cleared on consume, and the explanation stays in
-    ``reason``.
+    ``verdict == ""`` (not yet checked) renders as ``unchecked``.  An absent
+    source renders ``(none)`` for its locator fields.  ``requirement_dispute``
+    is deliberately not rendered: it is a routing flag cleared on consume, and
+    the explanation stays in ``reason``.
 
+    :param index: The one-based claim number within the step.
     :param claim: A :class:`~klea_agent.schemas.ClaimVerification` (or mapping).
     :returns: The rendered lines.
     """
-    text = _bounded_text(_field(claim, "claim", ""), EVIDENCE_CLAIM_MAX_CHARS)
-    verdict = _one_line(_field(claim, "verdict", "")) or "(unchecked)"
-    origin = _one_line(_field(claim, "origin", "")) or "(none)"
-    lines = [f"  - Claim: {text or '(no claim)'} [{verdict}; origin={origin}]"]
+    text = _markdown_bounded(
+        _field(claim, "claim", ""), EVIDENCE_CLAIM_MAX_CHARS, fallback="(no claim)"
+    )
     source = _field(claim, "source", None)
-    if source is not None:
-        locator = _locator_text(
-            _field(source, "domain", ""),
-            _field(source, "file_name", ""),
-            _field(source, "headings", []),
-            ", ",
-        )
-        lines.append(f"    - Source: {locator}")
-    quote = _bounded_text(_field(claim, "quote", ""), EVIDENCE_QUOTE_MAX_CHARS)
-    if quote:
-        lines.append(f"    - Quote: {quote}")
-    reason = _bounded_text(_field(claim, "reason", ""), EVIDENCE_REASON_MAX_CHARS)
-    if reason:
-        lines.append(f"    - Reason: {reason}")
+    domain = _markdown_inline(
+        _field(source, "domain", "") if source is not None else ""
+    )
+    file_name = _markdown_inline(
+        _field(source, "file_name", "") if source is not None else ""
+    )
+    headings = _headings_markdown(
+        _field(source, "headings", []) if source is not None else []
+    )
+    verdict = _markdown_inline(_field(claim, "verdict", ""), fallback="unchecked")
+    origin = _markdown_inline(_field(claim, "origin", ""))
+    lines = [
+        f"##### Claim {index}: {text}",
+        "",
+        f"- **Domain:** {domain}",
+        f"- **File:** {file_name}",
+        f"- **Headings:** {headings}",
+        f"- **Verdict:** {verdict}",
+        f"- **Origin:** {origin}",
+    ]
     cited_step = int(_field(claim, "cited_step", 0) or 0)
     if cited_step:
-        lines.append(f"    - Cites step: {cited_step}")
-    attribution = _one_line(_field(claim, "user_attribution", ""))
+        lines.append(f"- **Cites step:** {cited_step}")
+    attribution = _markdown_inline(_field(claim, "user_attribution", ""), fallback="")
     if attribution:
-        lines.append(f"    - Attribution: {attribution}")
+        lines.append(f"- **Attribution:** {attribution}")
+    reason = _markdown_bounded(_field(claim, "reason", ""), EVIDENCE_REASON_MAX_CHARS)
+    quote = _markdown_bounded(_field(claim, "quote", ""), EVIDENCE_QUOTE_MAX_CHARS)
+    lines += [
+        "",
+        f"**Reason:** {reason}",
+        "",
+        "**Quotes:**",
+        "",
+        f"> {quote}",
+    ]
     return lines
 
 
 def _claim_lines(step_number: int, claims: Sequence[Any] | None) -> list[str]:
-    """Return the ``- Claims:`` block for one step, or ``[]`` when absent.
+    """Return the ``#### Claims`` block for one step, or ``[]`` when absent.
 
     :param step_number: The plan step number the claims belong to (logging
         only).
@@ -312,12 +394,13 @@ def _claim_lines(step_number: int, claims: Sequence[Any] | None) -> list[str]:
     rows = list(claims or [])
     if not rows:
         return []
-    lines = ["- Claims:"]
-    for claim in rows[:EVIDENCE_MAX_CLAIMS]:
-        lines += _claim_block(claim)
+    lines = ["#### Claims"]
+    for index, claim in enumerate(rows[:EVIDENCE_MAX_CLAIMS], start=1):
+        lines.append("")
+        lines += _claim_block(index, claim)
     hidden = len(rows) - EVIDENCE_MAX_CLAIMS
     if hidden > 0:
-        lines.append(f"  - ({hidden} more claims not shown)")
+        lines += ["", f"_{hidden} more claims not shown_"]
     logger.debug(f"claim block: {step_number = } {len(rows) = } {len(lines) = }")
     return lines
 
@@ -332,9 +415,9 @@ def _unmatched_records_section(
     A replan can leave a ``step_evidence`` or ``claim_verification`` entry for a
     step number the current plan no longer holds.  Such records are rendered
     rather than dropped, under their own heading (never the live
-    ``### Step N - summary  [MARKER]`` form), one sub-block per step number in
-    ascending order.  A non-integer key is rendered as-is rather than mis-joined
-    to a step number.
+    ``### Step N: summary`` form), one sub-block per step number in ascending
+    order.  A non-integer key is rendered as-is rather than mis-joined to a
+    step number.
 
     :param step_evidence: The ``step_evidence`` mapping, or ``None``.
     :param claim_verification: The ``claim_verification`` mapping, or ``None``.
@@ -358,9 +441,16 @@ def _unmatched_records_section(
     ordered = sorted(unmatched, key=_order)
     lines = ["## Evidence and claims not tied to a current step", ""]
     for key in ordered:
-        lines += [f"### Step {key} (not in the current plan)", ""]
-        lines += _evidence_lines(key, evidence.get(key))
-        lines += _claim_lines(key, claims.get(key))
+        key_text = _markdown_inline(str(key), fallback="(none)")
+        lines += [f"### Step {key_text} (not in the current plan)", ""]
+        evidence_lines = _evidence_lines(key, evidence.get(key))
+        claim_lines = _claim_lines(key, claims.get(key))
+        if evidence_lines:
+            lines += evidence_lines
+        if claim_lines:
+            if evidence_lines:
+                lines.append("")
+            lines += claim_lines
         lines.append("")
     logger.debug(f"unmatched records section: {len(ordered) = }")
     return lines
@@ -374,11 +464,10 @@ def _step_lines(
 ) -> list[str]:
     """Return the full block for one plan step.
 
-    Every field a user needs to audit the plan is rendered: number, summary,
-    status, kind, dependencies, success criteria, suggested tools, outstanding
-    questions, the internal execution details, and -- when the caller supplies
-    them -- the step's evidence and claim records.  Empty optional fields are
-    omitted.
+    The block follows the approved per-step template: metadata bullets, an
+    optional ``Needs input`` list, an optional ``<details>`` block, a
+    ``#### Success criteria`` section, and -- when the caller supplies them --
+    the step's ``#### Evidence`` and ``#### Claims`` blocks.
 
     :param step: A :class:`StepSchema` (or mapping).
     :param step_evidence: The ``step_evidence`` mapping, or ``None``.
@@ -386,39 +475,48 @@ def _step_lines(
     :returns: The rendered lines, ending in a blank line.
     """
     number = _field(step, "step_number", 0)
-    summary = _one_line(_field(step, "summary", "")) or "(no summary)"
-    marker = _status_marker(step)
-    lines = [f"### Step {number} - {summary}  {marker}", ""]
-    kind = _one_line(_field(step, "kind", ""))
-    if kind:
-        lines.append(f"- Kind: {kind}")
-    status = _one_line(_field(step, "status", ""))
-    if status:
-        lines.append(f"- Status: {status}")
-    depends_on = list(_field(step, "depends_on", []) or [])
-    depends = ", ".join(str(dep) for dep in depends_on) if depends_on else "(none)"
-    lines.append(f"- Depends on: {depends}")
-    criteria = _one_line(_field(step, "success_criteria", ""))
-    if criteria:
-        lines.append(f"- Success criteria: {criteria}")
-    tools = [str(tool) for tool in (_field(step, "suggested_tools", []) or [])]
-    if tools:
-        lines.append(f"- Suggested tools: {', '.join(tools)}")
+    number_text = _markdown_inline(str(number), fallback="(none)")
+    summary = _markdown_inline(_field(step, "summary", ""), fallback="(no summary)")
+    lines = [f"### Step {number_text}: {summary}", ""]
+    kind = _markdown_inline(_field(step, "kind", ""))
+    status = _markdown_inline(_field(step, "status", ""))
+    depends_on = _list_markdown(_field(step, "depends_on", []))
+    tools = _list_markdown(_field(step, "suggested_tools", []))
+    lines += [
+        f"- **Kind:** {kind}",
+        f"- **Status:** {status}",
+        f"- **Depends on:** {depends_on}",
+        f"- **Suggested tools:** {tools}",
+    ]
     questions = [
-        _one_line(question)
+        _escape_markdown(_one_line(question))
         for question in (_field(step, "needs_input", []) or [])
         if _one_line(question)
     ]
     if questions:
-        lines.append("- Needs input:")
+        lines += ["", "- **Needs input:**"]
         lines += [f"  - {question}" for question in questions]
-    details = _one_line(_field(step, "details", ""))
+    details = _markdown_inline(_field(step, "details", ""), fallback="")
     if details:
-        lines.append(f"- Details: {details}")
+        lines += [
+            "",
+            "<details>",
+            "<summary>Details</summary>",
+            "",
+            details,
+            "",
+            "</details>",
+        ]
+    criteria = _markdown_inline(_field(step, "success_criteria", ""))
+    lines += ["", "#### Success criteria", "", criteria]
     if step_evidence:
-        lines += _evidence_lines(number, step_evidence.get(number))
+        evidence_lines = _evidence_lines(number, step_evidence.get(number))
+        if evidence_lines:
+            lines += [""] + evidence_lines
     if claim_verification:
-        lines += _claim_lines(number, claim_verification.get(number))
+        claim_lines = _claim_lines(number, claim_verification.get(number))
+        if claim_lines:
+            lines += [""] + claim_lines
     lines.append("")
     return lines
 

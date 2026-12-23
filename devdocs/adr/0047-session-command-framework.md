@@ -423,6 +423,11 @@ records are absent so general mode and every existing caller render unchanged,
 and records keyed to a plan step the current plan no longer holds are listed
 under a trailing `## Evidence and claims not tied to a current step` heading.
 
+Each step renders from a `### Step N: summary` heading with metadata bullets, an
+optional `Needs input` list, a collapsed `<details>` block, a `#### Success
+criteria` section and, when present, numbered `#### Evidence` and `#### Claims`
+blocks (capped with overflow lines and Markdown/HTML-escaped values).
+
 This is a read-only rendering of state the scientific-mode nodes already write:
 it adds no schema field, no state key and no writer, and `plan_mermaid` is
 unchanged.
