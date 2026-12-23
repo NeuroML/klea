@@ -14,10 +14,14 @@ import unittest
 from klea_agent.nodes.answer_from_results import AnswerFromResults, AnswerSchema
 from klea_agent.schemas import (
     ArtefactSchema,
+    ClaimVerification,
     GoalSchema,
     KleaAgentState,
     PlanSchema,
+    StepEvidence,
+    StepEvidenceRecord,
     StepSchema,
+    StoreClaimSource,
 )
 from klea_utils.llm import LLMModel
 from klea_utils.nodes.context import LLMNodeContext
@@ -271,6 +275,203 @@ class TestAnswerFromResults(unittest.TestCase):
         answer = self._node()._fallback_answer(state)
         assert "tool-round budget exhausted" in answer
         assert "aborted" in answer.lower()
+
+    def _scientific_state(self) -> KleaAgentState:
+        state = self._state()
+        state.mode.resolved = "scientific"
+        return state
+
+    def test_general_mode_omits_scientific_blocks(self):
+        node = self._node()
+        variables = node._get_prompt_variables(self._state(), LLMNodeContext())
+        self.assertEqual(variables["scientific_mode_block"], "")
+        self.assertEqual(variables["corpus_coverage_block"], "")
+        self.assertEqual(variables["step_evidence_block"], "")
+        self.assertEqual(variables["claim_verification_block"], "")
+        template = ChatPromptTemplate(
+            [("human", node._load_prompt_file("AnswerFromResults_user"))]
+        )
+        text = template.format_messages(**variables)[0].content
+        for heading in (
+            "Scientific mode",
+            "Corpus coverage",
+            "Retrieved evidence",
+            "Claim verification",
+        ):
+            self.assertNotIn(heading, text)
+
+    def test_scientific_mode_block_only_needs_scientific_mode(self):
+        variables = self._node()._get_prompt_variables(
+            self._scientific_state(), LLMNodeContext()
+        )
+        self.assertIn("Scientific mode", variables["scientific_mode_block"])
+        self.assertIn("verified", variables["scientific_mode_block"])
+        self.assertIn("unverified", variables["scientific_mode_block"])
+        self.assertEqual(variables["corpus_coverage_block"], "")
+        self.assertEqual(variables["step_evidence_block"], "")
+        self.assertEqual(variables["claim_verification_block"], "")
+
+    def test_scientific_mode_empty_fields_omit_each_block(self):
+        state = self._scientific_state()
+        state.corpus_coverage = "   "
+        state.step_evidence = {}
+        state.claim_verification = {}
+        variables = self._node()._get_prompt_variables(state, LLMNodeContext())
+        self.assertIn("Scientific mode", variables["scientific_mode_block"])
+        self.assertEqual(variables["corpus_coverage_block"], "")
+        self.assertEqual(variables["step_evidence_block"], "")
+        self.assertEqual(variables["claim_verification_block"], "")
+
+    def test_scientific_mode_renders_corpus_coverage(self):
+        state = self._scientific_state()
+        state.corpus_coverage = "3 domains, 42 files (abstract-only)"
+        variables = self._node()._get_prompt_variables(state, LLMNodeContext())
+        block = variables["corpus_coverage_block"]
+        self.assertIn("Corpus coverage", block)
+        self.assertIn("3 domains, 42 files (abstract-only)", block)
+        self.assertEqual(variables["step_evidence_block"], "")
+        self.assertEqual(variables["claim_verification_block"], "")
+
+    def test_scientific_mode_renders_step_evidence(self):
+        state = self._scientific_state()
+        state.step_evidence = {
+            1: StepEvidenceRecord(
+                required=True,
+                reason="verify mechanism",
+                domain="pmc",
+                attempts=1,
+                evidence=[
+                    StepEvidence(
+                        query="voltage clamp",
+                        file_name="pmc123.txt",
+                        headings=["Intro", "Methods"],
+                        failed=False,
+                    )
+                ],
+            ),
+            2: StepEvidenceRecord(
+                required=False,
+                reason="",
+                domain="",
+                attempts=0,
+                evidence=[],
+            ),
+        }
+        variables = self._node()._get_prompt_variables(state, LLMNodeContext())
+        block = variables["step_evidence_block"]
+        self.assertIn("Retrieved evidence", block)
+        self.assertIn("### Step 1", block)
+        self.assertIn("required: True; domain: pmc; attempts: 1", block)
+        self.assertIn("reason: verify mechanism", block)
+        self.assertIn(
+            "- attempt 1: query: voltage clamp; file: pmc123.txt; "
+            "headings: Intro > Methods; failed: False",
+            block,
+        )
+        self.assertIn("### Step 2", block)
+        self.assertIn("required: False; domain: (none); attempts: 0", block)
+        self.assertIn("- no lookup attempts recorded", block)
+
+    def test_scientific_mode_renders_claim_verification(self):
+        state = self._scientific_state()
+        state.claim_verification = {
+            2: [
+                ClaimVerification(
+                    claim="channel opens at -40 mV",
+                    verdict="verified",
+                    reason="matches source",
+                    origin="store",
+                    cited_step=1,
+                    user_attribution="none",
+                    quote="opened at -40 mV",
+                    source=StoreClaimSource(
+                        domain="pmc",
+                        file_name="pmc123.txt",
+                        headings=["Results", "Figure 1"],
+                    ),
+                ),
+                ClaimVerification(
+                    claim="current is 10 pA",
+                    verdict="",
+                    reason="no source",
+                    origin="user_supplied",
+                    cited_step=0,
+                    user_attribution="user",
+                    quote="",
+                    source=None,
+                ),
+            ],
+        }
+        variables = self._node()._get_prompt_variables(state, LLMNodeContext())
+        block = variables["claim_verification_block"]
+        self.assertIn("Claim verification", block)
+        self.assertIn("### Step 2", block)
+        self.assertIn("claim 1: channel opens at -40 mV", block)
+        self.assertIn("verdict: verified; origin: store; cited_step: 1", block)
+        self.assertIn("user_attribution: none", block)
+        self.assertIn(
+            "source: domain: pmc; file: pmc123.txt; headings: Results > Figure 1",
+            block,
+        )
+        self.assertIn("reason: matches source; quote: opened at -40 mV", block)
+        self.assertIn("claim 2: current is 10 pA", block)
+        self.assertIn(
+            "verdict: unverified; origin: user_supplied; cited_step: 0", block
+        )
+        self.assertIn("user_attribution: user", block)
+        self.assertIn("source: (none)", block)
+        self.assertIn("reason: no source; quote: (none)", block)
+
+    def test_scientific_mode_blocks_render_in_user_prompt(self):
+        state = self._scientific_state()
+        state.corpus_coverage = "3 domains, 42 files (abstract-only)"
+        state.step_evidence = {
+            1: StepEvidenceRecord(
+                required=True,
+                reason="verify mechanism",
+                domain="pmc",
+                attempts=1,
+                evidence=[
+                    StepEvidence(
+                        query="voltage clamp",
+                        file_name="pmc123.txt",
+                        headings=["Intro", "Methods"],
+                        failed=False,
+                    )
+                ],
+            )
+        }
+        state.claim_verification = {
+            2: [
+                ClaimVerification(
+                    claim="channel opens at -40 mV",
+                    verdict="verified",
+                    reason="matches source",
+                    origin="store",
+                    cited_step=1,
+                    user_attribution="none",
+                    quote="opened at -40 mV",
+                    source=StoreClaimSource(
+                        domain="pmc",
+                        file_name="pmc123.txt",
+                        headings=["Results", "Figure 1"],
+                    ),
+                )
+            ]
+        }
+        node = self._node()
+        variables = node._get_prompt_variables(state, LLMNodeContext())
+        template = ChatPromptTemplate(
+            [("human", node._load_prompt_file("AnswerFromResults_user"))]
+        )
+        text = template.format_messages(**variables)[0].content
+        for heading in (
+            "Scientific mode",
+            "Corpus coverage",
+            "Retrieved evidence",
+            "Claim verification",
+        ):
+            self.assertIn(heading, text)
 
 
 if __name__ == "__main__":
