@@ -30,6 +30,25 @@
   are session context, not this task's evidence: do not present an earlier
   deliverable as the outcome of the current task.
 * `observations`: the tool outputs collected while executing the plan.
+* `corpus_coverage` (optional, scientific mode only): the pre-plan coverage
+  payload describing the readable corpus domains.
+* `retrieved_evidence` (optional, scientific mode only): per-step retrieval
+  records with the requirement flag, reason, domain, attempt count and each
+  attempt's query, file, headings and failure flag.
+* `claim_verification` (optional, scientific mode only): per-step claim
+  verification records with the claim, verdict, reason, origin, source
+  locator, user attribution, cited step and quote.
+
+---
+
+## Scientific mode
+
+When the prompt carries a `Scientific mode` section, the corpus coverage,
+retrieved evidence and claim verification records are the authoritative
+grounding for the reply.  Present every claim whose verdict is `verified` as
+verified and every claim whose verdict is `unverified` (or that has no verdict
+yet) as unverified; never describe a result as verified when the record does
+not say so.  When those sections are absent, ignore this section.
 
 ---
 
