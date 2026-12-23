@@ -121,9 +121,12 @@ def client_commands() -> CommandRegistry:
     registry.register(
         Command(
             name="stores",
-            summary="Set, or clear, this chat's stores configuration file",
+            summary=(
+                "List this chat's stores, remove or enable one, or set or "
+                "clear its configuration file"
+            ),
             side="client",
-            arg_hint="<path>|clear",
+            arg_hint="[list|remove <store>|enable <store>|clear|<path>]",
             while_streaming="block",
             handler=_handle_stores,
         )
@@ -213,28 +216,147 @@ def _handle_models(context: CommandContext, parsed: ParsedCommand) -> CommandRes
     return CommandResult.ok()
 
 
-def _handle_stores(context: CommandContext, parsed: ParsedCommand) -> CommandResult:
-    """Set, or clear, this chat's stores configuration file.
+#: Usage line for ``/stores``, advertising its verbs and the path form.
+STORES_USAGE = "Usage: /stores [list|remove <store>|enable <store>|clear|<path>]"
 
-    The handler validates the path locally, then records the resolved absolute
-    path on this chat's ``stores_config`` slot (:func:`ensure_chat`), which the
-    app turns into the outgoing tool-call ``_meta``.  ``clear`` sets the slot
-    back to ``None`` so the deployment default applies.  Every check runs
-    before the write, so a failure leaves the chat's state unchanged.
+
+def _stores_chat(context: CommandContext) -> Mapping[str, Any]:
+    """Return this chat's state entry without creating one.
+
+    Listing must work before the first message, so the chat entry is read
+    with :meth:`dict.get` rather than
+    :func:`~klea_utils.ui.state.ensure_chat`; an absent chat reads as an empty
+    mapping (the deployment default then applies).
+
+    :param context: The command context carrying the chat identity.
+    :returns: The chat's state mapping, or an empty mapping.
+    """
+    from klea_utils.ui.state import chats
+
+    key = f"{context.user_id}:{context.chat_id}"
+    chat: Mapping[str, Any] = chats.get(key) or {}
+    return chat
+
+
+def _load_chat_listing(chat: Mapping[str, Any]) -> tuple[Any, str]:
+    """Load the chat's store listing, reporting failures as a message.
+
+    :param chat: The chat's state mapping.
+    :returns: ``(listing, "")`` on success, or ``(None, error_message)``.
+    """
+    from klea_utils.stores.listing import list_stores
+
+    try:
+        listing = list_stores(chat.get("stores_config"))
+    except ValueError as exc:
+        return None, f"Stores configuration is unusable: {exc}"
+    if listing is None:
+        return None, (
+            "No stores configuration resolved: use /stores <path> to set one."
+        )
+    return listing, ""
+
+
+def _list_chat_stores(chat: Mapping[str, Any]) -> CommandResult:
+    """Render the chat's stores as a read-only listing.
+
+    :param chat: The chat's state mapping.
+    :returns: The command result carrying the rendered listing, or an error.
+    """
+    from klea_utils.stores.listing import format_store_listing
+
+    listing, error = _load_chat_listing(chat)
+    if error:
+        return CommandResult.fail(error)
+    disabled = chat.get("disabled_stores") or ()
+    return CommandResult.ok(format_store_listing(listing, disabled=disabled))
+
+
+def _toggle_chat_store(
+    context: CommandContext,
+    target: str,
+    *,
+    enabled: bool,
+) -> CommandResult:
+    """Remove, or re-enable, one configured store for this chat.
+
+    :param context: The command context carrying the chat identity.
+    :param target: The store named by the user (a ``<domain>/<store>``
+        identifier, or a bare store name that is unique).
+    :param enabled: ``True`` to enable the store, ``False`` to remove it.
+    :returns: The command result.
+    """
+    from klea_utils.stores.listing import resolve_store_target
+    from klea_utils.ui.state import ensure_chat
+
+    listing, error = _load_chat_listing(_stores_chat(context))
+    if error:
+        return CommandResult.fail(error)
+    resolved = resolve_store_target(listing, target)
+    if resolved not in listing.identifiers():
+        # ``resolve_store_target`` returns an error message for an unknown or
+        # ambiguous target; only a configured identifier can be toggled.
+        return CommandResult.fail(resolved)
+    stored = ensure_chat(context.user_id, context.chat_id)
+    disabled = list(stored.get("disabled_stores") or [])
+    present = {identifier.lower() for identifier in disabled}
+    if enabled:
+        if resolved.lower() not in present:
+            return CommandResult.ok(f"Store {resolved} is already enabled.")
+        stored["disabled_stores"] = [
+            identifier
+            for identifier in disabled
+            if identifier.lower() != resolved.lower()
+        ]
+        logger.debug(f"command /stores: enabled {resolved = }")
+        return CommandResult.ok(f"Store {resolved} enabled for this session.")
+    if resolved.lower() in present:
+        return CommandResult.ok(f"Store {resolved} is already removed.")
+    disabled.append(resolved)
+    stored["disabled_stores"] = disabled
+    logger.debug(f"command /stores: removed {resolved = }")
+    return CommandResult.ok(f"Store {resolved} removed for this session.")
+
+
+def _handle_stores(context: CommandContext, parsed: ParsedCommand) -> CommandResult:
+    """List, remove, enable, clear, or set this chat's stores.
+
+    A bare ``/stores`` and ``/stores list`` render the configured stores
+    (marking any removed for this session); ``/stores remove <store>`` and
+    ``/stores enable <store>`` toggle one configured store for the session;
+    ``/stores clear`` resets both the configuration file and the removed
+    stores; ``/stores <path>`` sets the chat's configuration file and clears
+    the removed stores, which belonged to the previous file.
+
+    Listing reads the chat entry without creating one, so it works before the
+    first message; the mutating verbs need an active chat.  Nothing here
+    writes to the stores file on disk.
     """
     from klea_utils.ui.state import ensure_chat
 
-    if len(parsed.args) != 1 or not parsed.args[0].strip():
-        return CommandResult.fail("Usage: /stores <path>|clear")
+    args = [arg.strip() for arg in parsed.args if arg.strip()]
+    verb = args[0].lower() if args else ""
+    if not args or (len(args) == 1 and verb == "list"):
+        return _list_chat_stores(_stores_chat(context))
+    if verb in ("remove", "enable"):
+        if len(args) != 2:
+            return CommandResult.fail(STORES_USAGE)
+        if not context.user_id or not context.chat_id:
+            return CommandResult.fail("No active chat: /stores needs a chat session.")
+        return _toggle_chat_store(context, args[1], enabled=verb == "enable")
+    if len(args) != 1:
+        return CommandResult.fail(STORES_USAGE)
     if not context.user_id or not context.chat_id:
         return CommandResult.fail("No active chat: /stores needs a chat session.")
-    value = parsed.args[0].strip()
-    if value.lower() == "clear":
-        ensure_chat(context.user_id, context.chat_id)["stores_config"] = None
-        logger.debug("command /stores: cleared the configuration")
+    if verb == "clear":
+        chat = ensure_chat(context.user_id, context.chat_id)
+        chat["stores_config"] = None
+        chat["disabled_stores"] = []
+        logger.debug("command /stores: cleared the configuration and disabled stores")
         return CommandResult.ok(
             "Stores configuration cleared; using the deployment default."
         )
+    value = args[0]
     path = Path(value).expanduser()
     if not path.is_absolute():
         return CommandResult.fail(
@@ -249,7 +371,9 @@ def _handle_stores(context: CommandContext, parsed: ParsedCommand) -> CommandRes
         return CommandResult.fail(
             f"Stores configuration path is not a file: {absolute}"
         )
-    ensure_chat(context.user_id, context.chat_id)["stores_config"] = str(absolute)
+    chat = ensure_chat(context.user_id, context.chat_id)
+    chat["stores_config"] = str(absolute)
+    chat["disabled_stores"] = []
     logger.debug(f"command /stores: {absolute = }")
     return CommandResult.ok(f"Stores configuration set to {absolute}.")
 

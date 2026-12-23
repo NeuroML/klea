@@ -236,6 +236,7 @@ implemented commands are registered (and so rendered in the ``/``-menu).
 | `/model` | ui | - | open the model and API-key configuration |
 | `/export` | ui | - | export the session transcript as Markdown (web: browser download; TUI: writes `<slug>.md` in the client's working directory) |
 | `/sessions [list\|switch\|delete <n\|id>]` | ui | - | list, switch, or delete sessions |
+| `/stores [list\|remove <store>\|enable <store>\|clear\|<path>]` | ui | - | list this chat's configured stores, remove or re-enable one for the session, or set or clear its configuration file |
 | `/exit` | ui | - | stop the frontend (web: stop runs, then shut the server; TUI: stop the run, then quit) |
 
 Planned client commands (not registered yet): `/upload`.
@@ -274,6 +275,12 @@ Notes:
   exiting (the web shuts the NiceGUI server down and best-effort closes the
   tab; the TUI stops the worker and cancels server-side, then quits).  The web
   header's exit button runs the same action but confirms first.
+* `/stores` is TUI-only: a bare `/stores` or `/stores list` lists the resolved
+  stores configuration with domain descriptions; `/stores remove <store>` and
+  `/stores enable <store>` toggle one configured store for the session
+  (idempotent, accepting `<domain>/<store>` or a unique bare store name, and
+  never editing the JSON file); `/stores clear` or a new `/stores <path>` resets
+  the session's disabled list.
 * Custom `/prompt` commands (opencode-style templates) expand to a normal
   query and persist normally.  `/skills` is implemented per
   `adr/0063-skills-loading-and-discovery.md`: it is a server-side

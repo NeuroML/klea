@@ -237,7 +237,10 @@ server catalogue (`GET /commands`) into its `/` menu and sends a server command
 to the graph, which runs it.  The path-check and HITL toggles arrive this way --
 `/pathcheck` (`strict|declared|off`), `/pathcheck-stance` (`deny|allow`) and
 `/hitl` (`on|off`) -- so the TUI only dispatches them, with no local state of
-its own.
+its own.  The client commands (`/help`, `/new`, `/model`, `/stores`, `/export`,
+`/sessions`, `/exit`) run locally; `/stores` lists the resolved stores
+configuration and toggles a store for the session without editing the JSON
+file.
 
 Typing `/` in the composer lists the matching commands, and a command's aliases
 match as well.  `Tab` completes a bare `/prefix` to the first matching

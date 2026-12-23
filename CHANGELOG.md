@@ -21,6 +21,7 @@
 
 ### Added
 
+- The TUI `/stores` command now lists the configured stores with their descriptions (`/stores list`) and can remove or re-enable individual stores for the session (`/stores remove`, `/stores enable`).
 - `/plan markdown` exports now include each step's evidence and claims when running in scientific mode.
 - Scientific mode: the claim-verification state groundwork now exists, with claim records per plan step and their reset at a task boundary.
 - Scientific mode: the first `Verifying claims` slice adds the typed `ClaimVerificationSchema` output, the sole-writer `VerifyingClaims._update_state`, and the per-origin `claim_record_error` validator, and is not yet wired into the graph.

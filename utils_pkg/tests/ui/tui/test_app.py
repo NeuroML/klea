@@ -16,6 +16,7 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail dot com>
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -86,6 +87,30 @@ async def _settle(pilot, app) -> None:
     await pilot.pause()
     await app.workers.wait_for_complete()
     await pilot.pause()
+
+
+def _write_stores_config(tmp_path: Path, name: str = "stores.json") -> Path:
+    """Write a schema-valid stores configuration with one BM25 store."""
+    config = tmp_path / name
+    config.write_text(
+        json.dumps(
+            {
+                "domains": {
+                    "docs": {
+                        "description": "documents about docs",
+                        "bm25_stores": [
+                            {
+                                "name": "docs-bm25",
+                                "path": str(tmp_path / "corpus.pkl"),
+                            }
+                        ],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    return config
 
 
 async def test_tab_completes_a_slash_command(fake_backend, make_app):
@@ -280,6 +305,121 @@ async def test_retry_resends_stores_config(fake_backend, make_app, tmp_path: Pat
     assert len(extras) == 2
     assert all(extra["client_context"]["stores_config"] == expected for extra in extras)
     assert fake_backend.calls[-1]["resume"] is True
+
+
+async def test_stores_remove_sends_disabled_store_in_payload(
+    fake_backend, make_app, tmp_path: Path
+):
+    """A removed store rides the outgoing request's ``client_context``."""
+    config = _write_stores_config(tmp_path)
+    expected_path = str(Path(os.path.abspath(config)))
+    client_context = ClientContext(cwd="/tmp/project")
+    app = make_app(user_id="stores-user", client_context=client_context)
+    async with app.run_test() as pilot:
+        await _submit(pilot, app, f"/stores {config}")
+        await _settle(pilot, app)
+        chat = ensure_chat(app.ctx.user_id, app.ctx.chat_id)
+        assert chat["stores_config"] == expected_path
+        await _submit(pilot, app, "/stores remove docs-bm25")
+        await _settle(pilot, app)
+        assert chat["disabled_stores"] == ["docs/docs-bm25"]
+        await _submit(pilot, app, "hi")
+        await _settle(pilot, app)
+
+    extra = fake_backend.calls[-1]["extra"]
+    assert extra["client_context"]["stores_config"] == expected_path
+    assert extra["client_context"]["disabled_stores"] == ["docs/docs-bm25"]
+    assert app.ctx.client_context.disabled_stores == []
+    assert app.ctx.client_context.stores_config is None
+
+
+async def test_stores_clear_sends_empty_disabled_stores(
+    fake_backend, make_app, tmp_path: Path
+):
+    """``/stores clear`` resets the disabled list on the next query."""
+    config = _write_stores_config(tmp_path)
+    client_context = ClientContext(cwd="/tmp/project")
+    app = make_app(user_id="stores-user", client_context=client_context)
+    async with app.run_test() as pilot:
+        await _submit(pilot, app, f"/stores {config}")
+        await _settle(pilot, app)
+        await _submit(pilot, app, "/stores remove docs/docs-bm25")
+        await _settle(pilot, app)
+        chat = ensure_chat(app.ctx.user_id, app.ctx.chat_id)
+        assert chat["disabled_stores"] == ["docs/docs-bm25"]
+        await _submit(pilot, app, "/stores clear")
+        await _settle(pilot, app)
+        assert chat["disabled_stores"] == []
+        await _submit(pilot, app, "hi")
+        await _settle(pilot, app)
+
+    extra = fake_backend.calls[-1]["extra"]
+    assert extra["client_context"]["stores_config"] is None
+    assert extra["client_context"]["disabled_stores"] == []
+    assert extra["client_context"]["cwd"] == "/tmp/project"
+    assert app.ctx.client_context.disabled_stores == []
+
+
+async def test_stores_new_path_resets_disabled_stores(
+    fake_backend, make_app, tmp_path: Path
+):
+    """A new stores file clears removals from the previous file."""
+    first = _write_stores_config(tmp_path, "first.json")
+    second = _write_stores_config(tmp_path, "second.json")
+    expected = str(Path(os.path.abspath(second)))
+    client_context = ClientContext(cwd="/tmp/project")
+    app = make_app(user_id="stores-user", client_context=client_context)
+    async with app.run_test() as pilot:
+        await _submit(pilot, app, f"/stores {first}")
+        await _settle(pilot, app)
+        await _submit(pilot, app, "/stores remove docs/docs-bm25")
+        await _settle(pilot, app)
+        chat = ensure_chat(app.ctx.user_id, app.ctx.chat_id)
+        assert chat["disabled_stores"] == ["docs/docs-bm25"]
+        await _submit(pilot, app, f"/stores {second}")
+        await _settle(pilot, app)
+        assert chat["disabled_stores"] == []
+        await _submit(pilot, app, "hi")
+        await _settle(pilot, app)
+
+    extra = fake_backend.calls[-1]["extra"]
+    assert extra["client_context"]["stores_config"] == expected
+    assert extra["client_context"]["disabled_stores"] == []
+    assert app.ctx.client_context.disabled_stores == []
+
+
+async def test_retry_resends_disabled_stores(fake_backend, make_app, tmp_path: Path):
+    """A retry/resume resends the same disabled-store set."""
+    config = _write_stores_config(tmp_path)
+    expected = str(Path(os.path.abspath(config)))
+    client_context = ClientContext(cwd="/tmp/project")
+    fake_backend.scripts = [
+        [{"type": "error", "message": "boom", "resumable": True}],
+        [{"type": "complete", "message_for_user": "recovered"}],
+    ]
+    app = make_app(user_id="stores-user", client_context=client_context)
+    async with app.run_test() as pilot:
+        await _submit(pilot, app, f"/stores {config}")
+        await _settle(pilot, app)
+        await _submit(pilot, app, "/stores remove docs/docs-bm25")
+        await _settle(pilot, app)
+        chat = ensure_chat(app.ctx.user_id, app.ctx.chat_id)
+        assert chat["disabled_stores"] == ["docs/docs-bm25"]
+        await _submit(pilot, app, "hi")
+        await _settle(pilot, app)
+        await pilot.press("ctrl+r")
+        await _settle(pilot, app)
+
+    extras = [call["extra"] for call in fake_backend.calls]
+    assert len(extras) == 2
+    assert all(extra["client_context"]["stores_config"] == expected for extra in extras)
+    assert all(
+        extra["client_context"]["disabled_stores"] == ["docs/docs-bm25"]
+        for extra in extras
+    )
+    assert fake_backend.calls[-1]["resume"] is True
+    assert app.ctx.client_context.disabled_stores == []
+    assert app.ctx.client_context.stores_config is None
 
 
 @pytest.mark.parametrize("stop_key", ["ctrl+g"])

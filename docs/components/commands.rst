@@ -20,10 +20,11 @@ menu); more are planned in both groups.
 
 .. note::
 
-   Client commands are shared by the web UI and the TUI.  Server commands
-   depend on the app's graph: the agent registers ``/mode``, ``/access``,
-   ``/cwd``, ``/paths``, ``/skills``, ``/init``, ``/compact`` and ``/plan``,
-   while the RAG graphs register none yet.
+   Client commands are shared by the web UI and the TUI, except ``/stores``
+   which the TUI offers only.  Server commands depend on the app's graph: the
+   agent registers ``/mode``, ``/access``, ``/cwd``, ``/paths``, ``/skills``,
+   ``/init``, ``/compact`` and ``/plan``, while the RAG graphs register none
+   yet.
 
 UI commands (client)
 --------------------
@@ -53,6 +54,11 @@ These run in the frontend.
      - ``/model``
      - web, TUI
      - Open the model and API-key configuration.
+   * - ``/stores``
+     - ``/stores [list|remove <store>|enable <store>|clear|<path>]``
+     - TUI
+     - List this chat's configured stores, remove or re-enable one for the
+       session, or set or clear its configuration file.
    * - ``/export``
      - ``/export``
      - web, TUI
