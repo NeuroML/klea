@@ -99,6 +99,18 @@ node awaits an awaitable result), so a workflow command can call a model or
 tool (e.g. `/compact`); it may also set a `route` to hand off to another node
 before the run ends.
 
+Handlers receive a `ParsedCommand`: `CommandNode` calls `handler(state,
+resolved)` (`utils_pkg/klea_utils/nodes/command.py`) and `CommandRegistry.dispatch`
+calls `command.handler(ctx, resolved)` (`utils_pkg/klea_utils/commands/common.py`),
+where `resolved` is the parsed command after subcommand resolution.  Handlers
+therefore read `parsed.args`, `parsed.verb` and `parsed.raw_args` directly and
+must never stringify the object; the three toggle handlers unwrap it through
+`toggles._argument`, which special-cases `ParsedCommand`.  Dispatch-level tests
+in `agent_pkg/tests/test_hitl_and_path_check_toggles.py`
+(`test_toggle_commands_dispatch_through_the_command_node`) drive `/pathcheck`,
+`/pathcheck-stance` and `/hitl` through `CommandNode`, so this seam stays
+covered.
+
 ## Generic state editor
 
 A session-state command can pause on a ``state_edit`` HITL interrupt to edit

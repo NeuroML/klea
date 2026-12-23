@@ -359,6 +359,45 @@ def test_toggle_handler_accepts_a_parsed_command(monkeypatch, mode):
     assert "ParsedCommand(" not in result.message
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("query", "field", "expected"),
+    [
+        ("/pathcheck declared", "path_check_mode", "declared"),
+        ("/pathcheck-stance allow", "path_check_stance", "allow"),
+        ("/hitl off", "hitl_enabled", False),
+    ],
+)
+async def test_toggle_commands_dispatch_through_the_command_node(
+    monkeypatch, query, field, expected
+):
+    """CommandNode dispatch passes a ParsedCommand the toggle handlers understand."""
+    from klea_agent.commands import build_agent_commands
+    from klea_utils.nodes.command import CommandNode
+
+    _clear_toggle_env(monkeypatch)
+    registry, handlers = build_agent_commands(
+        source_available=False,
+        memory=False,
+        mcp_servers=(),
+        mcp_tools=(),
+    )
+    node = CommandNode(
+        logging.getLogger("test"),
+        "Command",
+        registry=registry,
+        handlers=handlers,
+    )
+    if hasattr(node, "write_custom_stream"):
+        monkeypatch.setattr(node, "write_custom_stream", lambda event: None)
+    state = KleaAgentState(query=query)
+
+    updates = await node.execute(state)
+
+    assert updates[field] == expected
+    assert "ParsedCommand(" not in updates["message_for_user"]
+
+
 def test_toggle_handler_rejects_an_invalid_parsed_command(monkeypatch):
     """An invalid value supplied as a ParsedCommand still errors cleanly."""
     from klea_utils.commands.common import ParsedCommand
