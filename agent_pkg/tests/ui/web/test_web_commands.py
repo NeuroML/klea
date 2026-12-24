@@ -192,6 +192,11 @@ async def test_new_starts_a_fresh_session(fake_backend, agent_user):
     _send(agent_user, "/new")
     assert await _wait_for(lambda: len(set(chats) - before) == 2)
 
+    # The previous chat's transcript must be gone from the rendered page too,
+    # not only from the store: ``/new`` switches to an empty chat and rebuilds
+    # the scroll area from it.
+    await agent_user.should_not_see(marker, retries=50)
+
     new_chats = [chats[key] for key in set(chats) - before]
     # ``/new`` opened an empty session and sent nothing to the graph.
     assert sum(not data["messages"] for data in new_chats) == 1

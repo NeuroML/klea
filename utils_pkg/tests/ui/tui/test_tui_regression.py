@@ -287,3 +287,204 @@ async def test_transcript_reset_during_older_load_is_safe(
             "fresh 1",
             "fresh 2",
         ]
+
+
+async def test_new_command_discards_previous_chat_messages(
+    monkeypatch, fake_backend, make_app
+):
+    """``/new`` must not leave the previous chat's query in the transcript.
+
+    Removing the old blocks clamps the scroller to the top, which fires
+    ``watch_scroll_y`` while the reset is still in flight.  That watcher used
+    to schedule an older-message load against the pre-reset state (the
+    messages and the mounted window start are only replaced after the removal
+    awaits), so the previous chat's query was re-mounted and outlived the
+    reset.
+    """
+    from klea_utils.ui.state import ensure_chat
+
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        transcript = _transcript_of(app)
+
+        chat = ensure_chat(app.ctx.user_id, "c1")
+        chat["messages"] = [
+            {
+                "text": f"old message {index}",
+                "stamp": "",
+                "role": "assistant",
+                "header": "",
+            }
+            for index in range(120)
+        ]
+        chat["messages"][-1] = {
+            "text": "stale previous query",
+            "stamp": "",
+            "role": "user",
+            "header": "",
+        }
+        await app.load_chat("c1", hydrate=False)
+        await pilot.pause()
+        assert transcript._mounted_start > 0
+
+        started = asyncio.Event()
+        release = asyncio.Event()
+        scheduled_groups: list[str] = []
+        original_remove_children = Transcript.remove_children
+        original_run_worker = Transcript.run_worker
+
+        def _recording_run_worker(self, worker, *args, **kwargs):
+            scheduled_groups.append(str(kwargs.get("group", "")))
+            return original_run_worker(self, worker, *args, **kwargs)
+
+        async def _paused_remove_children(self, *args, **kwargs):
+            started.set()
+            await release.wait()
+            return await original_remove_children(self, *args, **kwargs)
+
+        monkeypatch.setattr(Transcript, "run_worker", _recording_run_worker)
+        monkeypatch.setattr(Transcript, "remove_children", _paused_remove_children)
+
+        submit_task = asyncio.create_task(app.submit("/new"))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            # The scroller clamps to zero while the reset's old blocks go away:
+            # that must not start an older-message load on the old transcript.
+            transcript.watch_scroll_y(transcript.scroll_y, 0.0)
+            assert "transcript-older" not in scheduled_groups
+        finally:
+            release.set()
+        await asyncio.wait_for(submit_task, timeout=2)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+
+        assert app.ctx.chat_id != "c1"
+        mounted_texts = [
+            str(block._message.get("text", ""))
+            for block in transcript._mounted_blocks()
+        ]
+        assert "stale previous query" not in mounted_texts
+        assert transcript._messages == []
+
+
+async def test_transcript_reset_releases_guards_after_failure(
+    monkeypatch, fake_backend, make_app
+):
+    """A reset that raises must not leave scrollback paging permanently off.
+
+    The loading guards are held on across the rebuild, so without a
+    ``finally`` an exception (or cancellation) during the removal or the
+    fresh mount would keep ``_loading_older`` / ``_loading_newer`` set for the
+    widget's lifetime and silently disable paging.
+    """
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        transcript = _transcript_of(app)
+
+        original_remove_children = Transcript.remove_children
+
+        async def _boom(self, *args, **kwargs):
+            raise RuntimeError("removal failed")
+
+        monkeypatch.setattr(Transcript, "remove_children", _boom)
+        raised = False
+        try:
+            await transcript.set_messages(
+                [{"text": "x", "stamp": "", "role": "assistant", "header": ""}]
+            )
+        except RuntimeError:
+            raised = True
+        finally:
+            monkeypatch.setattr(Transcript, "remove_children", original_remove_children)
+
+        assert raised
+        assert transcript._loading_older is False
+        assert transcript._loading_newer is False
+
+
+async def test_overlapping_transcript_resets_leave_only_the_latest(
+    monkeypatch, fake_backend, make_app
+):
+    """A reset that arrives while another is still running waits behind it.
+
+    A rapid second ``/new`` enters ``set_messages`` while the first reset is
+    still awaiting its removal, so it queues on the reset lock instead of
+    racing the first.  The first reset mounts its window and releases the
+    lock; the second then removes that window and mounts its own empty
+    transcript.  Only the latest reset owns the transcript: no message blocks
+    survive, exactly one empty-transcript placeholder is mounted, and both
+    loading guards are cleared.
+    """
+    app = make_app(chat_id="c1")
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        transcript = _transcript_of(app)
+
+        original_remove_children = Transcript.remove_children
+        first_started = asyncio.Event()
+        release_first = asyncio.Event()
+        calls = 0
+
+        async def _paused_first_removal(self, *args, **kwargs):
+            nonlocal calls
+            calls += 1
+            result = await original_remove_children(self, *args, **kwargs)
+            if calls == 1:
+                first_started.set()
+                await release_first.wait()
+            return result
+
+        monkeypatch.setattr(Transcript, "remove_children", _paused_first_removal)
+
+        first = asyncio.create_task(
+            transcript.set_messages(
+                [
+                    {
+                        "text": "first reset window",
+                        "stamp": "",
+                        "role": "assistant",
+                        "header": "",
+                    }
+                ]
+            )
+        )
+        second = None
+        try:
+            await asyncio.wait_for(first_started.wait(), timeout=2)
+            second = asyncio.create_task(transcript.set_messages([]))
+            # Yield a few times so the second reset reaches the reset lock the
+            # paused first reset still holds; it must not finish while waiting.
+            for _ in range(5):
+                await asyncio.sleep(0)
+            assert not second.done()
+        finally:
+            # Release the first reset and drain both resets so a failed
+            # observation above cannot leave a pending task behind.
+            release_first.set()
+            pending = [task for task in (first, second) if task is not None]
+            await asyncio.wait_for(asyncio.gather(*pending), timeout=2)
+        await pilot.pause()
+
+        assert transcript._messages == []
+        assert transcript._loading_older is False
+        assert transcript._loading_newer is False
+        placeholders = [
+            child
+            for child in transcript.children
+            if getattr(child, "id", None) == "transcript-empty"
+        ]
+        assert len(placeholders) == 1
+        mounted = [
+            child
+            for child in transcript.children
+            if getattr(child, "id", None) != "transcript-empty"
+        ]
+        assert mounted == []

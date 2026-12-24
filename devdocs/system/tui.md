@@ -769,11 +769,7 @@ grow the widget tree without limit:
   both directions.  The mounted range is tracked as one oldest mounted index
   plus the mounted count, so the window stays contiguous and a block's
   position is derived from that start rather than probed per block.
-* A transcript reset (`set_messages`) bumps a loader generation and clears
-  both loading guards before it removes the old blocks, so an in-flight
-  `_load_older` or `_load_newer` worker whose generation is stale aborts
-  instead of mounting around a detached anchor (a reset during scrollback
-  loading therefore cannot raise `MountError`).
+* A transcript reset (`set_messages`) serialises resets through `Transcript._reset_lock`, so a rapid second `/new` waits for the first reset to finish and then removes and replaces its window; resets cannot interleave. Before its first await the reset publishes the new `_messages` and `_mounted_start` and holds both loading guards on, then bumps a loader generation after removing the old blocks and releases the guards only once the fresh window is mounted. An in-flight `_load_older` or `_load_newer` worker whose generation is stale aborts instead of mounting around a detached anchor (so a reset during scrollback loading cannot raise `MountError`), and `_evict_oldest` records the generation before detaching blocks and skips shifting `_mounted_start` if a reset ran meanwhile. A scroller clamp fired while the old blocks are removed cannot start a loader against the previous window, so `/new` leaves only the new chat's blocks mounted. The guards are released in a `finally`, so a reset that raises or is cancelled cannot leave scrollback paging permanently off. The generation captured before removal is retained as a defensive ownership check for guard release and mounting; the `_reset_lock` is what serialises overlapping resets. Known narrow residual: if a loader has already issued `await self.mount(...)` when a reset removes the old children, that one mount can resolve after the removal snapshot and leave a stale block; all later mounts are generation-checked.
 
 An unmounted block loses only its transient view state: an expanded long
 message falls back to its collapsed form, and any text selection or focus

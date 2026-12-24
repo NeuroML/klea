@@ -16,6 +16,7 @@ Author: Ankur Sinha <sanjay DOT ankur AT gmail DOT com>
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -351,6 +352,9 @@ class Transcript(VerticalScroll):
         # Bumped by ``set_messages`` so an in-flight loader aborts instead of
         # mounting around blocks the reset has detached.
         self._load_generation = 0
+        # Serialises resets so a rapid second ``/new`` (or a session switch)
+        # cannot interleave its removal with an in-progress reset's mounts.
+        self._reset_lock = asyncio.Lock()
 
     def compose(self) -> ComposeResult:
         """Compose the empty placeholder (removed on the first message)."""
@@ -412,6 +416,7 @@ class Transcript(VerticalScroll):
             :meth:`_mounted_blocks`, so that derived count is authoritative;
             callers pass an explicit value only to trim a known count.
         """
+        generation = self._load_generation
         blocks = self._mounted_blocks()
         if excess is None:
             excess = len(blocks) - self.MAX_MOUNTED
@@ -419,6 +424,13 @@ class Transcript(VerticalScroll):
             return
         for block in blocks[:excess]:
             await block.remove()
+        if self._load_generation != generation:
+            # A reset ran while the blocks were being detached: it owns
+            # ``_mounted_start`` now, so do not shift the fresh window.
+            logger.debug(
+                "skipped stale mounted-start shift after evicting %d blocks", excess
+            )
+            return
         self._mounted_start += excess
         logger.debug(
             "evicted %d oldest message blocks (%d remain)", excess, self.MAX_MOUNTED
@@ -649,21 +661,52 @@ class Transcript(VerticalScroll):
 
         :param messages: The chat's ``messages`` list.
         """
-        # Invalidate any loader still working on the previous window before
-        # removing its blocks, and clear both guards for the new transcript.
-        self._load_generation += 1
-        self._loading_older = False
-        self._loading_newer = False
-        await self.remove_children()
-        self._messages = list(messages)
-        self._mounted_start = 0
-        if not self._messages:
-            await self.mount(
-                SelectableStatic("No messages yet.", id="transcript-empty")
+        # Serialise resets: a rapid second ``/new`` (or a session switch)
+        # waits here instead of interleaving its removal with this reset's
+        # mounts, so the mounted tree is always the latest chat's.
+        async with self._reset_lock:
+            # Publish the new state and hold both loaders off before the first
+            # await: removing the old blocks clamps the scroller, and the
+            # resulting ``watch_scroll_y`` must not see the previous window
+            # (or schedule a loader that mounts stale blocks into the reset).
+            # The generation captured here is this reset's ownership token: a
+            # newer reset bumps it and owns the tree, so a superseded reset
+            # must neither mount nor release the guards.
+            self._load_generation += 1
+            generation = self._load_generation
+            self._loading_older = True
+            self._loading_newer = True
+            self._messages = list(messages)
+            self._mounted_start = 0
+            try:
+                await self.remove_children()
+                if self._load_generation != generation:
+                    # A newer reset owns the transcript and its guards.
+                    return
+                # Invalidate anything that started during the removal, so only
+                # the fresh window below can publish state.
+                self._load_generation += 1
+                generation = self._load_generation
+                if not self._messages:
+                    await self.mount(
+                        SelectableStatic("No messages yet.", id="transcript-empty")
+                    )
+                    return
+                await self._mount_newest(self._resolved_tints())
+                self.scroll_end(animate=False)
+            finally:
+                # Release the guards only when this reset still owns the
+                # transcript: an exception or cancellation must not leave
+                # scrollback paging permanently off, and a superseded reset
+                # must not clear the newer reset's guards.
+                if self._load_generation == generation:
+                    self._loading_older = False
+                    self._loading_newer = False
+            logger.debug(
+                "reset transcript to %d messages (generation %d)",
+                len(self._messages),
+                self._load_generation,
             )
-            return
-        await self._mount_newest(self._resolved_tints())
-        self.scroll_end(animate=False)
 
 
 # Re-exported for callers that build a renderable directly (e.g. tests).
