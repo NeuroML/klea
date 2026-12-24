@@ -67,12 +67,58 @@ AUDIT_DISPUTE_REASON = (
 )
 
 
+def _claim_status(record: Any) -> str:
+    """Return the display status of one claim record.
+
+    The verdict is carried verbatim when set (``verified`` / ``unverified``);
+    the empty "not yet checked" verdict reads as ``unchecked``.
+
+    :param record: The stored claim record.
+    :returns: The status shown in the notice and the inspection pane.
+    """
+    verdict = str(getattr(record, "verdict", "") or "").strip()
+    return verdict or "unchecked"
+
+
+def _claim_item(record: Any) -> str:
+    """Return ``[<status>] <claim>`` for one claim record, plus its reason.
+
+    The claim text is truncated with the shared one-line truncation helper
+    (``truncate_plan_goal``) so the notice and the pane summary stay short;
+    the full claim and reason stay in the ``details`` payload.
+
+    :param record: The stored claim record.
+    :returns: The rendered item, with `` - <reason>`` appended when the record
+        carries a reason.
+    """
+    from klea_agent.nodes.retrieving_evidence import EVIDENCE_EXCERPT_MAX_CHARS
+    from klea_agent.schemas import truncate_plan_goal
+
+    claim = (
+        truncate_plan_goal(
+            str(getattr(record, "claim", "") or ""),
+            max_chars=EVIDENCE_EXCERPT_MAX_CHARS,
+            reserve_ellipsis=False,
+        )
+        or "(none)"
+    )
+    reason = str(getattr(record, "reason", "") or "").strip()
+    item = f"[{_claim_status(record)}] {claim}"
+    if reason:
+        item = f"{item} - {reason}"
+    return item
+
+
 def _claim_notice_lines(
     round_records: dict[int, list[ClaimVerification]],
     update: dict[str, Any],
     exempt_steps: set[int] | None = None,
 ) -> list[str]:
     """Return the per-step notice lines for one claim-verification round.
+
+    Each step with claim records gets a ``Step <n>:`` header followed by one
+    ``  - [<status>] <claim>`` line per claim (its reason appended when one
+    was given), so the notice lists the claims instead of only their counts.
 
     ``exempt_steps`` are the verifier-agreed exemptions: selected steps with
     no claim record because the audit accepted their recorded exemption.
@@ -84,27 +130,9 @@ def _claim_notice_lines(
         if not records and step_number in exempt:
             lines.append(f"Step {step_number}: no evidence required")
             continue
-        unverified = [record for record in records if record.verdict == "unverified"]
-        verified = [record for record in records if record.verdict == "verified"]
-        if unverified:
-            reason = next(
-                (
-                    record.reason.strip()
-                    for record in unverified
-                    if record.reason.strip()
-                ),
-                "",
-            )
-            line = f"Step {step_number}: unverified ({len(unverified)} unverified)"
-            if verified:
-                line += f", {len(verified)} verified"
-            if reason:
-                line = f"{line} - {reason}"
-            lines.append(line)
-        elif verified:
-            lines.append(f"Step {step_number}: verified ({len(verified)} claim(s))")
-        else:
-            lines.append(f"Step {step_number}: recorded (no verdict)")
+        lines.append(f"Step {step_number}:")
+        for record in records:
+            lines.append(f"  - {_claim_item(record)}")
     if update.get("plan"):
         lines.append("Overall: cannot ground - needs input")
     return lines
@@ -530,6 +558,7 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
                         "claim": str(getattr(record, "claim", "") or ""),
                         "origin": str(getattr(record, "origin", "") or ""),
                         "verdict": str(getattr(record, "verdict", "") or ""),
+                        "status": _claim_status(record),
                         "reason": str(getattr(record, "reason", "") or ""),
                         "requirement_dispute": str(
                             getattr(record, "requirement_dispute", "") or ""
@@ -580,12 +609,16 @@ class VerifyingClaims(BaseLLMNode[KleaAgentState, ClaimVerificationSchema]):
             }
         )
         self.logger.debug(f"{len(audit_rows) = } {len(details) = }")
+        summary = "; ".join(
+            f"Step {number} {_claim_item(record)}"
+            for number in sorted(round_records)
+            for record in round_records[number]
+        )
+        if not summary:
+            summary = f"{len(round_records)} step(s); no claim recorded"
         return NodeStreamData(
             heading="Claim Verification",
-            summary=(
-                f"{len(round_records)} step(s); {len(verified_steps)} verified, "
-                f"{len(unverified_steps)} unverified"
-            ),
+            summary=summary,
             details=details,
         )
 

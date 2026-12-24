@@ -667,7 +667,12 @@ class ContinuationEvidence(BaseModel):
 MAX_PLAN_GOAL_CHARS = 80
 
 
-def truncate_plan_goal(text: str, max_chars: int = MAX_PLAN_GOAL_CHARS) -> str:
+def truncate_plan_goal(
+    text: str,
+    max_chars: int = MAX_PLAN_GOAL_CHARS,
+    *,
+    reserve_ellipsis: bool = True,
+) -> str:
     """Return a one-line, bounded rendering of a plan goal.
 
     Every whitespace run (including newlines and tabs) collapses to a single
@@ -676,8 +681,16 @@ def truncate_plan_goal(text: str, max_chars: int = MAX_PLAN_GOAL_CHARS) -> str:
     same rule is used by the agent's structured plan content, so both plan
     surfaces show an identical label.
 
+    This is the single one-line truncation helper shared by the plan and
+    evidence surfaces: a caller whose own cap excludes the marker passes
+    ``reserve_ellipsis=False`` to keep up to *max_chars* characters and append
+    ``...`` on top of them.
+
     :param text: The raw goal text.
     :param max_chars: Maximum number of visible characters to keep.
+    :param reserve_ellipsis: When ``True`` (the default) the trailing ``...``
+        is counted inside *max_chars*; when ``False`` up to *max_chars*
+        characters are kept and ``...`` is appended on top of them.
     :returns: The collapsed, bounded goal; ``""`` when there is no goal.
     """
     collapsed = " ".join((text or "").split())
@@ -685,7 +698,9 @@ def truncate_plan_goal(text: str, max_chars: int = MAX_PLAN_GOAL_CHARS) -> str:
         return ""
     if len(collapsed) <= max_chars:
         return collapsed
-    return collapsed[: max_chars - 3].rstrip() + "..."
+    if reserve_ellipsis:
+        return collapsed[: max_chars - 3].rstrip() + "..."
+    return collapsed[:max_chars].rstrip() + "..."
 
 
 class GoalSchema(BaseModel):

@@ -249,7 +249,12 @@ the graph run.
 
 One inspection event per node execution.  `_get_inspect()` returns
 `NodeStreamData`; the two display tiers live *inside* the payload
-(`summary` visible, `details` collapsible), not in two event types.  ADR-0013's
+(`summary` visible, `details` collapsible), not in two event types.  For
+`Retrieving evidence` and `Verifying claims` the `summary` also lists their
+per-item detail as `; `-joined items -- the retrieved hit excerpts
+(`Step <n>: <file>: <excerpt>`) and the per-claim status with its claim text
+(`Step <n> [<status>] <claim>`, with ` - <reason>` when a reason is present) --
+while the untruncated claim and reason stay in `details`.  ADR-0013's
 `info` (concise) and `debug` (full) were not tiers - `debug` is a strict
 superset and both were emitted unconditionally - so they were collapsed.
 LLM invoke retries also emit an `inspect` entry mid-run (`heading="Retry"`,
@@ -391,9 +396,17 @@ Evaluator notices use user-facing step labels (`DONE`, `SKIPPED`, `INCOMPLETE`,
 per-step lines such as `retrieved <file> from <domain>`, `no evidence found
 (attempt n/2)` and `blocked after n attempts`; a step with no decision is
 reported as `no evidence decision returned` and an exempt step as
-`evidence not required`.  Claim notices use `verified`, `unverified` with the
-first reason, plus `Overall: cannot ground - needs input` when the
-deterministic cannot-ground ask fires.  Both are emitted through the inherited
+`evidence not required`.  A retrieved step is followed by one indented line
+per stored hit (`  - <file>: <excerpt>`) carrying a whitespace-collapsed excerpt
+of the hit's passage text, capped at `EVIDENCE_EXCERPT_MAX_CHARS = 200` via the
+shared one-line truncation helper `klea_agent.schemas.truncate_plan_goal` (the
+file prefix is dropped when the hit has no file name, and a hit with no text is
+skipped).  Claim notices give each step a `Step <n>:` header followed by one
+`  - [<status>] <claim>` line per claim, the status being the record's verdict
+(`verified` / `unverified`, with an empty verdict reading as `unchecked`) and
+` - <reason>` appended when a reason was given; an agreed-exemption step still
+reads `Step <n>: no evidence required`, and `Overall: cannot ground - needs
+input` is added when the deterministic cannot-ground ask fires.  Both are emitted through the inherited
 `_emit_notice` and persisted as `role="notice"` rows like the existing
 notices.  `chat_core` persists
 each notice as a `role="notice"` transcript row; it is **not** added to graph

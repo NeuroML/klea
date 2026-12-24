@@ -634,12 +634,63 @@ def _blocked_plan_update(state: Any, step_numbers: list[int]) -> dict[str, Any]:
     return {"plan": new_plan}
 
 
+#: Maximum length of one hit excerpt rendered in the evidence notice and the
+#: inspection pane.  Below ``EVIDENCE_HIT_TEXT_MAX_CHARS`` (the stored bound)
+#: and above the 80-char summary caps, so a reader sees the passage start.
+EVIDENCE_EXCERPT_MAX_CHARS = 200
+
+
+def _evidence_excerpt(text: str) -> str:
+    """Return a whitespace-collapsed, bounded excerpt of one passage's text.
+
+    Delegates to :func:`klea_agent.schemas.truncate_plan_goal`, the single
+    one-line truncation helper, with ``reserve_ellipsis=False`` so up to
+    :data:`EVIDENCE_EXCERPT_MAX_CHARS` characters are kept and the ``...``
+    marker is appended on top of them (unchanged output).  Kept as a thin
+    name because the notice and the inspection pane both call it.
+
+    :param text: The stored passage text of one evidence hit.
+    :returns: The collapsed text, truncated to
+        :data:`EVIDENCE_EXCERPT_MAX_CHARS` with an ellipsis when longer.
+    """
+    from klea_agent.schemas import truncate_plan_goal
+
+    return truncate_plan_goal(
+        str(text or ""),
+        max_chars=EVIDENCE_EXCERPT_MAX_CHARS,
+        reserve_ellipsis=False,
+    )
+
+
+def _evidence_excerpt_lines(found: Any) -> list[str]:
+    """Return the indented excerpt lines for the retrieved attempt *found*.
+
+    One line per stored hit (the hits are already bounded by
+    :data:`MAX_EVIDENCE_HITS`), each ``  - <file>: <excerpt>`` with the file
+    prefix dropped when the hit carries no file name.  A hit with no passage
+    text is skipped.
+
+    :param found: The step's successful ``StepEvidence`` attempt.
+    :returns: The excerpt lines, or an empty list when no hit carries text.
+    """
+    lines: list[str] = []
+    for hit in list(_field(found, "hits", []) or [])[:MAX_EVIDENCE_HITS]:
+        excerpt = _evidence_excerpt(str(_field(hit, "text", "") or ""))
+        if not excerpt:
+            continue
+        hit_file = str(_field(hit, "file_name", "") or "")
+        prefix = f"{hit_file}: " if hit_file else ""
+        lines.append(f"  - {prefix}{excerpt}")
+    return lines
+
+
 def _evidence_notice_lines(state: Any, update: dict[str, Any]) -> list[str]:
     """Return the per-step notice lines for one evidence round.
 
     One line per selected step in step order: a missing decision, an exempt
     step, a retrieved source, a failed lookup below the cap, or a step
-    blocked at the cap.
+    blocked at the cap.  A retrieved step is followed by one indented line per
+    stored hit carrying a truncated excerpt of its passage text.
 
     :param state: The graph state holding the plan.
     :param update: The state update :meth:`RetrievingEvidence.retrieve`
@@ -675,6 +726,7 @@ def _evidence_notice_lines(state: Any, update: dict[str, Any]) -> list[str]:
             )
             location = f"{file_name} from {domain}".strip()
             lines.append(f"Step {number}: retrieved {location}".strip())
+            lines.extend(_evidence_excerpt_lines(found))
         elif attempts >= MAX_RETRIEVALS:
             lines.append(f"Step {number}: blocked after {attempts} attempts")
         else:
@@ -873,6 +925,19 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                             for heading in (_field(entry, "headings", []) or [])
                         ],
                         "failed": bool(_field(entry, "failed", False)),
+                        "excerpts": [
+                            {
+                                "file_name": str(_field(hit, "file_name", "") or ""),
+                                "headings": [
+                                    str(heading)
+                                    for heading in (_field(hit, "headings", []) or [])
+                                ],
+                                "excerpt": _evidence_excerpt(
+                                    str(_field(hit, "text", "") or "")
+                                ),
+                            }
+                            for hit in (_field(entry, "hits", []) or [])
+                        ],
                     }
                     for entry in (_field(record, "evidence", []) or [])
                 ],
@@ -917,14 +982,33 @@ class RetrievingEvidence(BaseLLMNode[KleaAgentState, BaseModel]):
                 "missing_decisions": missing,
             }
         )
-        self.logger.debug(f"{len(details) = }")
+        excerpt_items: list[str] = []
+        for step_number, record in sorted(fresh.items()):
+            entries = list(_field(record, "evidence", []) or [])
+            found = next(
+                (
+                    entry
+                    for entry in reversed(entries)
+                    if not bool(_field(entry, "failed", False))
+                ),
+                None,
+            )
+            if found is None:
+                continue
+            for line in _evidence_excerpt_lines(found):
+                content = line.strip().removeprefix("- ").strip()
+                excerpt_items.append(f"Step {step_number}: {content}")
+        summary = (
+            f"{len(rows)} decision(s); "
+            f"{required_count} step(s) require evidence; "
+            f"{len(blocked)} blocked"
+        )
+        if excerpt_items:
+            summary = f"{summary}; " + "; ".join(excerpt_items)
+        self.logger.debug(f"{len(details) = } {len(excerpt_items) = }")
         return NodeStreamData(
             heading="Evidence Retrieval",
-            summary=(
-                f"{len(rows)} decision(s); "
-                f"{required_count} step(s) require evidence; "
-                f"{len(blocked)} blocked"
-            ),
+            summary=summary,
             details=details,
         )
 

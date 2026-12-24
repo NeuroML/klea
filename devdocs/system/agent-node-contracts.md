@@ -69,7 +69,22 @@ the model returned no
 claim for, excluding verifier-agreed exemptions, whose notice reads
 `no evidence required`), `plan_blocked` (the deterministic
 cannot-ground `needs_input` ask was raised) and `assurance` (computed from
-this round's update).  Both entries are inspection-only: they never update
+this round's update).  Each attempt row of
+`details["step_evidence"][str(n)]["evidence"]` also carries an `excerpts`
+list of `{file_name, headings, excerpt}` items built from that attempt's stored
+`hits`, where `excerpt` is the whitespace-collapsed passage text capped at
+`EVIDENCE_EXCERPT_MAX_CHARS = 200`.  That cap is applied by the single shared
+one-line truncation helper `klea_agent.schemas.truncate_plan_goal` (called with
+`reserve_ellipsis=False`, so up to 200 characters are kept and `...` is appended
+on top of them; `_evidence_excerpt` is a thin wrapper over it).
+Both nodes now put their per-item detail
+in `summary` as well as the chat notice: `Retrieving evidence` appends the
+excerpts to its count summary as `Step <n>: <file>: <excerpt>` items, and
+`Verifying claims` lists its claims as `Step <n> [<status>] <claim>` items
+(its notice prints the same `[<status>] <claim>` text, one per line under a
+`Step <n>:` header, with the claim capped by the same shared `truncate_plan_goal` helper and
+a non-empty reason appended as ` - <reason>`).  Both entries are
+inspection-only: they never update
 graph state (`_update_state()` owns all state writes).
 
 Node-scoped stream events also carry additive identity and attempt metadata
